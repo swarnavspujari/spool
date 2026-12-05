@@ -12,7 +12,7 @@ There are two ways to install Spool. Pick one.
 - **The zip file.** Use this if you have no link, or your browser cannot use the store. You unzip a
   file into a folder, and you update by hand.
 
-After either one, finish with [Set up where screenshots go](#set-up-where-screenshots-go).
+After either one, read [The first run](#the-first-run), and try a capture.
 
 ## Install from the Chrome Web Store
 
@@ -21,12 +21,12 @@ After either one, finish with [Set up where screenshots go](#set-up-where-screen
    **Get**. In Comet, use the install button on the page.
 3. A box asks for permission. It says Spool can "Modify data you copy and paste" and "Manage your
    downloads". Spool needs the first to put your screenshot on the clipboard, and the second to
-   save files into your Downloads folder when your own folder is not available. Click **Add
-   extension**.
+   save files into your Downloads folder when you press **Save** and have chosen no folder. Click
+   **Add extension**.
 4. Click the puzzle-piece icon at the top right of the browser. Find **Spool** in the list and
    click the pin icon next to it. Spool now stays in your toolbar.
 
-A new tab called Welcome opens. Go to [Set up where screenshots go](#set-up-where-screenshots-go).
+A new tab called Welcome opens. Go to [The first run](#the-first-run).
 
 ## Install from the zip file
 
@@ -122,40 +122,30 @@ Each release also has a `spool-<version>.zip.sha256` file, which names the versi
   compare the result with the hash in the release notes. Or download `spool-<version>.zip` and its
   `.sha256` file and run `shasum -a 256 -c spool-<version>.zip.sha256`. It prints `OK`.
 
-## Set up where screenshots go
+## The first run
 
-When Spool installs, a tab called Welcome opens and asks where to save screenshots. If you closed
-it, make a capture first. Spool's card then asks "Save to Pictures › Screenshots?". Click **Set
-up** to come back here. You can also right-click the Spool icon and choose **Options**, which is
-the browser's name for Spool's Settings page, and use the Save location group.
+When Spool installs, a tab called Welcome opens. It shows the three steps of a capture and the two
+keys. There is nothing to set up. Spool copies first: it puts screenshot 1 on your clipboard and
+writes no files until you press **Save**. If you closed the Welcome tab, you lose nothing.
 
-1. Click **Save to Pictures › Screenshots**. A window for choosing a folder opens, already in your
-   Pictures folder.
-2. Click **Select Folder** (Windows) or **Open** (Mac and Linux). Do not open any folder first.
-3. Your browser asks whether Spool can edit files in Pictures. Click **Edit files**. Spool makes a
-   folder called `Screenshots` there if you have none.
-4. The page now says "You're set." It also says that your browser may forget the folder when you
-   close this tab or restart. If your first capture lands in Downloads, click **Reconnect** on the
-   toast and choose **Allow on every visit**. That is one click, and the browser then stops
-   asking.
-
-Two things to know:
-
-- Your browser grants access to the whole Pictures folder, because a browser can only grant a
-  whole folder. Spool writes only inside `Screenshots`.
-- If you prefer your Downloads folder, click **Keep using Downloads**. Spool then saves to
-  `Downloads/Spool`. You can change your mind later in Settings.
+If you want files, you can choose a folder in Settings. Right-click the Spool icon, choose
+**Options** (the browser's name for Spool's Settings page), and use the Saving group. See
+[Where files are saved](using-spool.md#saving).
 
 ## Try it
 
 1. Open a page with a long list or a long chat.
 2. Press Spool's shortcut: **Alt+Shift+S** on Windows and Linux, **Control+Shift+S** on a Mac. Or
    click the Spool button in the toolbar.
-3. Click the part of the page you want, or drag a box around it.
-4. Click **Scroll** until you reach the end. Or click **Auto**.
-5. Click **Copy & save**. A small card appears at the bottom right. It says "Copied and saved", or,
-   for a long capture, "Copied. Press Ctrl+V for the full image."
-6. Paste into your chat with **Ctrl+V** (Windows, Linux) or **Cmd+V** (Mac).
+3. Click the part of the page you want, or drag a box around it. Spool scrolls it by itself, down
+   and then up. Click **Stop** if you want to take over.
+4. Click **Copy**. A small card appears at the bottom right. For a short capture it says "Copied".
+   For a long capture it says "Screenshot 1 of 12 is on your clipboard", and shows a row of
+   numbers.
+5. Paste into your chat with **Ctrl+V** (Windows, Linux) or **Cmd+V** (Mac). For a long capture,
+   press Ctrl+V again for the next screenshot. Spool loads it after each paste. To paste in another
+   browser tab, press **Alt+Shift+V** there first.
+6. To keep files, press **Save** on the card.
 
 Use Ctrl+V, not Ctrl+Shift+V. Ctrl+Shift+V pastes plain text, so an image pastes nothing.
 

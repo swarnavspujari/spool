@@ -144,8 +144,10 @@ permission also needs a security review. See the "Add a permission" section of
   description. Google's listing rules forbid claiming endorsement or affiliation, and a list of
   brands without added value counts as keyword spam. Say "your AI" or "AI chat tools". The listing
   file says that Spool is independent. Take screenshots of a neutral page, not of a branded chat.
-- Describe the insert shortcut honestly. It puts files into a page with a synthetic paste event.
-  The listing file explains it as part of the one purpose, delivering the capture.
+- Describe the Alt+Shift+V shortcut honestly. It opens a card that copies one screenshot at a time
+  to the clipboard, and the user pastes with their own Ctrl+V. Spool makes no paste event and writes
+  nothing into the page. The listing file explains the card as part of the one purpose, delivering
+  the capture.
 - Names are not unique in the store, and other items already use "Spool". Say "Spool (scrolling
   screenshot)" in the summary to avoid confusion. If you rename the item, change the manifest
   `name` and the docs in one commit.
