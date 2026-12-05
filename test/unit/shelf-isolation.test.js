@@ -1,10 +1,11 @@
 // @ts-check
 /**
- * Tests for what the shelf and the toast do in the page (src/page/shelf.js, src/page/toast.js,
- * src/page/ui-kit.js):
- *  - the shelf asks for image bytes only after a click, and shows why a read was refused;
- *  - the shelf does not dispatch a paste when the focus is in a frame;
- *  - the toast says "Saved" when nothing was copied (the setting `copyOnDone` is off).
+ * Tests for what the card of the last capture lets into a page that is not the captured one
+ * (src/page/shelf.js, with the summary that the service worker really sends: `toShelfSummary`):
+ *  - which image bytes come into the page, and when;
+ *  - the card always names the source and the destination;
+ *  - it shows why a read was refused;
+ *  - it writes nothing into the page and never reads a paste.
  * Split out of shelf-isolation-and-copy-on-done.test.js.
  */
 import assert from 'node:assert/strict';
@@ -12,22 +13,11 @@ import { describe, it } from 'node:test';
 
 import { ERR, MSG, PROTOCOL_VERSION, TARGET } from '../../src/shared/protocol.js';
 import { toShelfSummary } from '../../src/sw/summary.js';
-import {
-  FakeElement,
-  findAll,
-  findOne,
-  flush,
-  setupCards,
-  textOf,
-} from '../helpers/fake-card-dom.js';
+import { FakeElement, findAll, findOne, flush, setupCards, textOf } from '../helpers/fake-card-dom.js';
 
 const SESSION_A = '11111111-1111-4111-8111-111111111111';
 const TOKEN = '0c9d6a52-7b1e-4f3a-9a40-2d8e5b7c1f66';
 const PNG_BASE64 = 'iVBORw0KGgo=';
-
-const NEWER = 'A newer capture exists. Press Alt+Shift+V again.';
-const FRAME = 'Spool cannot insert into an embedded frame. Click a number to copy one instead.';
-const FRAME_ONE = 'Spool cannot insert into an embedded frame. Click Copy full image.';
 
 const FULL_SUMMARY = Object.freeze({
   sessionId: SESSION_A,
@@ -47,10 +37,6 @@ const FULL_SUMMARY = Object.freeze({
   warnings: ['one'],
 });
 
-// ---------------------------------------------------------------------------------------------
-// The shelf page script
-// ---------------------------------------------------------------------------------------------
-
 /** @param {Record<string, unknown>} [more] */
 function shelfConfig(more = {}) {
   return {
@@ -65,16 +51,22 @@ function shelfConfig(more = {}) {
   };
 }
 
-/** What the worker sends to the shelf: the trimmed summary. @param {Record<string, unknown>} [more] */
+/** What the worker sends to the card: the trimmed summary. @param {Record<string, unknown>} [more] */
 function shelfSummary(more = {}) {
   return { ...toShelfSummary(/** @type {any} */ (FULL_SUMMARY)), createdAt: Date.now(), ...more };
 }
 
-/** @param {{ info?: unknown, replies?: Record<string, (msg: any) => unknown> }} [options] */
-function shelfPage({ info = shelfSummary(), replies = {} } = {}) {
+/**
+ * @param {{ info?: unknown, replies?: Record<string, (msg: any) => unknown>, hostname?: string,
+ *   href?: string, v2?: boolean }} [options]
+ */
+function shelfPage({ info = shelfSummary(), replies = {}, hostname = 'chat.example.com', href, v2 = true } = {}) {
   const t = setupCards({
     files: ['src/page/ui-kit.js', 'src/page/shelf.js'],
     config: shelfConfig(),
+    intersection: v2,
+    hostname,
+    href,
     replies: {
       [MSG.PAGE_SHELF_INFO]: () => ({ ok: true, summary: info }),
       [MSG.PAGE_SHELF_GET]: () => ({ ok: true, pngBase64: PNG_BASE64 }),
@@ -85,18 +77,32 @@ function shelfPage({ info = shelfSummary(), replies = {} } = {}) {
   return t;
 }
 
-/** @param {ReturnType<typeof shelfPage>} t */
-async function openShelf(t) {
+/**
+ * @param {ReturnType<typeof shelfPage>} t
+ * @param {{ ready?: 'no' | 'ask' | 'auto' }} [options]  'no': no time has passed. 'ask' (default):
+ *   the card is ready and asks for a click (the document had no focus). 'auto': the card is ready
+ *   and tries the first screenshot.
+ */
+async function openShelf(t, { ready = 'ask' } = {}) {
   t.ns.shelf.start();
   await flush();
   await flush();
-  t.timers.advance(450); // Insert stays off for 400 ms after the card appears
+  if (ready !== 'no') {
+    t.page.focused = ready === 'auto';
+    t.observers.at(-1)?.report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(400);
+    await flush();
+    await flush();
+    t.page.focused = true;
+  }
   const host = /** @type {FakeElement} */ (t.hosts().at(-1));
-  assert.ok(host, 'a shelf is on screen');
+  assert.ok(host, 'a card is on screen');
   const root = t.rootOf(host);
   return {
     root,
+    text: () => textOf(root),
     status: () => textOf(findAll(root, (e) => e.className === 'status')[0]),
+    captions: () => findAll(root, (e) => e.className === 'caption'),
     button: (/** @type {string} */ label) =>
       findOne(
         root,
@@ -104,6 +110,7 @@ async function openShelf(t) {
         `button "${label}"`,
       ),
     chips: () => findAll(root, (e) => e.className === 'chip'),
+    chip: (/** @type {number} */ n) => /** @type {FakeElement} */ (findAll(root, (e) => e.className === 'chip')[n - 1]),
   };
 }
 
@@ -112,310 +119,287 @@ function itemsAsked(t) {
   return t.sent.filter((m) => m.type === MSG.PAGE_SHELF_GET).map((m) => m.item);
 }
 
-/** An editor that records the paste events that reach it. @param {boolean} accepts */
-function editor(accepts) {
-  const el = new FakeElement('div');
-  el.isContentEditable = true;
-  /** @type {any[]} */
-  const pastes = [];
-  el.addEventListener('paste', (/** @type {any} */ event) => {
-    pastes.push(event);
-    if (accepts) event.preventDefault();
-  });
-  return { el, pastes };
-}
-
-describe('the shelf asks for image bytes only after a click', () => {
-  it('opens with one message (the summary) and asks for no tile and no full image', async () => {
+describe('which image bytes come into the page, and when', () => {
+  it('opens with one message (the summary) and asks for no screenshot and no full image', async () => {
     const t = shelfPage();
-    const shelf = await openShelf(t);
-    assert.deepEqual(
-      t.sent.map((m) => m.type),
-      [MSG.PAGE_SHELF_INFO],
-    );
-    // Time passes (hover, the watchdog): still nothing more.
-    t.timers.advance(5000);
-    await flush();
+    await openShelf(t, { ready: 'no' });
+    assert.deepEqual(t.sent.map((m) => m.type), [MSG.PAGE_SHELF_INFO]);
     assert.deepEqual(itemsAsked(t), []);
-    assert.equal(shelf.chips().length, 3);
-    assert.equal(t.clipboard.writes.length, 0, 'nothing was written to the clipboard');
   });
 
-  it('Insert reads every tile after the click, and only the tiles', async () => {
+  it('a card that asks for a click has read nothing yet', async () => {
     const t = shelfPage();
-    t.page.activeElement = editor(true).el;
-    const shelf = await openShelf(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.deepEqual(itemsAsked(t), [0, 1, 2]);
+    const shelf = await openShelf(t, { ready: 'ask' });
+    assert.equal(shelf.status(), 'Click 1 to start.');
+    assert.deepEqual(itemsAsked(t), []);
+    const noV2 = shelfPage({ v2: false });
+    await openShelf(noV2, { ready: 'auto' });
+    assert.deepEqual(itemsAsked(noV2), [], 'without a confirmed visible card nothing is read by itself');
   });
 
-  it('a chip reads one tile after the click, in the click, and no other', async () => {
+  it('a visible, focused card reads screenshot 1 and the one after it: two, not all', async () => {
+    const t = shelfPage();
+    await openShelf(t, { ready: 'auto' });
+    assert.deepEqual(itemsAsked(t), [0, 1]);
+    t.timers.advance(60_000);
+    await flush();
+    assert.deepEqual(itemsAsked(t), [0, 1], 'and no more without a paste or a click');
+  });
+
+  it('a click on a number reads that screenshot in the click, and then the next one', async () => {
     const t = shelfPage();
     const shelf = await openShelf(t);
-    shelf.chips()[1]?.dispatch('click');
-    assert.equal(t.clipboard.writes.length, 1, 'clipboard.write starts in the click');
+    shelf.chip(2).dispatch('click');
+    assert.deepEqual(itemsAsked(t), [1], 'in the click');
     await flush();
-    await flush();
-    assert.deepEqual(itemsAsked(t), [1]);
+    assert.deepEqual(itemsAsked(t), [1, 2]);
+    assert.equal(itemsAsked(t).includes('full'), false);
   });
 
-  it('Copy full image reads the full image after the click', async () => {
+  it('Copy full image reads the full image after the click, and nothing ahead', async () => {
     const t = shelfPage();
     const shelf = await openShelf(t);
     shelf.button('Copy full image').dispatch('click');
-    assert.equal(t.clipboard.writes.length, 1);
-    await flush();
     await flush();
     assert.deepEqual(itemsAsked(t), ['full']);
   });
 
+  it('each paste reads one more screenshot ahead, never the rest', async () => {
+    const t = shelfPage({ info: shelfSummary({ tileCount: 6 }) });
+    await openShelf(t, { ready: 'auto' });
+    assert.deepEqual(itemsAsked(t), [0, 1]);
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    t.timers.advance(250);
+    await flush();
+    assert.deepEqual(itemsAsked(t), [0, 1, 2]);
+  });
+
+  it('every read carries the token of this tab, and no session ID', async () => {
+    const t = shelfPage();
+    const shelf = await openShelf(t, { ready: 'auto' });
+    shelf.button('Open').dispatch('click');
+    await flush();
+    for (const message of t.sent) {
+      assert.equal(message.token, TOKEN, message.type);
+      assert.equal('sessionId' in message, false, message.type);
+    }
+  });
+
   it('does not show a title, even when a reply has one', async () => {
-    const t = shelfPage({ info: { ...shelfSummary(), title: 'Q3 pipeline: Acme', save: { label: 'Confidential' } } });
+    const t = shelfPage({ info: { ...shelfSummary(), title: 'Q3 pipeline: Acme CRM record' } });
     const shelf = await openShelf(t);
-    const text = textOf(shelf.root);
-    assert.ok(text.includes('3 AI screenshots from crm.acme.example'));
-    assert.ok(!text.includes('Q3 pipeline'));
-    assert.ok(!text.includes('Confidential'));
+    assert.ok(!shelf.text().includes('Acme CRM record'));
+    assert.ok(!shelf.text().includes('Confidential'), 'nor the place of a save');
+  });
+
+  it('the summary of the worker has no title, no session and no warnings to show', () => {
+    const sent = /** @type {Record<string, unknown>} */ (toShelfSummary(/** @type {any} */ (FULL_SUMMARY)));
+    for (const key of ['title', 'sessionId', 'warnings', 'save']) assert.equal(key in sent, false, key);
+    assert.equal(sent['sourceHost'], 'crm.acme.example');
+    assert.equal(sent['tileCount'], 3);
   });
 });
 
-describe('the shelf shows why a read was refused', () => {
-  const refuse = () => ({ ok: false, error: { code: ERR.SESSION_NOT_FOUND, message: NEWER } });
+describe('the card always names the source and the destination', () => {
+  it('the card always names the source and the destination', async () => {
+    const t = shelfPage();
+    const shelf = await openShelf(t, { ready: 'no' });
+    const lines = () => shelf.captions().map((e) => textOf(e));
+    const both = ['3 AI screenshots from crm.acme.example · just now', 'Into chat.example.com'];
+    assert.deepEqual(lines(), both, 'before anything can be copied');
+    for (const line of shelf.captions()) assert.notEqual(line.style['display'], 'none');
+
+    await openShelf(t, { ready: 'auto' });
+    const open = await openShelf(t, { ready: 'auto' });
+    assert.deepEqual(open.captions().map((e) => textOf(e)), both, 'with a screenshot on the clipboard');
+
+    // Covered, paused, after a failure, and after the capture is gone: the lines stay.
+    t.observers.at(-1)?.report({ isIntersecting: true, isVisible: false });
+    open.chip(2).dispatch('click');
+    assert.deepEqual(open.captions().map((e) => textOf(e)), both);
+    t.win.dispatch('paste', { clipboardData: { types: ['text/plain'] } });
+    assert.deepEqual(open.captions().map((e) => textOf(e)), both);
+    for (const line of open.captions()) assert.notEqual(line.style['display'], 'none');
+  });
+
+  it('after the capture is gone, both lines are still there', async () => {
+    const t = shelfPage({
+      replies: { [MSG.PAGE_SHELF_GET]: () => ({ ok: false, error: { code: ERR.CAPTURE_EXPIRED, message: 'x' } }) },
+    });
+    const shelf = await openShelf(t);
+    shelf.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(
+      shelf.captions().map((e) => textOf(e)),
+      ['3 AI screenshots from crm.acme.example · just now', 'Into chat.example.com'],
+    );
+  });
+
+  it('a capture of a local file says "from a local file"', async () => {
+    const t = shelfPage({ info: shelfSummary({ sourceHost: '' }) });
+    const shelf = await openShelf(t);
+    assert.equal(textOf(shelf.captions()[0]), '3 AI screenshots from a local file · just now');
+  });
+
+  it('a `blob:` page is named by the host of the origin that made it', async () => {
+    const t = shelfPage({ hostname: '', href: 'blob:https:' + '//chat.evil.example/0c9d6a52-7b1e-4f3a' });
+    const shelf = await openShelf(t);
+    assert.equal(textOf(shelf.captions()[1]), 'Into chat.evil.example');
+  });
+
+  it('a page without a web address says so: the line is never left out', async () => {
+    for (const href of ['file:' + '///C:/Users/me/page.html', 'data:text/html,hi', 'about:blank', 'blob:null/1234', '']) {
+      const t = shelfPage({ hostname: '', href });
+      const shelf = await openShelf(t);
+      assert.equal(textOf(shelf.captions()[1]), 'Into this page (no web address)', href);
+      assert.notEqual(shelf.captions()[1]?.style['display'], 'none', href);
+    }
+  });
+
+  it('a page whose address cannot be read still gets the line', async () => {
+    const t = shelfPage();
+    Object.defineProperty(t.context, 'location', {
+      get() {
+        throw new Error('blocked');
+      },
+    });
+    const shelf = await openShelf(t);
+    assert.equal(textOf(shelf.captions()[1]), 'Into this page (no web address)');
+  });
+
+  it('a very long host name keeps its END in sight: that is the part that says whose it is', async () => {
+    const long = `chatgpt.com.${'a'.repeat(120)}.attacker.example`;
+    const t = shelfPage({ hostname: long, info: shelfSummary({ sourceHost: long }) });
+    const shelf = await openShelf(t);
+    const [source, destination] = shelf.captions();
+    assert.ok(textOf(destination).endsWith('.attacker.example'), textOf(destination));
+    assert.ok(textOf(destination).startsWith('Into …'));
+    assert.equal(textOf(destination).length, 'Into '.length + 48);
+    assert.ok(textOf(source).includes('.attacker.example · just now'));
+    assert.equal(destination?.title, long, 'the whole name is in the tooltip');
+    assert.equal(source?.title, long);
+    const short = shelfPage({ hostname: 'a'.repeat(48) });
+    assert.equal(textOf((await openShelf(short)).captions()[1]), `Into ${'a'.repeat(48)}`, '48 characters fit');
+  });
+
+  it('shows the hosts as text only: no markup, no link, whatever they contain', async () => {
+    const evil = '<a href=x>bank.example</a>';
+    const t = shelfPage({ hostname: evil, info: shelfSummary({ sourceHost: evil }) });
+    const shelf = await openShelf(t);
+    assert.ok(textOf(shelf.captions()[0]).includes(evil));
+    assert.equal(textOf(shelf.captions()[1]), `Into ${evil}`);
+    assert.ok(!t.createdTags.includes('a'));
+  });
+
+  it('cuts a host that is longer than a host name can be', async () => {
+    const t = shelfPage({ hostname: 'h'.repeat(400) });
+    const shelf = await openShelf(t);
+    assert.equal(shelf.captions()[1]?.title.length, 253);
+  });
+});
+
+describe('the card shows why a read was refused', () => {
+  const NEWER = 'A newer capture exists. Press Alt+Shift+V again.';
+  const refused = () => ({ ok: false, error: { code: ERR.SESSION_NOT_FOUND, message: NEWER } });
 
   it('shows the message when the summary is refused', async () => {
-    const t = shelfPage({ replies: { [MSG.PAGE_SHELF_INFO]: refuse } });
-    const shelf = await openShelf(t);
-    assert.equal(textOf(shelf.root).trim(), NEWER, 'the message alone: no hint about 60 minutes');
-    assert.deepEqual(itemsAsked(t), []);
+    const t = shelfPage({ replies: { [MSG.PAGE_SHELF_INFO]: refused } });
+    const shelf = await openShelf(t, { ready: 'no' });
+    assert.ok(shelf.text().includes(NEWER));
+    assert.equal(shelf.chips().length, 0);
   });
 
-  it('Insert: no paste, and the status is the message (not "did not accept")', async () => {
-    const t = shelfPage({ replies: { [MSG.PAGE_SHELF_GET]: refuse } });
-    const target = editor(true);
-    t.page.activeElement = target.el;
-    const shelf = await openShelf(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(target.pastes.length, 0);
-    assert.equal(shelf.status(), NEWER);
-    // The button works again: a second click asks again.
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(shelf.status(), NEWER);
-  });
-
-  it('a chip and Copy full image show the message too', async () => {
-    const t = shelfPage({ replies: { [MSG.PAGE_SHELF_GET]: refuse } });
-    const shelf = await openShelf(t);
-    shelf.chips()[0]?.dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(shelf.status(), NEWER);
-
-    const t2 = shelfPage({ replies: { [MSG.PAGE_SHELF_GET]: refuse } });
-    const shelf2 = await openShelf(t2);
-    shelf2.button('Copy full image').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(shelf2.status(), NEWER);
-  });
-
-  it('a refusal does not stay: a copy that the browser refuses says so in the usual words', async () => {
-    const t = shelfPage();
-    t.clipboard.reject = true;
-    const shelf = await openShelf(t);
-    shelf.chips()[0]?.dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(shelf.status(), 'Could not copy on this page.');
-  });
-});
-
-describe('no paste into a frame', () => {
-  /** @param {string} tag */
-  function frameLike(tag) {
-    const el = new FakeElement(tag);
-    /** @type {any[]} */
-    const pastes = [];
-    el.addEventListener('paste', (/** @type {any} */ e) => pastes.push(e));
-    return { el, pastes };
-  }
-
-  for (const tag of ['iframe', 'frame', 'object', 'embed']) {
-    it(`when the focus is in <${tag}>: says so, does not paste, reads no tile`, async () => {
-      const t = shelfPage();
-      const frame = frameLike(tag);
-      /** @type {any[]} */
-      const onBody = [];
-      t.body.addEventListener('paste', (/** @type {any} */ e) => onBody.push(e));
-      t.page.activeElement = frame.el;
+  it('a number and Copy full image show the message, and the clipboard is not written', async () => {
+    for (const press of [
+      (/** @type {Awaited<ReturnType<typeof openShelf>>} */ s) => s.chip(1),
+      (/** @type {Awaited<ReturnType<typeof openShelf>>} */ s) => s.button('Copy full image'),
+    ]) {
+      const t = shelfPage({ replies: { [MSG.PAGE_SHELF_GET]: refused } });
       const shelf = await openShelf(t);
-      assert.equal(shelf.status(), FRAME);
-      const insert = shelf.button('Insert 3 screenshots');
-      assert.equal(insert.disabled, true);
-      insert.dispatch('click'); // A click on a disabled button does not arrive in a browser. Be safe.
+      press(shelf).dispatch('click');
       await flush();
-      await flush();
-      assert.equal(shelf.status(), FRAME);
-      assert.equal(frame.pastes.length, 0, 'not to the frame element');
-      assert.equal(onBody.length, 0, 'and not to the top page');
-      assert.deepEqual(itemsAsked(t), []);
+      assert.equal(shelf.status(), NEWER);
+      assert.equal(t.clipboard.landed.length, 0);
+      assert.equal(t.sent.some((m) => m.type === MSG.PAGE_SHELF_CLIPBOARD_FALLBACK), false, 'the page was not the problem');
+    }
+  });
+
+  it('a refusal that is not about the capture does not turn the card off: the next try can work', async () => {
+    let fail = true;
+    const t = shelfPage({
+      replies: {
+        [MSG.PAGE_SHELF_GET]: () =>
+          fail
+            ? { ok: false, error: { code: ERR.INTERNAL, message: 'Something went wrong. Try again.' } }
+            : { ok: true, pngBase64: PNG_BASE64 },
+      },
     });
-  }
-
-  it('finds a frame inside an open shadow root', async () => {
-    const t = shelfPage();
-    const inner = frameLike('iframe');
-    const host = new FakeElement('chat-widget');
-    host.shadowRoot = /** @type {any} */ ({ activeElement: inner.el });
-    t.page.activeElement = host;
     const shelf = await openShelf(t);
-    assert.equal(shelf.status(), FRAME);
-  });
-
-  it('one image: the words point to Copy full image', async () => {
-    const t = shelfPage({ info: shelfSummary({ tileCount: 1 }) });
-    t.page.activeElement = frameLike('iframe').el;
-    const shelf = await openShelf(t);
-    assert.equal(shelf.status(), FRAME_ONE);
-    assert.equal(shelf.button('Insert 1 screenshot').disabled, true);
-  });
-
-  it('the tiles can still be copied: a chip and Copy full image work', async () => {
-    const t = shelfPage();
-    t.page.activeElement = frameLike('iframe').el;
-    const shelf = await openShelf(t);
-    shelf.chips()[2]?.dispatch('click');
-    shelf.button('Copy full image').dispatch('click');
-    assert.equal(t.clipboard.writes.length, 2);
+    shelf.chip(1).dispatch('click');
     await flush();
+    assert.equal(shelf.status(), 'Something went wrong. Try again.');
+    assert.equal(shelf.chip(1).disabled, false);
+    fail = false;
+    shelf.chip(1).dispatch('click');
     await flush();
-    assert.deepEqual(itemsAsked(t), [2, 'full']);
-  });
-
-  it('an editor, a body, and an element that is no frame still get the paste', async () => {
-    const t = shelfPage();
-    const target = editor(true);
-    t.page.activeElement = target.el;
-    const shelf = await openShelf(t);
-    assert.equal(shelf.button('Insert 3 screenshots').disabled, false);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(target.pastes.length, 1);
-    assert.equal(shelf.status(), 'Inserted 3 screenshots.');
-
-    const t2 = shelfPage();
-    /** @type {any[]} */
-    const onBody = [];
-    t2.body.addEventListener('paste', (/** @type {any} */ e) => onBody.push(e));
-    const shelf2 = await openShelf(t2);
-    shelf2.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(onBody.length, 1);
-  });
-
-  it('a shelf that opens on the focus of an earlier shelf for a frame keeps the frame rule', async () => {
-    const t = shelfPage();
-    const frame = frameLike('iframe');
-    t.page.activeElement = frame.el;
-    const first = await openShelf(t);
-    assert.equal(first.status(), FRAME);
-    // The user tabs into the shelf and presses Alt+Shift+V again: the target is still the frame.
-    const firstHost = /** @type {FakeElement} */ (t.hosts().at(-1));
-    t.page.activeElement = firstHost;
-    const second = await openShelf(t);
-    assert.equal(second.status(), FRAME);
-  });
-
-  describe('ui.isFrameOwner', () => {
-    const t = shelfPage();
-    const isFrameOwner = /** @type {(e: unknown) => boolean} */ (t.ns.ui.isFrameOwner);
-
-    it('is true for iframe, frame, object and embed, in any case', () => {
-      for (const tag of ['iframe', 'frame', 'object', 'embed', 'IFRAME', 'Embed']) {
-        const el = new FakeElement('div');
-        el.tagName = tag;
-        assert.equal(isFrameOwner(el), true, tag);
-      }
-    });
-
-    it('is false for other elements, null and a value that cannot be read', () => {
-      for (const tag of ['div', 'textarea', 'input', 'body', 'html', 'video', 'canvas']) {
-        assert.equal(isFrameOwner(new FakeElement(tag)), false, tag);
-      }
-      assert.equal(isFrameOwner(null), false);
-      const broken = {
-        get tagName() {
-          throw new Error('blocked');
-        },
-      };
-      assert.equal(isFrameOwner(broken), false);
-    });
+    assert.equal(shelf.status(), 'Screenshot 1 is on the clipboard. Press Ctrl+V.');
   });
 });
 
-describe('the toast says "Saved" when nothing was copied', () => {
-  /** @param {Record<string, unknown>} [summary] @param {'pending' | 'copied' | 'failed' | 'skipped'} [copy] */
-  function toastPage(summary = {}, copy = 'skipped') {
-    const t = setupCards({ files: ['src/page/ui-kit.js', 'src/page/toast.js'] });
-    const full = {
-      ...FULL_SUMMARY,
-      tileCount: 1,
-      fitsOneImage: true,
-      save: { location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false },
-      ...summary,
+describe('the card writes nothing into the page and never reads a paste', () => {
+  it('a paste event is only looked at: its types, and nothing else of it', async () => {
+    const t = shelfPage();
+    await openShelf(t, { ready: 'auto' });
+    let typeReads = 0;
+    const event = t.win.dispatch('paste', {
+      clipboardData: {
+        get types() {
+          typeReads += 1;
+          return ['Files'];
+        },
+        get files() {
+          throw new Error('the card must not read the files of a paste');
+        },
+        get items() {
+          throw new Error('the card must not read the items of a paste');
+        },
+        getData() {
+          throw new Error('the card must not read the data of a paste');
+        },
+      },
+    });
+    assert.equal(typeReads, 1);
+    assert.equal(event.defaultPrevented, false, 'the paste is the page\'s');
+    assert.equal(event.propagationStopped, false);
+    assert.equal(t.consoleErrors.length, 0);
+  });
+
+  it('the focus can be anywhere, also in a frame: the card does not look at it and dispatches nothing', async () => {
+    const t = shelfPage();
+    const frame = new FakeElement('iframe');
+    let events = 0;
+    frame.dispatchEvent = () => {
+      events += 1;
+      return true;
     };
-    const handle = t.ns.toast.show({ config: shelfConfig({ mode: 'capture', shelfToken: '' }), summary: full, copy });
-    assert.ok(handle);
-    const host = /** @type {FakeElement} */ (t.hosts().at(-1));
-    return { t, handle, root: t.rootOf(host), host };
-  }
-
-  /** @param {FakeElement} root */
-  const title = (root) => textOf(findAll(root, (e) => e.className === 'title')[0]).trim();
-
-  it('a short capture: "Saved", the caption, and no paste hint', () => {
-    const { root } = toastPage();
-    assert.equal(title(root), 'Saved');
-    assert.ok(textOf(root).includes('1,500 × 6,240 px · Saved to Downloads › Spool'));
-    const hint = findAll(root, (e) => e.className === 'paste small')[0];
-    assert.equal(hint?.style.display, 'none');
-    assert.ok(!textOf(root).includes('Copied'));
-    assert.ok(!textOf(root).includes('Copying'));
+    t.page.activeElement = frame;
+    const shelf = await openShelf(t, { ready: 'auto' });
+    shelf.chip(2).dispatch('click');
+    await flush();
+    assert.equal(events, 0);
+    assert.equal(shelf.chip(2).dataset['state'], 'clip', 'a number copies as everywhere');
+    assert.ok(!/frame/i.test(shelf.text()), 'no word about frames: there is nothing to refuse');
   });
 
-  it('a long capture: "Saved" in place of "Full image copied", and the tiles stay', () => {
-    const { root } = toastPage({ tileCount: 3, fitsOneImage: false });
-    assert.equal(title(root), 'Saved');
-    assert.ok(textOf(root).includes('3 AI screenshots ready · Saved to Downloads › Spool'));
-    assert.ok(textOf(root).includes('press Alt+Shift+V to insert all 3 screenshots'));
-    assert.equal(findAll(root, (e) => e.className === 'chip').length, 3);
-    assert.ok(!textOf(root).includes('Full image copied'));
-  });
-
-  it('nothing saved and nothing copied: "Not saved"', () => {
-    const { root } = toastPage({ save: { location: 'none', label: 'Not saved', files: 0, needsPermission: false } });
-    assert.equal(title(root), 'Not saved');
-  });
-
-  it('is final at once: the countdown runs, and the toast closes after 6 s', () => {
-    const { t, host } = toastPage();
-    t.timers.advance(5900);
-    assert.equal(host.removed, false);
-    t.timers.advance(100);
-    t.timers.advance(200); // the closing animation
-    assert.equal(host.removed, true);
-  });
-
-  it('the other states keep their words', () => {
-    assert.equal(title(toastPage({}, 'copied').root), 'Copied and saved');
-    assert.equal(title(toastPage({}, 'pending').root), 'Copying…');
-    assert.equal(title(toastPage({}, 'failed').root), 'Saved, not copied');
+  it('the page never learns the bytes through the card: they go to the clipboard API and nowhere else', async () => {
+    const t = shelfPage();
+    const shelf = await openShelf(t, { ready: 'auto' });
+    shelf.chip(3).dispatch('click');
+    await flush();
+    // No element of the card holds image data: no <img>, no canvas beyond the thumbnail, no URL.
+    assert.equal(findAll(shelf.root, (e) => e.tagName === 'IMG').length, 0);
+    assert.equal(findAll(shelf.root, (e) => e.tagName === 'CANVAS').length, 1);
+    assert.equal(findAll(shelf.root, (e) => e.tagName === 'A').length, 0);
+    assert.equal(t.clipboard.landed.length, 2);
   });
 });

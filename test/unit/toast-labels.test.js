@@ -1,9 +1,9 @@
 // @ts-check
 /**
- * Tests for the texts of the toast (src/page/toast.js). A page script cannot import
- * src/lib/labels.js, so the toast has its own `placeLabel` and `keyParts`. The toast and the
- * helper must give the same text, so these tests run both on the same input. They also check
- * the long toast: the tinted block with keycaps and the numbered chips.
+ * Tests for the place of a save in the texts of the toast (src/page/toast.js). A page script
+ * cannot import src/lib/labels.js, so the toast has its own `placeLabel`. The toast and the helper
+ * must give the same text, so these tests run both on the same input: in the caption of a saved
+ * capture, after a press on Save, and in the warning about a folder.
  * Split out of labels.test.js.
  */
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { downloadsPlace, formatSaveLabel } from '../../src/lib/labels.js';
 import { shortcutParts } from '../../src/options/form-model.js';
 import { PICTURES_PLACE } from '../../src/options/setup-model.js';
 import { ERR, MSG, PROTOCOL_VERSION, TARGET } from '../../src/shared/protocol.js';
-import { findAll, findOne, setupCards, textOf } from '../helpers/fake-card-dom.js';
+import { findAll, findOne, flush, setupCards, textOf } from '../helpers/fake-card-dom.js';
 
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const BASE_CONFIG = Object.freeze({
@@ -38,13 +38,13 @@ function summary(more = {}) {
     thumbnailPngBase64: 'iVBORw0KGgo=',
     thumbnailWidthPx: 320,
     thumbnailHeightPx: 480,
-    save: { location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false },
+    save: { location: 'none', label: 'Not saved', files: 0, needsPermission: false },
     warnings: [],
     ...more,
   };
 }
 
-/** A long capture: five tiles. @param {Record<string, unknown>} [more] */
+/** A long capture: five AI screenshots. @param {Record<string, unknown>} [more] */
 function longSummary(more = {}) {
   return summary({ heightPx: 9000, tileCount: 5, fitsOneImage: false, ...more });
 }
@@ -53,9 +53,10 @@ function longSummary(more = {}) {
  * Shows a toast and gives its card.
  * @param {Record<string, unknown>} info
  * @param {Record<string, unknown>} [config]
+ * @param {Record<string, (msg: any) => unknown>} [replies]
  */
-function showToast(info, config = {}) {
-  const t = setupCards({ files: ['src/page/ui-kit.js', 'src/page/toast.js'], replies: {} });
+function showToast(info, config = {}, replies = {}) {
+  const t = setupCards({ files: ['src/page/ui-kit.js', 'src/page/toast.js'], replies });
   t.ns.toast.show({ config: { ...BASE_CONFIG, ...config }, summary: info, copy: 'copied' });
   const host = t.hosts().at(-1);
   assert.ok(host, 'a toast host is on screen');
@@ -70,6 +71,7 @@ describe('toast.js and labels.js agree', () => {
     'Downloads/My Shots',
     'Screenshots',
     'Pictures › Screenshots',
+    'Pictures/Screenshots',
     '/Downloads//Spool/',
     'Downloads / Spool',
   ];
@@ -79,141 +81,87 @@ describe('toast.js and labels.js agree', () => {
       const { byClass } = showToast(
         summary({ save: { location: 'downloads', label, files: 1, needsPermission: false } }),
       );
-      assert.equal(
-        textOf(byClass('caption')[0]),
-        `1,500 × 2,210 px · Saved to ${formatSaveLabel(label)} · Change`,
-      );
+      assert.equal(textOf(byClass('caption')[0]), `1,500 × 2,210 px · Saved to ${formatSaveLabel(label)}`);
     });
 
     it(`the long toast shows "${label}" as the helper does`, () => {
       const { byClass } = showToast(
-        longSummary({ save: { location: 'downloads', label, files: 5, needsPermission: false } }),
+        longSummary({ save: { location: 'folder', label, files: 6, needsPermission: false } }),
       );
       assert.equal(
         textOf(byClass('caption')[0]),
-        `5 AI screenshots ready · Saved to ${formatSaveLabel(label)} · Change`,
+        `5 AI screenshots · 1,500 × 9,000 px · Saved to ${formatSaveLabel(label)}`,
+      );
+    });
+
+    it(`after a press on Save the caption shows "${label}" as the helper does`, async () => {
+      const { t, root, byClass } = showToast(summary(), {}, {
+        [MSG.PAGE_SAVE]: () => ({
+          ok: true,
+          save: { location: 'folder', label, files: 2, needsPermission: false },
+          opened: false,
+        }),
+      });
+      findOne(root, (e) => e.tagName === 'BUTTON' && textOf(e) === 'Save', 'Save').dispatch('click');
+      await flush();
+      assert.equal(textOf(byClass('caption')[0]), `1,500 × 2,210 px · Saved to ${formatSaveLabel(label)}`);
+      assert.equal(t.consoleErrors.length, 0);
+    });
+
+    it(`the warning about the folder names "${label}" as the helper does`, () => {
+      const { root } = showToast(
+        summary({
+          save: { location: 'none', label: 'Not saved', files: 0, needsPermission: true, folderLabel: label },
+        }),
+        { settings: { autoSave: true } },
+      );
+      assert.equal(
+        textOf(findOne(root, (e) => e.className === 'problem', 'problem')),
+        `Not saved: ${formatSaveLabel(label)} needs your permission.`,
       );
     });
   }
 
-  it('an empty label falls back to "Downloads"', () => {
+  it('an empty label of a save that wrote files falls back to "Downloads"', () => {
     const { byClass } = showToast(
       summary({ save: { location: 'downloads', label: '', files: 1, needsPermission: false } }),
     );
-    assert.equal(textOf(byClass('caption')[0]), '1,500 × 2,210 px · Saved to Downloads · Change');
+    assert.equal(textOf(byClass('caption')[0]), '1,500 × 2,210 px · Saved to Downloads');
   });
 
-  it('the question about the folder names the place in the same format', () => {
-    const { root } = showToast(
-      summary({
-        save: {
-          location: 'downloads',
-          label: 'Downloads/Spool',
-          files: 1,
-          needsPermission: false,
-          askFolder: true,
-        },
-      }),
+  it('a save in Downloads is named as Settings names it', () => {
+    const { byClass } = showToast(
+      summary({ save: { location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false } }),
     );
-    assert.ok(textOf(root).includes(`Saved to ${downloadsPlace('Spool')}`));
-    assert.ok(textOf(root).includes('Save to Pictures › Screenshots?'));
+    assert.ok(textOf(byClass('caption')[0]).endsWith(`Saved to ${downloadsPlace('Spool')}`));
+  });
+
+  it('the folder that Settings sets up shows under the same name in the toast', () => {
+    const { byClass } = showToast(
+      longSummary({ save: { location: 'folder', label: 'Pictures/Screenshots', files: 6, needsPermission: false } }),
+    );
+    assert.ok(textOf(byClass('caption')[0]).endsWith(`Saved to ${PICTURES_PLACE}`));
+  });
+
+  it('the save state is never part of the caption when nothing was saved and auto-save is off', () => {
+    const { byClass } = showToast(longSummary());
+    assert.equal(textOf(byClass('caption')[0]), '5 AI screenshots · 1,500 × 9,000 px');
   });
 });
 
-describe('toast.js: the long toast', () => {
-  /** @param {Record<string, unknown>} [config] */
-  const long = (config) => showToast(longSummary(), config);
+describe('toast.js: the keys of the long toast are split as Settings splits them', () => {
+  for (const key of ['Alt+Shift+V', 'Ctrl+Shift+9', 'Ctrl+Period', 'MacCtrl+Shift+V']) {
+    it(`"${key}" gives one keycap for each part`, () => {
+      const { root } = showToast(longSummary(), { shortcuts: { start: 'Alt+Shift+S', insert: key } });
+      const hint = findOne(root, (e) => e.className === 'hint', 'hint');
+      assert.deepEqual(findAll(hint, (e) => e.tagName === 'KBD').map(textOf), shortcutParts(key));
+    });
+  }
 
-  it('has a tinted block with the route, and the keys are keycaps', () => {
-    const { byClass } = long();
-    const hint = byClass('hint')[0];
-    assert.ok(hint, 'the block');
-    assert.equal(hint.tagName, 'P');
-    assert.equal(
-      textOf(hint),
-      'Long capture? In your chat tab, press Alt+Shift+V to insert all 5 screenshots.',
-    );
-    const caps = findAll(hint, (e) => e.tagName === 'KBD').map(textOf);
-    assert.deepEqual(caps, ['Alt', 'Shift', 'V']);
-    const plus = findAll(hint, (e) => e.className === 'plus').map(textOf);
-    assert.deepEqual(plus, ['+', '+']);
-  });
-
-  it('the keycaps follow the real key of the config, as shortcutParts splits it', () => {
-    for (const insert of ['Ctrl+Shift+Comma', 'Alt+Shift+V', 'F9', ' Ctrl + Shift + Y ']) {
-      const { byClass } = long({ shortcuts: { start: 'Alt+Shift+S', insert } });
-      const hint = /** @type {any} */ (byClass('hint')[0]);
-      const caps = findAll(hint, (e) => e.tagName === 'KBD');
-      assert.deepEqual(caps.map(textOf), shortcutParts(insert), insert);
-    }
-  });
-
-  it('the block names no key and has no keycap when the command has no key', () => {
-    const { byClass } = long({ shortcuts: { start: 'Alt+Shift+S', insert: '' } });
-    const hint = /** @type {any} */ (byClass('hint')[0]);
+  it('no key: no keycap in the block', () => {
+    const { root } = showToast(longSummary(), { shortcuts: { start: 'Alt+Shift+S', insert: '' } });
+    const hint = findOne(root, (e) => e.className === 'hint', 'hint');
     assert.equal(findAll(hint, (e) => e.tagName === 'KBD').length, 0);
-    assert.equal(
-      textOf(hint),
-      'Set a shortcut for "Insert last capture" in your browser. ' +
-        'Then press it in your chat tab to insert all 5 screenshots.',
-    );
-  });
-
-  it('has one chip for each tile, labelled "1" ... and named "Copy screenshot N"', () => {
-    const { byClass } = long();
-    const chips = byClass('chip');
-    assert.deepEqual(chips.map(textOf), ['1', '2', '3', '4', '5']);
-    assert.deepEqual(
-      chips.map((c) => c.attributes.get('aria-label')),
-      ['Copy screenshot 1', 'Copy screenshot 2', 'Copy screenshot 3', 'Copy screenshot 4', 'Copy screenshot 5'],
-    );
-    for (const chip of chips) {
-      // WCAG 2.5.3: the name of a control contains the words that it shows.
-      assert.ok(
-        String(chip.attributes.get('aria-label')).toLowerCase().includes(textOf(chip).toLowerCase()),
-      );
-    }
-  });
-
-  it('keeps Open and adds no menu: the toast has no action behind a "more" button', () => {
-    const { root, byClass } = long();
-    const open = findOne(
-      root,
-      (e) => e.className === 'link' && textOf(e).startsWith('Open'),
-      'Open link',
-    );
-    assert.ok(open);
-    const buttons = findAll(root, (e) => e.tagName === 'BUTTON');
-    for (const button of buttons) {
-      assert.equal(button.attributes.has('aria-haspopup'), false);
-      assert.ok(!/more actions/i.test(String(button.attributes.get('aria-label'))));
-    }
-    assert.equal(byClass('chip').length, 5);
-  });
-});
-
-describe('a folder below the picked folder: Pictures/Screenshots', () => {
-  it('the toast shows it in the caption, short and long', () => {
-    const info = { location: 'folder', label: 'Pictures/Screenshots', files: 4, needsPermission: false };
-    const short = showToast(summary({ save: info }));
-    assert.equal(textOf(short.byClass('caption')[0]), '1,500 × 2,210 px · Saved to Pictures › Screenshots');
-    const long = showToast(longSummary({ save: info }));
-    assert.equal(textOf(long.byClass('caption')[0]), '5 AI screenshots ready · Saved to Pictures › Screenshots');
-  });
-
-  it('the toast and the setup page name the same place for "Set up"', () => {
-    const question = showToast(
-      summary({
-        save: {
-          location: 'downloads',
-          label: 'Downloads/Spool',
-          files: 1,
-          needsPermission: false,
-          askFolder: true,
-        },
-      }),
-    );
-    assert.ok(textOf(question.root).includes(`Save to ${PICTURES_PLACE}?`));
-    assert.ok(textOf(question.root).includes('Saved to Downloads › Spool'));
+    assert.deepEqual(shortcutParts(''), []);
   });
 });

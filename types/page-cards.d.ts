@@ -25,8 +25,8 @@ export type CopyState = 'pending' | 'copied' | 'failed' | 'skipped' | 'toolarge'
 
 export interface ToastHandle {
   /**
-   * The copy finished (or failed): the title changes and the countdown to hide starts. `detail` is
-   * a short text for a failure (for example "This image is too large to copy. Use the tiles.").
+   * The copy finished (or failed): the title changes, and the countdown of a short toast starts.
+   * `detail` is a short text for a failure (for example the message of the service worker).
    */
   setCopy(state: CopyState, detail?: string): void;
   close(): void;
@@ -39,7 +39,7 @@ export interface ToastModule {
 }
 
 export interface ShelfModule {
-  /** Opens the shelf (mode 'shelf' of `__spool.config`). */
+  /** Opens the card of the last capture (mode 'shelf' of `__spool.config`). */
   start(): void;
   dismiss(): void;
 }
@@ -54,6 +54,9 @@ export type IconName =
   | 'insert'
   | 'spinner';
 
+/** The events that a card listens to: on its own elements, on the window and on the document. */
+export type CardEventMap = HTMLElementEventMap & WindowEventMap & DocumentEventMap;
+
 /** A card (toast, shelf): a host with a closed shadow root in the top layer. */
 export interface CardHost {
   readonly host: Element;
@@ -61,12 +64,17 @@ export interface CardHost {
   /** The container inside the shadow root. */
   readonly root: HTMLElement;
   /** A listener that acts only on trusted events and never throws. Removed by `destroy()`. */
-  listen<K extends keyof HTMLElementEventMap>(
+  listen<K extends keyof CardEventMap>(
     target: EventTarget,
     type: K,
-    handler: (event: HTMLElementEventMap[K]) => void,
+    handler: (event: CardEventMap[K]) => void,
     options?: AddEventListenerOptions | boolean,
   ): void;
+  /**
+   * Esc closes the card. A card that stays (`persistent`) takes the key only while the pointer is
+   * over `surface` or the focus is inside the card; in every other case the page gets the key.
+   */
+  closeOnEscape(surface: Element, close: () => void, persistent: boolean): void;
   keepOnTop(): void;
   /** Puts the card above everything in the top layer, also above a page element that is not
    *  seen by a hit test (`pointer-events: none`). */
@@ -75,8 +83,110 @@ export interface CardHost {
   isDestroyed(): boolean;
 }
 
-/** The kind of place that `findPasteTarget` found. */
+/**
+ * Version 1 only (the place of the synthetic paste). Nothing uses it; it stays because
+ * page-globals.d.ts exports it again. The last cleanup removes both.
+ */
 export type PasteTargetKind = 'focused' | 'composer' | 'other' | 'none';
+
+/** What `ui.writeImage` resolves to. `name`: the name of the browser's error, or ''. */
+export type WriteResult =
+  | { ok: true }
+  | { ok: false; reason: 'blocked' | 'unavailable' | 'data'; name: string };
+
+/** One output of a capture: an AI screenshot (0-based) or the full image. */
+export type TrayItem = number | 'full';
+
+/**
+ * What the tray tells its card to show in the status line. `kind`:
+ * 'clear' (a new action started: the old line goes), 'clip' (an item is on the clipboard),
+ * 'pasted' (a paste was seen), 'twice' (the same screenshot may be in the page twice), 'limit'
+ * (the last image of one message was pasted), 'paused', 'next' (click this number to go on),
+ * 'start' (click this number to start), 'covered' (the card is not ready for a click), 'failed',
+ * 'blocked' (the page blocks the clipboard: the card points to Open), 'gone' (the capture expired
+ * or was replaced: nothing of the tray works any more).
+ */
+export interface TrayStatus {
+  kind:
+    | 'clear'
+    | 'clip'
+    | 'pasted'
+    | 'twice'
+    | 'limit'
+    | 'paused'
+    | 'next'
+    | 'start'
+    | 'covered'
+    | 'failed'
+    | 'blocked'
+    | 'gone';
+  level: 'info' | 'ok' | 'error';
+  text: string;
+  /** A second, quiet line ("Already pasted 1? Click 2."). */
+  hint?: string;
+  item?: TrayItem;
+}
+
+export interface TrayState {
+  /** The number of AI screenshots. */
+  count: number;
+  /** What shows as "on the clipboard" now. */
+  clip: TrayItem | null;
+  /** What is being copied now. */
+  loading: TrayItem | null;
+  /** The chip to use next (0-based), or -1. */
+  next: number;
+  /** Chips that are done. */
+  done: number;
+  /** The state of the full image, for the button of the card. */
+  full: 'idle' | 'loading' | 'clip' | 'failed';
+  /** The capture expired or was replaced. */
+  gone: boolean;
+  /** The user has clicked a chip or Copy full image. */
+  touched: boolean;
+  /** Paste-to-advance is switched on. */
+  advance: boolean;
+  /** Paste-to-advance waits for a click. */
+  paused: boolean;
+}
+
+export interface TrayOptions {
+  card: CardHost;
+  config: PageConfig;
+  /** The number of AI screenshots. */
+  count: number;
+  /** 'shelf': the card of Alt+Shift+V (its texts name that key). */
+  place: 'toast' | 'shelf';
+  /** Asks the service worker for the PNG of an item (`{ pngBase64 }`). */
+  load(item: TrayItem): Promise<Reply>;
+  /** Asks the service worker to write an item to the clipboard itself (`{ copied }`). */
+  fallback(item: TrayItem): Promise<Reply>;
+  /** False while a click on the card must not be acted on. Missing: always ready. */
+  ready?: () => boolean;
+  /** Paste-to-advance at the start. */
+  advance?: boolean;
+  onStatus(status: TrayStatus): void;
+  /** The state of a chip or of the full image changed. */
+  onChange?: () => void;
+}
+
+/** The numbered buttons of a card (see `createTray` in src/page/ui-kit.js). */
+export interface Tray {
+  /** The chips (and the note about the limit of one message). */
+  readonly element: HTMLElement;
+  /** Copies an item. 'click': in a trusted click. 'first': the first screenshot, without one. */
+  copy(item: TrayItem, how?: 'click' | 'first'): void;
+  /** Another writer (the agent, at finish) put this screenshot on the clipboard. */
+  adopt(index: number): void;
+  /** The state of the copy that another writer makes of screenshot 1. */
+  setExternal(state: 'pending' | 'failed' | 'idle', reason?: string): void;
+  /** Says which number to click first. */
+  prompt(): void;
+  setAdvance(on: boolean): void;
+  state(): TrayState;
+  /** The card closes: no timer and no write stays. */
+  stop(): void;
+}
 
 /** Shared pieces of the cards (see src/page/ui-kit.js). */
 export interface UiKit {
@@ -98,31 +208,21 @@ export interface UiKit {
   /** Sends a message to the service worker. `key` is a name in `config.msg`. Never throws. */
   send(config: PageConfig, key: string, fields?: Record<string, unknown>): Promise<Reply>;
   pngBlob(base64: unknown): Blob;
-  /** Clipboard write of an image; call it with no `await` before it (user gesture). */
+  /** True when this page has the clipboard API for images (an `http:` page has none). */
+  canWriteImage(): boolean;
+  /** Clipboard write of an image, with the reason when it did not work. Never rejects. */
+  writeImage(blob: Promise<Blob>): Promise<WriteResult>;
+  /** `writeImage` as a boolean; call it with no `await` before it (user gesture). */
   copyImage(blob: Promise<Blob>): Promise<boolean>;
+  /** True while the tab is not shown. */
+  pageHidden(): boolean;
+  /** True when the document has the focus. */
+  pageFocused(): boolean;
   drawPng(canvas: HTMLCanvasElement, base64: string): Promise<boolean>;
-  focusedElement(): Element | null;
-  /** True for a field or an editable element: a paste has a place in it. */
-  takesPaste(element: Element | null): boolean;
-  /** The composer among editors: the lowest, then the largest. Pure. */
-  pickComposer<T>(
-    candidates: { item: T; top: number; bottom: number; left: number; right: number }[],
-  ): T | null;
-  /** Looks for the message box of a chat on the screen (the page and open shadow roots). */
-  findComposer(): Element | null;
-  /** Where a paste goes: the focused editor, a remembered one, a composer, or the body. */
-  findPasteTarget(options?: {
-    remembered?: Element | null;
-    ignore?: Element | null;
-  }): { element: Element; kind: PasteTargetKind };
-  /** Cuts a count into batches of at most `limit`. `end` is exclusive. */
-  planBatches(count: number, limit: number): { start: number; end: number }[];
-  /** Runs work for 0..count-1, at most `limit` at once; fails with the first error. */
-  mapLimit<T>(count: number, limit: number, work: (index: number) => Promise<T>): Promise<T[]>;
   /** True when width x height x 4 bytes is more than `maxBytes` (too large to copy). */
   exceedsClipboard(widthPx: number, heightPx: number, maxBytes: number): boolean;
-  /** True for an element that holds another document (iframe, frame, object, embed). */
-  isFrameOwner(element: Element | null): boolean;
+  /** The limits of the worker (`config.limits`), or the built-in ones. */
+  limitsOf(config: PageConfig | undefined): { maxImages: number; maxClipboardBytes: number };
   /** The key of a command as the browser has it ('' when none is set). */
   shortcutOf(config: PageConfig | undefined, name: 'start' | 'insert'): string;
   /** A key as it shows on screen, for the system of the user. No parts: the command has no key. */
@@ -132,7 +232,19 @@ export interface UiKit {
   ): { parts: string[]; text: string };
   /** Puts the real keys into a text that names the default keys. */
   withKeys(config: PageConfig | undefined, text: string): string;
+  /**
+   * The words of a card for an error reply that says the capture is gone (expired, replaced, not
+   * known). '' for any other code.
+   */
+  goneReason(
+    config: PageConfig | undefined,
+    code: string,
+    message: string,
+    place: 'toast' | 'shelf',
+  ): string;
   /** Closes every card, also the cards of an earlier injection. Never throws. */
   dismissCards(): void;
   createCardHost(css: string, options?: { onOrphan?: () => void; onDismiss?: () => void }): CardHost;
+  /** The numbered buttons of a card, with one clipboard queue and paste-to-advance. */
+  createTray(options: TrayOptions): Tray;
 }

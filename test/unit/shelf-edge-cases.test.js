@@ -1,29 +1,21 @@
 // @ts-check
 /**
- * More tests for src/page/shelf.js, written from mutation testing:
- * the namespace, the config checks at their edges, the age text, the thumbnail size, every state
- * of a chip and of the full-image button, the order of events when the shelf closes, and what the
- * status line says for each outcome. Same fake page as shelf.test.js.
+ * More tests for src/page/shelf.js, written from mutation testing: the namespace, the config at
+ * its edges, the source line and the age, the thumbnail, the parts of the card and its one size,
+ * the full-image button, and the order of events when the card closes. Same fake page as
+ * shelf.test.js.
  */
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { describe, it } from 'node:test';
 import { ERR, MSG, PROTOCOL_VERSION, TARGET } from '../../src/shared/protocol.js';
-import {
-  FakeElement,
-  findAll,
-  findOne,
-  flush,
-  setupCards,
-  textOf,
-} from '../helpers/fake-card-dom.js';
+import { FakeElement, findAll, findOne, flush, setupCards, textOf } from '../helpers/fake-card-dom.js';
 import { loadClassic } from '../helpers/load-classic.js';
 
 const TOKEN = '22222222-2222-4222-8222-222222222222';
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const PNG_BASE64 = 'iVBORw0KGgo=';
 const MINUTE = 60_000;
-const DWELL_MS = 450;
 
 /** @param {Record<string, unknown>} [more] */
 function config(more = {}) {
@@ -42,85 +34,72 @@ function config(more = {}) {
 /** @param {Record<string, unknown>} [more] */
 function summary(more = {}) {
   return {
-    sessionId: SESSION,
-    title: 'Draft 3 review',
-    createdAt: Date.now(),
+    tileCount: 3,
     widthPx: 1500,
     heightPx: 6240,
-    tileCount: 3,
-    tileTier: 'standard',
-    fitsOneImage: false,
-    fullBytes: 1000,
+    createdAt: Date.now(),
+    sourceHost: '',
+    saveLabel: '',
     thumbnailPngBase64: PNG_BASE64,
     thumbnailWidthPx: 320,
     thumbnailHeightPx: 480,
-    save: { location: 'folder', label: 'Pictures', files: 4, needsPermission: false },
-    warnings: [],
     ...more,
   };
 }
 
 /**
  * @param {{ info?: unknown, replies?: Record<string, (msg: any) => unknown>,
- *   config?: Record<string, unknown> | null }} [options]
+ *   config?: Record<string, unknown> }} [options]
  */
 function setup({ info = summary(), replies = {}, config: cfg = config() } = {}) {
-  const t = setupCards({
+  return setupCards({
     files: ['src/page/ui-kit.js', 'src/page/shelf.js'],
-    config: cfg ?? undefined,
+    config: cfg,
+    intersection: true,
+    hostname: 'chat.example.com',
     replies: {
       [MSG.PAGE_SHELF_INFO]: () => ({ ok: true, summary: info }),
       [MSG.PAGE_SHELF_GET]: () => ({ ok: true, pngBase64: PNG_BASE64 }),
       ...replies,
     },
   });
-  assert.ok(t.ns.shelf, 'shelf.js must register __spool.shelf');
-  return t;
 }
 
-/** @param {ReturnType<typeof setup>} t */
+/**
+ * Opens the card; it becomes ready with a document that has no focus, so it asks for a click and
+ * has copied nothing.
+ * @param {ReturnType<typeof setup>} t
+ */
 async function open(t) {
   t.ns.shelf.start();
   await flush();
   await flush();
-  t.timers.advance(DWELL_MS); // Insert stays off for 400 ms after the card appears
+  t.page.focused = false;
+  t.observers.at(-1)?.report({ isIntersecting: true, isVisible: true });
+  t.timers.advance(400);
+  await flush();
+  t.page.focused = true;
   const host = /** @type {FakeElement} */ (t.hosts().at(-1));
-  assert.ok(host, 'a shelf host is on screen');
+  assert.ok(host, 'a card host is on screen');
   const root = t.rootOf(host);
-  const statusBox = () => findAll(root, (e) => e.className === 'status')[0];
   return {
     host,
     root,
     surface: findOne(root, (e) => e.className === 'card', 'card'),
-    statusBox,
-    status: () => textOf(statusBox()),
+    caption: () => textOf(findAll(root, (e) => e.className === 'caption')[0]),
+    statusBox: () => findAll(root, (e) => e.className === 'status')[0],
+    status: () => textOf(findAll(root, (e) => e.className === 'status')[0]),
     button: (/** @type {string} */ label) =>
       findOne(
         root,
-        (e) =>
-          e.tagName === 'BUTTON' &&
-          (textOf(e).trim() === label || e.attributes.get('aria-label') === label),
+        (e) => e.tagName === 'BUTTON' && (textOf(e).trim() === label || e.attributes.get('aria-label') === label),
         `button "${label}"`,
       ),
     chips: () => findAll(root, (e) => e.className === 'chip'),
+    chip: (/** @type {number} */ n) => /** @type {FakeElement} */ (findAll(root, (e) => e.className === 'chip')[n - 1]),
     thumb: () => findOne(root, (e) => e.className === 'thumb', 'thumb'),
     canvas: () => findOne(root, (e) => e.tagName === 'CANVAS', 'canvas'),
-    caption: () => textOf(findAll(root, (e) => e.className === 'caption')[0]),
-    title: () => textOf(findOne(root, (e) => e.className === 'title', 'title')),
   };
-}
-
-/** @param {boolean} accepts */
-function editor(accepts) {
-  const el = new FakeElement('div');
-  el.isContentEditable = true;
-  /** @type {any[]} */
-  const pastes = [];
-  el.addEventListener('paste', (/** @type {any} */ event) => {
-    pastes.push(event);
-    if (accepts) event.preventDefault();
-  });
-  return { el, pastes };
 }
 
 /** The path of the first icon in a node: tells which icon it is. @param {any} node */
@@ -139,7 +118,7 @@ describe('shelf.js: the namespace and the kit', () => {
 
   it('does not trust a namespace that is not a plain object, and makes its own', () => {
     const clobbered = Object.create({ [Symbol.toStringTag]: 'HTMLFormElement' });
-    clobbered.ui = {}; // a kit that markup put there: the shelf must not take it
+    clobbered.ui = {};
     assert.throws(() => loadClassic('src/page/shelf.js', { __spool: clobbered }), {
       message: 'Spool: ui-kit.js must load before shelf.js.',
     });
@@ -154,10 +133,18 @@ describe('shelf.js: the namespace and the kit', () => {
     assert.equal(descriptor.writable, true);
     assert.equal(descriptor.configurable, true);
   });
+
+  it('start() never throws into the page, whatever the page broke', () => {
+    const t = setup();
+    t.context.CSSStyleSheet = function Broken() {
+      throw new Error('no sheets here');
+    };
+    assert.doesNotThrow(() => t.ns.shelf.start());
+  });
 });
 
 describe('shelf.js: the config at its edges', () => {
-  it('a token of 64 characters opens the shelf, one of 65 or none does not', async () => {
+  it('a token of 64 characters opens the card, one of 65 or none does not', async () => {
     const ok = setup({ config: config({ shelfToken: 'x'.repeat(64) }) });
     ok.ns.shelf.start();
     await flush();
@@ -186,19 +173,26 @@ describe('shelf.js: the config at its edges', () => {
     assert.deepEqual(bad.hosts(), []);
   });
 
-  it('a tile count with a fraction is cut, and one below 1 is the empty state', async () => {
+  it('a screenshot count with a fraction is cut, and one below 1 is the empty state', async () => {
     const fraction = await open(setup({ info: summary({ tileCount: 2.9 }) }));
-    assert.equal(fraction.caption(), '2 AI screenshots from a local page, just now.');
+    assert.equal(fraction.caption(), '2 AI screenshots from a local file · just now');
     assert.equal(fraction.chips().length, 2);
     for (const tileCount of [0.9, -1, Number.NaN, '3', undefined]) {
       const t = setup({ info: summary({ tileCount }) });
-      const shelf = await open(t);
-      assert.equal(textOf(shelf.surface).includes('Nothing to insert yet'), true, String(tileCount));
+      const card = await open(t);
+      assert.equal(textOf(card.surface).includes('Nothing to paste yet'), true, String(tileCount));
+    }
+  });
+
+  it('a reply that is not a summary at all is the empty state', async () => {
+    for (const info of ['a string', 7, [], true]) {
+      const card = await open(setup({ info }));
+      assert.equal(textOf(card.surface).includes('Nothing to paste yet'), true, JSON.stringify(info));
     }
   });
 });
 
-describe('shelf.js: the source and the age in the caption', () => {
+describe('shelf.js: the source and the age in the first line', () => {
   /** @param {number} ageMs */
   async function captionFor(ageMs) {
     const t = setup({ info: summary({ createdAt: Date.now() - ageMs }) });
@@ -206,127 +200,192 @@ describe('shelf.js: the source and the age in the caption', () => {
   }
 
   it('says "just now", minutes or hours, counted down to whole minutes', async () => {
-    const lead = '3 AI screenshots from a local page';
-    assert.equal(await captionFor(0), `${lead}, just now.`);
-    assert.equal(await captionFor(59 * 1000), `${lead}, just now.`);
-    assert.equal(await captionFor(MINUTE + 500), `${lead}, 1 min ago.`);
-    assert.equal(await captionFor(59 * MINUTE + 500), `${lead}, 59 min ago.`);
-    assert.equal(await captionFor(60 * MINUTE + 500), `${lead}, 1 h ago.`);
-    assert.equal(await captionFor(125 * MINUTE), `${lead}, 2 h ago.`);
-    assert.equal(await captionFor(-5 * MINUTE), `${lead}, just now.`, 'a clock that is ahead');
+    const lead = '3 AI screenshots from a local file';
+    assert.equal(await captionFor(0), `${lead} · just now`);
+    assert.equal(await captionFor(59 * 1000), `${lead} · just now`);
+    assert.equal(await captionFor(MINUTE + 500), `${lead} · 1 min ago`);
+    assert.equal(await captionFor(59 * MINUTE + 500), `${lead} · 59 min ago`);
+    assert.equal(await captionFor(60 * MINUTE + 500), `${lead} · 1 h ago`);
+    assert.equal(await captionFor(125 * MINUTE), `${lead} · 2 h ago`);
+    assert.equal(await captionFor(-5 * MINUTE), `${lead} · just now`, 'a clock that is ahead');
   });
 
-  it('leaves the age out when the time is not known', async () => {
+  it('leaves the age out when the time is not known, and never the source', async () => {
     for (const createdAt of [undefined, 'yesterday', Number.NaN, Number.POSITIVE_INFINITY]) {
       const t = setup({ info: summary({ createdAt }) });
-      assert.equal(
-        (await open(t)).caption(),
-        '3 AI screenshots from a local page.',
-        String(createdAt),
-      );
+      assert.equal((await open(t)).caption(), '3 AI screenshots from a local file', String(createdAt));
     }
   });
 
-  it('a size that is not a whole positive number counts as 0: the full image can be copied', async () => {
-    const t = setup({
-      info: summary({ widthPx: Number.POSITIVE_INFINITY, heightPx: -3, createdAt: undefined }),
-    });
-    const shelf = await open(t);
-    assert.equal(shelf.button('Copy full image').disabled, false);
-  });
-
-  it('names the host of the captured page, and says "a local page" without one', async () => {
+  it('names the host of the captured page, and says "a local file" without one', async () => {
     const named = await open(setup({ info: summary({ sourceHost: 'github.com' }) }));
-    assert.equal(named.caption(), '3 AI screenshots from github.com, just now.');
+    assert.equal(named.caption(), '3 AI screenshots from github.com · just now');
     const bad = await open(setup({ info: summary({ sourceHost: 7 }) }));
-    assert.equal(bad.caption(), '3 AI screenshots from a local page, just now.');
+    assert.equal(bad.caption(), '3 AI screenshots from a local file · just now');
   });
 
-  it('names the capture by its tile count', async () => {
+  it('names the capture by its count, with the thousands separated and the singular for one', async () => {
     const many = await open(setup({ info: summary({ tileCount: 1200 }) }));
     assert.ok(many.caption().startsWith('1,200 AI screenshots from'));
-    const one = await open(setup({ info: summary({ tileCount: 1, fitsOneImage: true }) }));
+    const one = await open(setup({ info: summary({ tileCount: 1 }) }));
     assert.ok(one.caption().startsWith('1 AI screenshot from'));
-    assert.equal(findAll(one.root, (e) => e.id === 'tile-label').length, 0);
+  });
+});
+
+describe('shelf.js: exact edges of the age text', () => {
+  const NOW = 1_700_000_000_000;
+
+  /** @param {number} ageMs */
+  async function captionAt(ageMs) {
+    const t = setup({ info: summary({ createdAt: NOW - ageMs }) });
+    t.context.Date = { now: () => NOW };
+    return (await open(t)).caption();
+  }
+
+  it('turns to minutes at 60 s and to hours at 60 min, counting the minute as 60,000 ms', async () => {
+    const lead = '3 AI screenshots from a local file';
+    assert.equal(await captionAt(59_999), `${lead} · just now`);
+    assert.equal(await captionAt(60_000), `${lead} · 1 min ago`);
+    assert.equal(await captionAt(119_999), `${lead} · 1 min ago`);
+    assert.equal(await captionAt(3_599_999), `${lead} · 59 min ago`);
+    assert.equal(await captionAt(3_600_000), `${lead} · 1 h ago`);
+    assert.equal(await captionAt(7_199_999), `${lead} · 1 h ago`);
+    assert.equal(await captionAt(7_200_000), `${lead} · 2 h ago`);
   });
 });
 
 describe('shelf.js: the thumbnail', () => {
-  it('sizes the box by the ratio of the thumbnail, between 28 px and 82 px', async () => {
+  it('sizes the box by the ratio of the thumbnail, between 28 px and 56 px (the header has one height)', async () => {
     /** @type {[number, number, string][]} */
     const cases = [
-      [320, 480, '82px'],
-      [320, 250, '44px'],
+      [320, 480, '56px'], // 84: cut to 56
+      [320, 250, '44px'], // 43.75: rounded
       [320, 229, '40px'],
-      [320, 100, '28px'],
-      [0, 0, '82px'],
-      [320, 0, '82px'],
-      [0, 480, '82px'],
+      [320, 100, '28px'], // 17.5: raised to 28
+      [0, 0, '56px'], // not known: a square
+      [320, 0, '56px'],
+      [0, 480, '56px'],
     ];
     for (const [w, h, height] of cases) {
-      const shelf = await open(setup({ info: summary({ thumbnailWidthPx: w, thumbnailHeightPx: h }) }));
-      assert.equal(shelf.thumb().style['width'], '56px');
-      assert.equal(shelf.thumb().style['height'], height, `${w} x ${h}`);
-      assert.equal(shelf.thumb().attributes.get('aria-hidden'), 'true');
+      const card = await open(setup({ info: summary({ thumbnailWidthPx: w, thumbnailHeightPx: h }) }));
+      assert.equal(card.thumb().style['width'], '56px');
+      assert.equal(card.thumb().style['height'], height, `${w} x ${h}`);
+      assert.equal(card.thumb().attributes.get('aria-hidden'), 'true');
     }
   });
 
   it('draws the canvas at the device pixel ratio, rounded, between 1 and 3', async () => {
-    /** @type {[number, number, number][]} */
+    /** @type {[number, number][]} */
     const cases = [
-      [1.2, 67, 98],
-      [1.75, 98, 144],
-      [5, 168, 246],
-      [0.5, 56, 82],
-      [Number.NaN, 56, 82],
+      [1.2, 67],
+      [1.75, 98],
+      [5, 168],
+      [0.5, 56],
+      [Number.NaN, 56],
     ];
-    for (const [dpr, width, height] of cases) {
+    for (const [dpr, side] of cases) {
       const t = setup();
       t.context.devicePixelRatio = dpr;
-      const shelf = await open(t);
-      assert.equal(shelf.canvas().width, width, `dpr ${dpr}`);
-      assert.equal(shelf.canvas().height, height, `dpr ${dpr}`);
+      const card = await open(t);
+      assert.equal(card.canvas().width, side, `dpr ${dpr}`);
+      assert.equal(card.canvas().height, side, `dpr ${dpr}`);
     }
+  });
+
+  it('draws the thumbnail from the bytes of the summary, on a canvas', async () => {
+    const t = setup();
+    const card = await open(t);
+    await flush();
+    assert.equal(card.canvas().drawn.length, 1);
+    assert.ok(!t.createdTags.includes('img'));
   });
 });
 
 describe('shelf.js: the parts of the card', () => {
-  it('every button is a plain button; the close button has a title and an icon', async () => {
-    const shelf = await open(setup());
-    const buttons = findAll(shelf.root, (e) => e.tagName === 'BUTTON');
-    assert.equal(buttons.length, 1 + 1 + 3 + 1, 'close, insert, three chips, full image');
+  it('every button is a plain button, in the order of the card', async () => {
+    const card = await open(setup());
+    const buttons = findAll(card.root, (e) => e.tagName === 'BUTTON');
     for (const button of buttons) assert.equal(button.type, 'button', textOf(button));
-    const close = shelf.button('Close (Esc)');
+    assert.deepEqual(
+      buttons.map((b) => b.attributes.get('aria-label') ?? textOf(b).trim()),
+      [
+        'Close (Esc)',
+        'Copy screenshot 1',
+        'Copy screenshot 2',
+        'Copy screenshot 3',
+        'Copy full image',
+        'Open',
+        'Desktop app',
+        'Load the next one after each paste',
+      ],
+    );
+    const close = card.button('Close (Esc)');
     assert.equal(close.title, 'Close (Esc)');
     assert.equal(iconPath(close), 'M4 4L12 12M12 4L4 12');
-    assert.equal(iconPath(shelf.button('Insert 3 screenshots')), 'M8 2.5V10M4.5 6.5L8 10L11.5 6.5M3 13.5H13');
-    assert.equal(iconPath(shelf.button('Copy full image')), 'M5.5 5.5H13V13H5.5Z');
+    assert.equal(card.button('Open').title, 'See it, copy or save it on the capture page');
   });
 
-  it('the status line is a polite live region, and the chips are a labelled group', async () => {
-    const shelf = await open(setup());
-    assert.equal(shelf.statusBox()?.attributes.get('role'), 'status');
-    assert.equal(shelf.statusBox()?.attributes.get('aria-live'), 'polite');
-    const label = findOne(shelf.root, (e) => e.id === 'tile-label', 'label');
-    assert.equal(textOf(label), 'Or copy one at a time');
-    const group = findOne(shelf.root, (e) => e.className === 'chips', 'group');
+  it('the order of the card: the header, the numbers, the status, the buttons, the switch', async () => {
+    const card = await open(setup());
+    assert.deepEqual(
+      card.surface.children.map((c) => c.className),
+      ['main', 'tray', 'says', 'row', 'switch'],
+    );
+    const one = await open(setup({ info: summary({ tileCount: 1 }) }));
+    assert.deepEqual(
+      one.surface.children.map((c) => c.className),
+      ['main', 'tray', 'says', 'row'],
+    );
+  });
+
+  it('the status line is a polite live region, and the numbers are a labelled group', async () => {
+    const card = await open(setup());
+    assert.equal(card.statusBox()?.attributes.get('role'), 'status');
+    assert.equal(card.statusBox()?.attributes.get('aria-live'), 'polite');
+    const group = findOne(card.root, (e) => e.className === 'chips', 'group');
     assert.equal(group.attributes.get('role'), 'group');
-    assert.equal(group.attributes.get('aria-labelledby'), 'tile-label');
-    assert.equal('open' in shelf.root.dataset, true);
+    assert.equal(group.attributes.get('aria-label'), 'AI screenshots');
+    assert.equal('open' in card.root.dataset, true);
+  });
+
+  it('the switch is a button with the role "switch" and a decorative track', async () => {
+    const card = await open(setup());
+    const toggle = findOne(card.root, (e) => e.className === 'switch', 'switch');
+    assert.equal(toggle.attributes.get('role'), 'switch');
+    assert.equal(toggle.attributes.get('aria-checked'), 'true');
+    const track = findOne(toggle, (e) => e.className === 'track', 'track');
+    assert.equal(track.attributes.get('aria-hidden'), 'true');
+  });
+
+  it('the status line marks success and failure with an icon of 14 px, and plain news with none', async () => {
+    const t = setup();
+    const card = await open(t);
+    const icon = () => findAll(/** @type {FakeElement} */ (card.statusBox()), (e) => e.tagName === 'SVG')[0];
+    assert.equal(card.status(), 'Click 1 to start.');
+    assert.equal(icon(), undefined);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.equal(icon()?.attributes.get('width'), '14');
+    assert.equal(iconPath(card.statusBox()), 'M3 8.5L6.5 12L13 4.5');
+    t.clipboard.reject = true;
+    card.chip(2).dispatch('click');
+    await flush();
+    assert.equal(iconPath(card.statusBox()), 'M8 2.5L14 13H2Z');
   });
 
   it('the empty state is a status with the glyph, the message and the close button', async () => {
-    const shelf = await open(setup({ info: null }));
-    const row = findOne(shelf.root, (e) => e.className === 'empty', 'empty row');
+    const card = await open(setup({ info: null }));
+    const row = findOne(card.root, (e) => e.className === 'empty', 'empty row');
     assert.equal(row.attributes.get('role'), 'status');
-    const tile = findOne(shelf.root, (e) => e.className === 'tile', 'tile');
+    const tile = findOne(card.root, (e) => e.className === 'tile', 'tile');
     assert.equal(tile.attributes.get('aria-hidden'), 'true');
     assert.equal(findAll(tile, (e) => e.tagName === 'SVG').length, 1, 'the glyph');
-    assert.equal(
-      textOf(findAll(row, (e) => e.tagName === 'P')[0]),
-      'Nothing to insert yet. Press Alt+Shift+S to spool a page.',
-    );
-    assert.equal(shelf.button('Close (Esc)').type, 'button');
+    const lines = findAll(row, (e) => e.tagName === 'P').map((p) => textOf(p));
+    assert.deepEqual(lines, [
+      'Nothing to paste yet. Press Alt+Shift+S to spool a page.',
+      'Captures stay ready for 60 minutes.',
+    ]);
+    assert.equal(card.button('Close (Esc)').type, 'button');
   });
 
   it('the loading card says so until the service worker answers', async () => {
@@ -339,423 +398,205 @@ describe('shelf.js: the parts of the card', () => {
     await flush();
     await flush();
     assert.equal(textOf(root).includes('Loading'), false);
+    const none = await open(setup({ info: null }));
+    assert.equal(textOf(none.root).includes('Loading'), false, 'the empty state takes it away too');
   });
 });
 
-describe('shelf.js: chips and the full-image button show every state', () => {
-  it('a chip says that it copies, then that it worked or failed, then goes back', async () => {
-    const t = setup();
-    const shelf = await open(t);
-    const chip = /** @type {FakeElement} */ (shelf.chips()[1]);
-    assert.equal(chip.dataset['state'], 'idle');
-    chip.dispatch('click');
-    assert.equal(chip.dataset['state'], 'pending');
-    assert.equal(chip.attributes.get('aria-label'), 'Copy screenshot 2');
-    assert.equal(iconPath(chip), 'M8 2.5A5.5 5.5 0 1 1 2.5 8');
-    assert.equal(textOf(chip), '2');
-    await flush();
-    await flush();
-    assert.equal(chip.attributes.get('aria-label'), 'Screenshot 2 copied');
-    assert.equal(iconPath(chip), 'M3 8.5L6.5 12L13 4.5');
-    t.timers.advance(1999);
-    assert.equal(chip.dataset['state'], 'copied');
-    t.timers.advance(1);
-    assert.equal(chip.dataset['state'], 'idle');
-    assert.equal(chip.attributes.get('aria-label'), 'Copy screenshot 2');
+describe('shelf.js: the card has one size in every state', () => {
+  /** The stylesheet of a card. @param {FakeElement} host */
+  const sheetOf = (host) => String(host.shadow.adoptedStyleSheets[0].text);
 
-    t.clipboard.reject = true;
-    const other = /** @type {FakeElement} */ (shelf.chips()[2]);
-    other.dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(textOf(other), '3 · Failed');
-    assert.equal(other.attributes.get('aria-label'), 'Screenshot 3 not copied');
+  it('the height of the card is fixed by its stylesheet, and many numbers scroll inside it', async () => {
+    const card = await open(setup());
+    const css = sheetOf(card.host);
+    assert.match(css, /\.card \{ height: 360px; max-height: calc\(100% - 32px\);/);
+    assert.match(css, /\.tray \{\s*flex: 1 1 0;[^}]*overflow-y: auto;/);
+    assert.match(css, /\.says \{\s*flex: none; height: 48px;/);
   });
 
-  it('a chip that is copying ignores a second click', async () => {
-    const t = setup({ replies: { [MSG.PAGE_SHELF_GET]: () => new Promise(() => {}) } });
-    const shelf = await open(t);
-    const chip = /** @type {FakeElement} */ (shelf.chips()[0]);
-    chip.dispatch('click');
-    chip.dispatch('click');
-    assert.equal(t.clipboard.writes.length, 1);
+  it('loading, nothing to paste, a refusal, 1 screenshot and 60 screenshots use the same card and the same rules', async () => {
+    /** @type {{ css: string, className: string, style: string }[]} */
+    const seen = [];
+    /** @param {ReturnType<typeof setup>} t */
+    const look = (t) => {
+      const host = /** @type {FakeElement} */ (t.hosts().at(-1));
+      const surface = findOne(t.rootOf(host), (e) => e.className.startsWith('card'), 'card');
+      seen.push({ css: sheetOf(host), className: surface.className, style: JSON.stringify(surface.style) });
+    };
+    const loading = setup();
+    loading.ns.shelf.start();
+    look(loading);
+    for (const info of [null, summary({ tileCount: 1 }), summary({ tileCount: 60 })]) {
+      const t = setup({ info });
+      await open(t);
+      look(t);
+    }
+    const refused = setup({
+      replies: { [MSG.PAGE_SHELF_INFO]: () => ({ ok: false, error: { code: ERR.CAPTURE_EXPIRED, message: 'x' } }) },
+    });
+    await open(refused);
+    look(refused);
+    const gone = setup({
+      replies: { [MSG.PAGE_SHELF_GET]: () => ({ ok: false, error: { code: ERR.CAPTURE_EXPIRED, message: 'x' } }) },
+    });
+    const card = await open(gone);
+    card.chip(1).dispatch('click');
+    await flush();
+    look(gone);
+    for (const state of seen) {
+      assert.deepEqual(state, seen[0], 'no state gives the card a class, a style or a rule of its own');
+    }
+    assert.equal(seen[0]?.className, 'card');
+    assert.equal(seen[0]?.style, '{}', 'no inline size');
   });
 
-  it('the full-image button says "Copied", then goes back; and "Not copied" when it failed', async () => {
-    const t = setup();
-    const shelf = await open(t);
-    const full = shelf.button('Copy full image');
-    full.dispatch('click');
-    assert.equal(full.dataset['state'], 'pending');
-    full.dispatch('click'); // copying: ignored
-    assert.equal(t.clipboard.writes.length, 1);
-    await flush();
-    await flush();
-    assert.equal(textOf(full), 'Copied');
-    t.timers.advance(2000);
-    assert.equal(textOf(full), 'Copy full image');
-    assert.equal(full.dataset['state'], 'idle');
-
-    t.clipboard.reject = true;
-    full.dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(textOf(full), 'Not copied');
-    assert.equal(shelf.status(), 'Could not copy on this page.');
-    assert.equal(shelf.statusBox()?.dataset['level'], 'error');
-    assert.equal(iconPath(shelf.statusBox()), 'M8 2.5L14 13H2Z');
-  });
-
-  it('shows the reason of a refusal instead of the general text, and clears it for the next try', async () => {
-    let refuse = true;
-    const t = setup({
+  it('the source and destination lines are cut to a length that keeps the header from growing without end', async () => {
+    const long = `${'a'.repeat(200)}.example`;
+    const t = setupCards({
+      files: ['src/page/ui-kit.js', 'src/page/shelf.js'],
+      config: config(),
+      hostname: long,
       replies: {
-        [MSG.PAGE_SHELF_GET]: () =>
-          refuse
-            ? { ok: false, error: { code: ERR.SESSION_NOT_FOUND, message: 'A newer capture exists.' } }
-            : { ok: true, pngBase64: PNG_BASE64 },
+        [MSG.PAGE_SHELF_INFO]: () => ({ ok: true, summary: summary({ sourceHost: long }) }),
       },
     });
-    const shelf = await open(t);
-    const full = shelf.button('Copy full image');
-    full.dispatch('click');
+    t.ns.shelf.start();
     await flush();
     await flush();
-    assert.equal(shelf.status(), 'A newer capture exists.');
-
-    refuse = false;
-    t.clipboard.reject = true; // now the browser refuses: the old reason must not show
-    full.dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(shelf.status(), 'Could not copy on this page.');
-  });
-
-  it('a copy that finishes after the shelf closed leaves no timer', async () => {
-    const t = setup();
-    const shelf = await open(t);
-    shelf.button('Copy full image').dispatch('click');
-    t.ns.shelf.dismiss();
-    t.timers.advance(167);
-    await flush();
-    await flush();
-    assert.equal(t.timers.pending, 0);
-    assert.equal(shelf.host.removed, true);
-  });
-
-  it('a timer of a finished copy goes with the shelf', async () => {
-    const t = setup();
-    const shelf = await open(t);
-    shelf.button('Copy full image').dispatch('click');
-    await flush();
-    await flush();
-    t.ns.shelf.dismiss();
-    t.timers.advance(167);
-    assert.equal(t.timers.pending, 0, 'the 2 s timer was cleared');
+    const root = t.rootOf(/** @type {FakeElement} */ (t.hosts().at(-1)));
+    for (const line of findAll(root, (e) => e.className === 'caption')) {
+      assert.ok(textOf(line).length <= 'N AI screenshots from '.length + 48 + ' · 59 min ago'.length, textOf(line));
+    }
   });
 });
 
-describe('shelf.js: what the status line says for an insert', () => {
-  it('says "Inserting…" while the tiles load, as information', async () => {
-    const t = setup({ replies: { [MSG.PAGE_SHELF_GET]: () => new Promise(() => {}) } });
-    const shelf = await open(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    assert.equal(shelf.status(), 'Inserting…');
-    assert.equal(shelf.statusBox()?.dataset['level'], 'info');
-    assert.equal(shelf.button('Insert 3 screenshots').disabled, true);
-  });
-
-  it('"Inserted" is a success with a check mark, and the shelf closes 2 s later', async () => {
-    const t = setup();
-    const target = editor(true);
-    t.page.activeElement = target.el;
-    const shelf = await open(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(shelf.statusBox()?.dataset['level'], 'ok');
-    assert.equal(iconPath(shelf.statusBox()), 'M3 8.5L6.5 12L13 4.5');
-    t.timers.advance(1999);
-    assert.equal('closing' in shelf.root.dataset, false);
-    t.timers.advance(1);
-    assert.equal('closing' in shelf.root.dataset, true);
-    assert.equal(shelf.host.removed, false);
-    t.timers.advance(167);
-    assert.equal(shelf.host.removed, true);
-  });
-
-  it('a refusal of the page opens the steps: one screenshot at a time', async () => {
-    const t = setup();
-    const target = editor(false);
-    t.page.activeElement = target.el;
-    const shelf = await open(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(target.pastes.length, 1);
-    assert.equal(shelf.title(), "This chat won't take them all at once.");
-    assert.ok(shelf.button('Copy screenshot 1 of 3'));
-    assert.equal(findAll(shelf.root, (e) => e.textContent === 'Insert 3 screenshots').length, 0);
-  });
-
-  it('a service worker refusal keeps the card and shows its message, with a warning mark', async () => {
-    const t = setup({
-      replies: {
-        [MSG.PAGE_SHELF_GET]: () => ({
-          ok: false,
-          error: { code: ERR.SESSION_NOT_FOUND, message: 'This shelf has expired.' },
-        }),
-      },
-    });
-    const target = editor(true);
-    t.page.activeElement = target.el;
-    const shelf = await open(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(shelf.statusBox()?.dataset['level'], 'error');
-    assert.equal(iconPath(shelf.statusBox()), 'M8 2.5L14 13H2Z');
-    assert.equal(shelf.button('Insert 3 screenshots').disabled, false);
-    // The text of an earlier refusal does not stay for the next try.
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(target.pastes.length, 0);
-  });
-
-  it('an insert that the shelf closed meanwhile dispatches nothing', async () => {
+describe('shelf.js: the full-image button shows every state', () => {
+  it('says "Copying…", then "Full image copied"; and goes back when it failed', async () => {
     /** @type {(value: unknown) => void} */
     let answer = () => {};
     const t = setup({
-      replies: { [MSG.PAGE_SHELF_GET]: () => new Promise((resolve) => (answer = resolve)) },
+      replies: {
+        [MSG.PAGE_SHELF_GET]: () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      },
     });
-    const target = editor(true);
-    t.page.activeElement = target.el;
-    const shelf = await open(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    t.ns.shelf.dismiss();
-    t.timers.advance(167);
+    const card = await open(t);
+    const full = card.button('Copy full image');
+    full.dispatch('click');
+    assert.equal(textOf(full), 'Copying…');
+    full.dispatch('click'); // a second press while it runs starts nothing
+    assert.equal(t.sent.filter((m) => m.type === MSG.PAGE_SHELF_GET).length, 1);
     answer({ ok: true, pngBase64: PNG_BASE64 });
     await flush();
+    assert.equal(textOf(full), 'Full image copied');
+    assert.equal(card.status(), 'The full image is on the clipboard. Press Ctrl+V.');
+
+    full.dispatch('click');
+    answer({ ok: false, error: { code: ERR.SESSION_TOO_LARGE, message: 'This image is too large to copy. Use the AI screenshots.' } });
     await flush();
-    assert.equal(target.pastes.length, 0);
-    assert.equal(t.timers.pending, 0);
-    assert.equal(shelf.host.removed, true);
+    assert.equal(textOf(full), 'Copy full image');
+    assert.equal(card.status(), 'This image is too large to copy. Use the AI screenshots.');
+    assert.equal(full.disabled, false);
   });
 
-  it('a page that throws while it takes the paste is a refusal, not a crash', async () => {
+  it('a copy in the document takes "Full image copied" away: the clipboard is the user\'s again', async () => {
     const t = setup();
-    const target = new FakeElement('div');
-    target.isContentEditable = true;
-    target.addEventListener('paste', () => {
-      throw new Error('the editor broke');
-    });
-    t.page.activeElement = target;
-    const shelf = await open(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
+    const card = await open(t);
+    const full = card.button('Copy full image');
+    full.dispatch('click');
     await flush();
-    await flush();
-    assert.equal(shelf.title(), "This chat won't take them all at once.");
+    assert.equal(textOf(full), 'Full image copied');
+    t.win.dispatch('copy');
+    assert.equal(textOf(full), 'Copy full image');
   });
 });
 
 describe('shelf.js: closing', () => {
-  it('Esc, the close button and dismiss() close with the animation, in that order of events', async () => {
+  it('the close button and dismiss() close with the animation', async () => {
     const t = setup();
-    const first = await open(t);
-    const listener = t.win.listeners.get('keydown')?.[0];
-    assert.equal(listener?.capture, true, 'it sees the key before the page does');
-    t.win.dispatch('keydown', { key: 'Escape' });
-    assert.equal('closing' in first.root.dataset, true);
-    assert.equal(first.host.removed, false);
-    t.timers.advance(167);
-    assert.equal(first.host.removed, true);
+    const card = await open(t);
+    card.button('Close (Esc)').dispatch('click');
+    assert.equal('closing' in card.root.dataset, true);
+    assert.equal(card.host.removed, false);
+    t.timers.advance(166);
+    assert.equal(card.host.removed, false);
+    t.timers.advance(1);
+    assert.equal(card.host.removed, true);
 
-    const second = await open(t);
-    second.button('Close (Esc)').dispatch('click');
-    assert.equal('closing' in second.root.dataset, true);
-
-    const third = await open(t);
+    const other = await open(t);
     t.ns.shelf.dismiss();
-    assert.equal('closing' in third.root.dataset, true);
+    assert.equal('closing' in other.root.dataset, true);
+    t.timers.advance(167);
+    assert.equal(other.host.removed, true);
   });
 
-  it('Esc is left alone while the user composes text, and with Meta, Alt or Ctrl', async () => {
+  it('Esc is left alone while the user composes text, and with Meta, Alt or Ctrl, also over the card', async () => {
     const t = setup();
-    const shelf = await open(t);
-    for (const mod of ['isComposing', 'metaKey', 'altKey', 'ctrlKey']) {
-      t.win.dispatch('keydown', { key: 'Escape', [mod]: true });
+    const card = await open(t);
+    card.surface.dispatch('pointerenter');
+    for (const more of [{ isComposing: true }, { metaKey: true }, { altKey: true }, { ctrlKey: true }]) {
+      const event = t.win.dispatch('keydown', { key: 'Escape', ...more });
+      assert.equal(event.defaultPrevented, false, JSON.stringify(more));
     }
-    t.win.dispatch('keydown', { key: 'Enter' });
-    assert.equal('closing' in shelf.root.dataset, false);
-    assert.equal(t.win.dispatch('keydown', { key: 'Escape' }).defaultPrevented, true);
-    assert.equal('closing' in shelf.root.dataset, true);
+    assert.equal('closing' in card.root.dataset, false);
   });
 
-  it('a new shelf closes the old one for good: no key listener of it, no animation', async () => {
+  it('a new card closes the old one for good: no key listener of it, no animation', async () => {
     const t = setup();
     const first = await open(t);
     const second = await open(t);
-    assert.equal(t.win.listenerCount('keydown'), 1, 'only the new shelf listens');
-    assert.equal('closing' in first.root.dataset, false, 'it goes at once');
     assert.equal(first.host.removed, true);
+    assert.equal('closing' in first.root.dataset, false);
     assert.equal(second.host.removed, false);
+    assert.equal(t.win.listenerCount('keydown'), 1);
   });
 
-  it('a shelf that the extension left behind goes at once, without an animation', async () => {
+  it('a card that the extension left behind goes at once, without an animation', async () => {
     const t = setup();
-    const shelf = await open(t);
+    const card = await open(t);
     t.extension.id = undefined;
     t.timers.advance(1000);
-    assert.equal(shelf.host.removed, true);
-    assert.equal('closing' in shelf.root.dataset, false);
+    assert.equal(card.host.removed, true);
+    assert.equal('closing' in card.root.dataset, false);
     assert.equal(t.timers.pending, 0);
   });
 
-  it('a close while "Inserted" waits cancels the timer of the shelf', async () => {
+  it('a close while the next screenshot waits to be written leaves no timer and writes nothing', async () => {
     const t = setup();
-    const target = editor(true);
-    t.page.activeElement = target.el;
-    const shelf = await open(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
+    const card = await open(t);
+    card.chip(1).dispatch('click');
     await flush();
-    await flush();
-    t.win.dispatch('keydown', { key: 'Escape' });
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    card.button('Close (Esc)').dispatch('click');
     t.timers.advance(167);
-    assert.equal(t.timers.pending, 0, 'the 2 s timer is gone');
-    assert.equal(shelf.host.removed, true);
-  });
-});
-
-describe('shelf.js: exact edges of the age text', () => {
-  const NOW = 1_700_000_000_000;
-
-  /** @param {number} ageMs */
-  async function captionAt(ageMs) {
-    const t = setup({ info: summary({ createdAt: NOW - ageMs, widthPx: 100, heightPx: 200 }) });
-    t.context.Date = { now: () => NOW };
-    return (await open(t)).caption();
-  }
-
-  it('turns to minutes at 60 s and to hours at 60 min, counting the minute as 60,000 ms', async () => {
-    const lead = '3 AI screenshots from a local page';
-    assert.equal(await captionAt(59_999), `${lead}, just now.`);
-    assert.equal(await captionAt(60_000), `${lead}, 1 min ago.`);
-    assert.equal(await captionAt(119_999), `${lead}, 1 min ago.`);
-    assert.equal(await captionAt(3_599_940), `${lead}, 59 min ago.`);
-    assert.equal(await captionAt(3_599_999), `${lead}, 59 min ago.`);
-    assert.equal(await captionAt(3_600_000), `${lead}, 1 h ago.`);
-    assert.equal(await captionAt(7_199_999), `${lead}, 1 h ago.`);
-    assert.equal(await captionAt(7_200_000), `${lead}, 2 h ago.`);
-  });
-});
-
-describe('shelf.js: more of the card', () => {
-  it('draws the thumbnail from the bytes of the summary', async () => {
-    const t = setup();
-    const shelf = await open(t);
+    assert.equal(t.timers.pending, 0);
+    t.timers.advance(1000);
     await flush();
-    assert.equal(shelf.canvas().drawn.length, 1);
-    assert.equal(shelf.surface.attributes.get('aria-label'), 'Spool: last capture');
-  });
-
-  it('the empty state takes the loading card away', async () => {
-    const shelf = await open(setup({ info: null }));
-    assert.equal(textOf(shelf.root).includes('Loading'), false);
-    const none = await open(setup({ info: summary({ tileCount: 0 }) }));
-    assert.equal(textOf(none.root).includes('Loading'), false);
-  });
-
-  it('the clipboard gets the bytes of the tile or of the full image', async () => {
-    const t = setup();
-    const shelf = await open(t);
-    shelf.chips()[0]?.dispatch('click');
-    shelf.button('Copy full image').dispatch('click');
-    for (const write of t.clipboard.writes) {
-      const blob = await write.image;
-      assert.equal(blob.type, 'image/png');
-      assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    }
-    assert.equal(t.clipboard.writes.length, 2);
-  });
-
-  it('the small icons are 14 px: the chip states and the status line', async () => {
-    const t = setup();
-    const shelf = await open(t);
-    const width = (/** @type {any} */ node) => findAll(node, (e) => e.tagName === 'SVG')[0]?.attributes.get('width');
-    const chip = /** @type {FakeElement} */ (shelf.chips()[0]);
-    chip.dispatch('click');
-    assert.equal(width(chip), '14', 'spinner');
-    await flush();
-    await flush();
-    assert.equal(width(chip), '14', 'check mark');
-    t.clipboard.reject = true;
-    shelf.button('Copy full image').dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(width(shelf.statusBox()), '14', 'status');
-  });
-
-  it('a late answer of an insert after the shelf closed does not change the status line', async () => {
-    /** @type {(value: unknown) => void} */
-    let answer = () => {};
-    const t = setup({
-      replies: { [MSG.PAGE_SHELF_GET]: () => new Promise((resolve) => (answer = resolve)) },
-    });
-    const target = editor(false);
-    t.page.activeElement = target.el;
-    const shelf = await open(t);
-    shelf.button('Insert 3 screenshots').dispatch('click');
-    assert.equal(shelf.status(), 'Inserting…');
-    t.ns.shelf.dismiss();
-    answer({ ok: false, error: { code: ERR.SESSION_NOT_FOUND, message: 'Too late.' } });
-    await flush();
-    await flush();
-    assert.equal(shelf.status(), 'Inserting…');
-  });
-});
-
-describe('shelf.js: the focus is in a frame', () => {
-  /** @param {number} tileCount */
-  async function openInFrame(tileCount = 3) {
-    const t = setup({ info: summary({ tileCount, fitsOneImage: tileCount === 1 }) });
-    t.page.activeElement = new FakeElement('iframe');
-    const shelf = await open(t);
-    return { t, shelf };
-  }
-
-  it('disables Insert and says why; the tiles can still be copied', async () => {
-    const { t, shelf } = await openInFrame();
-    const insert = shelf.button('Insert 3 screenshots');
-    assert.equal(insert.disabled, true);
-    assert.equal(shelf.status(), 'Spool cannot insert into an embedded frame. Click a number to copy one instead.');
-    assert.equal(shelf.statusBox()?.dataset['level'], 'error');
-    shelf.chips()[0]?.dispatch('click');
     assert.equal(t.clipboard.writes.length, 1);
   });
 
-  it('a click on Insert dispatches nothing and asks for no tile', async () => {
-    const { t, shelf } = await openInFrame();
-    const before = t.sent.length;
-    shelf.button('Insert 3 screenshots').dispatch('click');
+  it('a copy that finishes after the card closed changes nothing', async () => {
+    /** @type {(value: unknown) => void} */
+    let answer = () => {};
+    const t = setup({
+      replies: {
+        [MSG.PAGE_SHELF_GET]: () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      },
+    });
+    const card = await open(t);
+    card.chip(1).dispatch('click');
+    card.button('Close (Esc)').dispatch('click');
+    t.timers.advance(167);
+    answer({ ok: true, pngBase64: PNG_BASE64 });
     await flush();
-    await flush();
-    assert.equal(t.sent.length, before, 'no page/shelf-get');
-    assert.equal(shelf.status(), 'Spool cannot insert into an embedded frame. Click a number to copy one instead.');
-  });
-
-  it('one image: the text points to Copy full image', async () => {
-    const { shelf } = await openInFrame(1);
-    assert.equal(shelf.status(), 'Spool cannot insert into an embedded frame. Click Copy full image.');
-    assert.equal(shelf.button('Insert 1 screenshot').disabled, true);
-  });
-
-  it('with the focus in a field of the page itself, Insert works', async () => {
-    const t = setup();
-    const target = editor(true);
-    t.page.activeElement = target.el;
-    const shelf = await open(t);
-    assert.equal(shelf.button('Insert 3 screenshots').disabled, false);
-    assert.equal(shelf.status(), '');
+    assert.equal(t.clipboard.landed.length, 0, 'its write did not land');
+    assert.equal(t.consoleErrors.length, 0);
+    assert.equal(t.timers.pending, 0);
   });
 });

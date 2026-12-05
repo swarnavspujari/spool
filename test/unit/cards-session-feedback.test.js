@@ -1,11 +1,11 @@
 // @ts-check
 /**
  * Tests for the feedback that the cards give after a capture: the shared card kit, the toast
- * and the shelf (src/page/ui-kit.js, src/page/toast.js, src/page/shelf.js):
- *  - a new capture closes the toast and the shelf of an earlier capture, also after the
- *    scripts were injected again;
- *  - the toast and the shelf name the real shortcut keys;
- *  - the toast asks "Save to a folder?" for the capture that carries the question.
+ * and the card of the last capture (src/page/ui-kit.js, src/page/toast.js, src/page/shelf.js):
+ *  - a new capture closes the toast and the card of an earlier capture, also after the
+ *    scripts were injected again, with everything that they listen to (a card that stays for a
+ *    long time must not keep a paste listener after it is gone);
+ *  - the toast and the card name the real shortcut keys.
  * Split out of capture-session-feedback.test.js.
  */
 import assert from 'node:assert/strict';
@@ -14,19 +14,47 @@ import { describe, it } from 'node:test';
 import { ERR, MSG, PROTOCOL_VERSION, TARGET } from '../../src/shared/protocol.js';
 import { flush } from '../helpers/agent-page.js';
 import { loadClassic } from '../helpers/load-classic.js';
-import { FakeElement, findAll, findOne, setupCards, textOf } from '../helpers/fake-card-dom.js';
+import { FakeElement, findAll, setupCards, textOf } from '../helpers/fake-card-dom.js';
 
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const TOKEN = '0c9d6a52-7b1e-4f3a-9a40-2d8e5b7c1f66';
 const PNG_BASE64 = 'iVBORw0KGgo=';
+/** Everything that a card listens to outside its own elements. */
+const WINDOW_EVENTS = ['keydown', 'paste', 'copy', 'cut'];
 
 // ---------------------------------------------------------------------------------------------
 // A new capture closes the cards of an earlier capture
 // ---------------------------------------------------------------------------------------------
 
-/** A page with the cards loaded. @param {string[]} [files] */
-function cardPage(files = ['src/page/ui-kit.js', 'src/page/toast.js', 'src/page/shelf.js']) {
-  return setupCards({ files });
+/**
+ * A page with the cards loaded.
+ * @param {string[]} [files]
+ * @param {Record<string, unknown>} [config]  The config of the page (a card of mode 'shelf').
+ */
+function cardPage(files = ['src/page/ui-kit.js', 'src/page/toast.js', 'src/page/shelf.js'], config) {
+  return setupCards({
+    files,
+    config,
+    intersection: true,
+    replies: {
+      [MSG.PAGE_GET_TILE]: () => ({ ok: true, pngBase64: PNG_BASE64 }),
+      [MSG.PAGE_SHELF_GET]: () => ({ ok: true, pngBase64: PNG_BASE64 }),
+      [MSG.PAGE_SHELF_INFO]: () => ({
+        ok: true,
+        summary: {
+          tileCount: 4,
+          widthPx: 1500,
+          heightPx: 7000,
+          createdAt: Date.now(),
+          sourceHost: 'github.com',
+          saveLabel: '',
+          thumbnailPngBase64: PNG_BASE64,
+          thumbnailWidthPx: 320,
+          thumbnailHeightPx: 480,
+        },
+      }),
+    },
+  });
 }
 
 /** @param {Record<string, unknown>} [more] */
@@ -44,6 +72,11 @@ function captureConfig(more = {}) {
 }
 
 /** @param {Record<string, unknown>} [more] */
+function shelfConfig(more = {}) {
+  return captureConfig({ mode: 'shelf', shelfToken: TOKEN, ...more });
+}
+
+/** @param {Record<string, unknown>} [more] */
 function summary(more = {}) {
   return {
     sessionId: SESSION,
@@ -58,10 +91,18 @@ function summary(more = {}) {
     thumbnailPngBase64: PNG_BASE64,
     thumbnailWidthPx: 320,
     thumbnailHeightPx: 480,
-    save: { location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false },
+    save: { location: 'none', label: 'Not saved', files: 0, needsPermission: false },
     warnings: [],
     ...more,
   };
+}
+
+/** A long capture: its toast stays until it is closed. @param {Record<string, unknown>} [more] */
+const longSummary = (more = {}) => summary({ heightPx: 7000, tileCount: 4, fitsOneImage: false, ...more });
+
+/** @param {ReturnType<typeof cardPage>} t */
+function listenerCounts(t) {
+  return [...WINDOW_EVENTS.map((type) => t.win.listenerCount(type)), t.doc.listenerCount('visibilitychange')];
 }
 
 describe('ui.dismissCards closes every card, also one of an earlier injection', () => {
@@ -83,15 +124,43 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
     assert.equal(t.win.listenerCount('keydown'), 0, 'and so is its Esc listener');
   });
 
-  it('closes a shelf too, and both at once', () => {
+  it('a long toast, which stays for as long as the user needs it, goes with all that it listens to', async () => {
     const t = cardPage();
+    t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
+    await flush();
+    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 1], 'Esc, paste, copy, cut, and the visibility of the tab');
+    t.timers.advance(30 * 60 * 1000);
+    assert.equal(t.hosts().length, 1, 'still there after half an hour');
+    // A paste starts the wait before the next write; the next capture arrives in that moment.
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    for (const file of ['src/page/ui-kit.js', 'src/page/toast.js', 'src/page/shelf.js']) {
+      loadClassic(file, t.context);
+    }
+    t.ns.ui.dismissCards();
+    assert.equal(t.hosts().length, 0);
+    assert.deepEqual(listenerCounts(t), [0, 0, 0, 0, 0]);
+    assert.equal(t.timers.pending, 0, 'no timer of the tray is left');
+    t.timers.advance(10_000);
+    await flush();
+    assert.equal(t.clipboard.writes.length, 0, 'an old toast does not write the clipboard of a new capture');
+    assert.equal(t.consoleErrors.length, 0);
+  });
+
+  it('closes the card of the last capture too, with its guard, and both at once', async () => {
+    const t = cardPage(undefined, shelfConfig());
     t.ns.toast.show({ config: captureConfig(), summary: summary(), copy: 'copied' });
     t.ns.ui.dismissCards();
     t.ns.shelf.start();
+    await flush();
+    await flush();
+    assert.equal(t.hosts().length, 1);
+    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 0]);
     for (const file of ['src/page/ui-kit.js', 'src/page/shelf.js']) loadClassic(file, t.context);
     t.ns.ui.dismissCards();
     assert.equal(t.hosts().length, 0);
-    assert.equal(t.win.listenerCount('keydown'), 0);
+    assert.deepEqual(listenerCounts(t), [0, 0, 0, 0, 0]);
+    assert.equal(t.observers.at(-1)?.disconnected, true, 'the visibility guard ended');
+    assert.equal(t.timers.pending, 0);
   });
 
   it('a card that is closed with the registry does not keep its timers: no late error', () => {
@@ -107,7 +176,7 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
     const t = cardPage();
     for (let i = 0; i < 3; i += 1) {
       t.ns.toast.show({ config: captureConfig(), summary: summary(), copy: 'copied' });
-      t.timers.advance(10_000); // the countdown ends, and the toast closes
+      t.timers.advance(10_000); // the countdown of a short toast ends, and it closes
     }
     assert.equal(t.hosts().length, 0);
     assert.equal(t.ns.cardClosers?.size, 0);
@@ -120,12 +189,26 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
     assert.equal(t.hosts().length, 0);
   });
 
-  it('a new card still replaces the card that is on screen', () => {
+  it('a new card still replaces the card that is on screen, also a toast that would stay', () => {
     const t = cardPage();
-    t.ns.toast.show({ config: captureConfig(), summary: summary(), copy: 'copied' });
-    t.ns.toast.show({ config: captureConfig(), summary: summary(), copy: 'copied' });
+    t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
+    t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
     assert.equal(t.hosts().length, 1);
-    assert.equal(t.win.listenerCount('keydown'), 1);
+    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 1]);
+  });
+
+  it('the card of the last capture takes the place of a long toast in the same tab, and the other way round', async () => {
+    const t = cardPage(undefined, shelfConfig());
+    t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
+    t.ns.shelf.start();
+    await flush();
+    await flush();
+    assert.equal(t.hosts().length, 1, 'one tray in a tab');
+    const root = t.rootOf(/** @type {FakeElement} */ (t.hosts().at(-1)));
+    assert.ok(textOf(root).includes('Paste the last capture'));
+    t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
+    assert.equal(t.hosts().length, 1);
+    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 1]);
   });
 });
 
@@ -133,7 +216,7 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
 // The real shortcut keys
 // ---------------------------------------------------------------------------------------------
 
-describe('the toast and the shelf show the real keys', () => {
+describe('the toast and the card show the real keys', () => {
   /** @param {Record<string, unknown> | undefined} shortcuts @param {number} [tiles] */
   function toastText(shortcuts, tiles = 3) {
     const t = cardPage(['src/page/ui-kit.js', 'src/page/toast.js']);
@@ -149,22 +232,21 @@ describe('the toast and the shelf show the real keys', () => {
   it('the toast hint names the key from the config', () => {
     assert.equal(
       toastText({ start: 'Ctrl+Shift+Y', insert: 'Ctrl+Shift+I' }),
-      'Long capture? In your chat tab, press Ctrl+Shift+I to insert all 3 screenshots.',
+      'Paste it, then click 2 for the next one. In another tab: press Ctrl+Shift+I, then paste once per screenshot.',
     );
   });
 
   it('the toast hint keeps the manifest key when the config has no keys', () => {
     assert.equal(
       toastText(undefined),
-      'Long capture? In your chat tab, press Alt+Shift+V to insert all 3 screenshots.',
+      'Paste it, then click 2 for the next one. In another tab: press Alt+Shift+V, then paste once per screenshot.',
     );
   });
 
   it('the toast hint names no key when the command has none', () => {
     const text = toastText({ start: 'Alt+Shift+S', insert: '' });
     assert.ok(!text.includes('Alt+Shift+V'));
-    assert.ok(text.includes('Set a shortcut for "Insert last capture"'));
-    assert.ok(text.includes('insert all 3 screenshots'));
+    assert.ok(text.includes('set a shortcut for Spool in your browser, then use it to paste the rest.'));
   });
 
   /**
@@ -174,16 +256,7 @@ describe('the toast and the shelf show the real keys', () => {
   async function shelfText(shortcuts, infoReply) {
     const t = setupCards({
       files: ['src/page/ui-kit.js', 'src/page/shelf.js'],
-      config: {
-        protocolVersion: PROTOCOL_VERSION,
-        sessionId: SESSION,
-        mode: 'shelf',
-        shelfToken: TOKEN,
-        msg: MSG,
-        err: ERR,
-        target: TARGET,
-        ...(shortcuts === undefined ? {} : { shortcuts }),
-      },
+      config: shelfConfig(shortcuts === undefined ? {} : { shortcuts }),
       replies: { [MSG.PAGE_SHELF_INFO]: infoReply },
     });
     t.ns.shelf.start();
@@ -193,28 +266,28 @@ describe('the toast and the shelf show the real keys', () => {
   }
 
   const nothing = () => ({ ok: true, summary: null });
-  const refused = (/** @type {string} */ message) => () => ({
+  const refused = (/** @type {string} */ message, /** @type {string} */ code = ERR.SESSION_NOT_FOUND) => () => ({
     ok: false,
-    error: { code: ERR.SESSION_NOT_FOUND, message },
+    error: { code, message },
   });
 
-  it('the empty shelf names the key that starts a capture', async () => {
+  it('the empty card names the key that starts a capture', async () => {
     const text = await shelfText({ start: 'Ctrl+Shift+Y', insert: 'Ctrl+Shift+I' }, nothing);
-    assert.ok(text.includes('Nothing to insert yet. Press Ctrl+Shift+Y to spool a page.'), text);
+    assert.ok(text.includes('Nothing to paste yet. Press Ctrl+Shift+Y to spool a page.'), text);
   });
 
-  it('the empty shelf keeps the manifest key without keys in the config', async () => {
+  it('the empty card keeps the manifest key without keys in the config', async () => {
     const text = await shelfText(undefined, nothing);
-    assert.ok(text.includes('Nothing to insert yet. Press Alt+Shift+S to spool a page.'), text);
+    assert.ok(text.includes('Nothing to paste yet. Press Alt+Shift+S to spool a page.'), text);
   });
 
-  it('the empty shelf names no key when the command has none', async () => {
+  it('the empty card names no key when the command has none', async () => {
     const text = await shelfText({ start: '', insert: '' }, nothing);
-    assert.ok(text.includes('Nothing to insert yet. Click the Spool button to spool a page.'), text);
+    assert.ok(text.includes('Nothing to paste yet. Click the Spool button to spool a page.'), text);
     assert.ok(!text.includes('Alt+Shift'));
   });
 
-  it('a refusal of the worker or the offscreen document names the real insert key', async () => {
+  it('a refusal of the worker or the offscreen document names the real key of the card', async () => {
     const message = 'A newer capture exists. Press Alt+Shift+V again.';
     assert.ok(
       (await shelfText({ start: 'a', insert: 'Ctrl+Shift+I' }, refused(message))).includes(
@@ -223,104 +296,28 @@ describe('the toast and the shelf show the real keys', () => {
     );
     assert.ok(
       (await shelfText({ start: 'a', insert: '' }, refused(message))).includes(
-        'A newer capture exists. Run Insert last capture again.',
+        'A newer capture exists. Open the last capture here again.',
       ),
     );
     // A message without a key stays as it is.
-    assert.ok((await shelfText({ start: 'a', insert: 'b' }, refused('Sender not allowed.'))).includes('Sender not allowed.'));
-  });
-});
-
-describe('the toast asks "Save to Pictures › Screenshots?"', () => {
-  /** @param {Record<string, unknown>} save */
-  function toastWith(save) {
-    const t = cardPage(['src/page/ui-kit.js', 'src/page/toast.js']);
-    t.ns.toast.show({
-      config: captureConfig(),
-      summary: summary({ save: { location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false, ...save } }),
-      copy: 'copied',
-    });
-    const host = /** @type {FakeElement} */ (t.hosts().at(-1));
-    const root = t.rootOf(host);
-    return {
-      t,
-      host,
-      root,
-      button: (/** @type {string} */ label) =>
-        findOne(root, (e) => e.tagName === 'BUTTON' && textOf(e).trim() === label, `button "${label}"`),
-      has: (/** @type {string} */ label) =>
-        findAll(root, (e) => e.tagName === 'BUTTON' && textOf(e).trim() === label).length > 0,
-    };
-  }
-
-  it('shows the question, "Set up" and "Not now", for the capture that asks', () => {
-    const x = toastWith({ askFolder: true });
-    const text = textOf(x.root);
-    assert.ok(text.includes('Save to Pictures › Screenshots?'));
-    assert.ok(text.includes('Saved to Downloads › Spool'), 'the caption says where it went');
-    assert.ok(x.has('Set up'));
-    assert.ok(x.has('Not now'));
-    assert.ok(!x.has('Reconnect'));
-    assert.ok(!x.has('Choose folder'));
-  });
-
-  it('"Set up" opens the setup page, and closes the toast', async () => {
-    const x = toastWith({ askFolder: true });
-    x.button('Set up').dispatch('click');
-    await flush();
-    assert.deepEqual(
-      x.t.sent.map((m) => [m.type, m.section]),
-      [[MSG.PAGE_OPEN_OPTIONS, 'setup']],
+    assert.ok(
+      (await shelfText({ start: 'a', insert: 'b' }, refused('Sender not allowed.', ERR.FORBIDDEN_SENDER))).includes(
+        'Sender not allowed.',
+      ),
     );
-    x.t.timers.advance(300);
-    assert.equal(x.host.removed, true);
   });
 
-  it('the link "Change" in the caption opens the setup page, with or without the question', async () => {
-    for (const askFolder of [true, false]) {
-      const x = toastWith({ askFolder });
-      const change = findOne(x.root, (e) => e.className === 'link change', 'Change');
-      assert.equal(textOf(change), 'Change');
-      change.dispatch('click');
-      await flush();
-      assert.deepEqual(
-        x.t.sent.map((m) => [m.type, m.section]),
-        [[MSG.PAGE_OPEN_OPTIONS, 'setup']],
-      );
-    }
-  });
-
-  it('"Not now" closes the toast and sends nothing', async () => {
-    const x = toastWith({ askFolder: true });
-    x.button('Not now').dispatch('click');
-    await flush();
-    assert.deepEqual(x.t.sent, []);
-    x.t.timers.advance(300);
-    assert.equal(x.host.removed, true);
-  });
-
-  it('stays 15 s like the other question, not 6 s', () => {
-    const x = toastWith({ askFolder: true });
-    x.t.timers.advance(14_000);
-    assert.equal(x.host.removed, false);
-    x.t.timers.advance(1_500);
-    assert.equal(x.host.removed, true);
-  });
-
-  it('shows no question without the flag, but keeps the link "Change"', () => {
-    const x = toastWith({});
-    assert.ok(!x.has('Set up'));
-    assert.ok(!textOf(x.root).includes('Save to Pictures › Screenshots?'));
-    assert.ok(findAll(x.root, (e) => e.className === 'link change').length === 1);
-  });
-
-  it('a folder that needs permission keeps its own question, also with the flag', () => {
-    const x = toastWith({ askFolder: true, needsPermission: true, folderLabel: 'Pictures/Screenshots' });
-    const text = textOf(x.root);
-    assert.ok(text.includes('Reconnect Pictures › Screenshots?'));
-    assert.ok(x.has('Reconnect'));
-    assert.ok(x.has('Not now'));
-    assert.ok(!x.has('Set up'));
-    assert.equal(findAll(x.root, (e) => e.className === 'link change').length, 0);
+  it('the card has its own words for an expired or a replaced capture, with the real keys', async () => {
+    const keys = { start: 'Ctrl+Shift+Y', insert: 'Ctrl+Shift+I' };
+    assert.ok(
+      (await shelfText(keys, refused('x', ERR.CAPTURE_EXPIRED))).includes(
+        'This capture has expired. Capture again with Ctrl+Shift+Y.',
+      ),
+    );
+    assert.ok(
+      (await shelfText(keys, refused('x', ERR.CAPTURE_REPLACED))).includes(
+        'A newer capture replaced this one. Press Ctrl+Shift+I again.',
+      ),
+    );
   });
 });

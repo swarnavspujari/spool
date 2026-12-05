@@ -1,27 +1,49 @@
 // @ts-check
 /**
- * The shelf is bound to the capture that was the last one when it opened, and it does not paste into a frame:
- *  - A shelf that stays open while the user captures another page does not hand out the tiles of
- *    the new capture. It says "A newer capture exists." and the page of the tab gets no paste.
- *    Opening the shelf again serves the newer capture.
- *  - When the focus is in an iframe, the shelf says that it cannot insert into the frame and does
- *    not dispatch the paste event to the top page. A tile can still be copied with a click.
+ * The card of the last capture is bound to the capture that was the last one when it opened, and
+ * it writes nothing into a page or a frame:
+ *  - A card that stays open while the user captures another page does not hand out the
+ *    screenshots of the new capture. It says that a newer capture exists and turns its numbers
+ *    off. Opening the card again serves the newer capture.
+ *  - When the cursor is in an iframe, the numbers copy as everywhere and the user's own Ctrl+V
+ *    pastes into the frame. The card cannot see a paste inside a frame, so it does not load the
+ *    next one by itself (the user clicks the numbers), and the host page gets no paste event.
  *
  * The command itself is started through the test hook of the service worker (a real shortcut is a
  * browser feature that a test cannot press), like in shelf.spec.js.
  */
-import { expect, startShelf, test } from './fixtures.js';
+import { expect, startShelf, test, waitForResult } from './fixtures.js';
 import {
-  dismissToast,
+  axNodes,
   overlayHostCount,
   pressCardButton,
   shownScreenshots,
   waitForAx,
   waitForText,
 } from './driver.js';
-import { captureChatAndFinish, waitForCopiedToast } from './post-capture.js';
+import { captureChatAndFinish, describeImageDifference } from './post-capture.js';
+import { base64ToBytes, pollUntil } from './util.js';
+import { decodePng } from '../test/helpers/png-decode.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
+
+const FIRST_STATUS = /^(Screenshot 1 is on the clipboard\. Press .+\.|Click 1 to start\.)$/;
+/** What the card says when its capture is not the last one any more (today's worker, or version 2). */
+const NEWER =
+  /^(A newer capture exists\. (Press .+ again\.|Open the last capture here again\.)|A newer capture replaced this one\.( Press .+ again\.)?)$/;
+
+/**
+ * Closes the card of a page with its close button (a card that stays leaves Esc to the page).
+ * @param {Page} page
+ */
+async function closeCard(page) {
+  await page.bringToFront();
+  await pressCardButton(page, 'Close (Esc)');
+  await pollUntil(async () => (await overlayHostCount(page)) === 0, {
+    timeoutMs: 10_000,
+    message: 'the card did not close',
+  });
+}
 
 /**
  * Makes a capture in `page` and closes the toast.
@@ -31,99 +53,122 @@ import { captureChatAndFinish, waitForCopiedToast } from './post-capture.js';
  */
 async function capture(page, server, bands) {
   await captureChatAndFinish(page, server, { bands, auto: true });
-  await waitForCopiedToast(page);
-  await dismissToast(page);
+  await waitForText(page, /^(Screenshot 1 of \d+ is on your clipboard|Copied)$/, 60_000);
+  await closeCard(page);
 }
 
-/** @param {Page} tab @returns {Promise<number>} The tile count that the shelf shows. */
-function shownTiles(tab) {
-  return shownScreenshots(tab);
+/** @param {Page} tab */
+async function buttons(tab) {
+  return (await axNodes(tab)).filter((n) => n.role === 'button');
 }
 
-/**
- * Brings a tab to the front, so that its shelf is on the screen and a mouse click reaches it.
- * @param {Page} tab
- */
-async function front(tab) {
-  await tab.bringToFront();
-}
-
-test('shelf binding: a newer capture is refused by the open shelf, and a new shelf serves it', async ({
+test('shelf binding: a newer capture is refused by the open card, and a new card serves it', async ({
   page,
   context,
   server,
 }) => {
   await capture(page, server, 900);
 
-  // The shelf of capture A is open in a second tab, and the user does not press Insert yet.
+  // The card of capture A is open in a second tab.
   const tab = await context.newPage();
   await tab.goto(server.url('/shelf-editor.html'));
   await tab.bringToFront();
   await tab.click('#editor');
   await startShelf(tab);
-  const tilesA = await shownTiles(tab);
-  expect(tilesA, 'capture A has several tiles').toBeGreaterThan(1);
+  const tilesA = await shownScreenshots(tab);
+  expect(tilesA, 'capture A has three screenshots or more').toBeGreaterThan(2);
+  await waitForText(tab, FIRST_STATUS);
 
   // In the first tab the user captures another page: capture B, a different one.
   await capture(page, server, 500);
+  const resultB = await waitForResult(context);
 
-  // Back in the second tab: the shelf still shows A. Insert is refused, and nothing is pasted.
-  await front(tab);
-  await pressCardButton(tab, `Insert ${tilesA} screenshots`);
-  const message = await waitForText(tab, /^A newer capture exists\. (Press .+ again\.|Run Insert last capture again\.)$/);
-  expect(message).toContain('A newer capture exists.');
-  expect(await tab.evaluate(() => /** @type {any} */ (window).__pasted), 'the editor got no paste').toBeNull();
-  expect(await overlayHostCount(tab), 'the shelf stays open and shows why').toBe(1);
+  // Back in the second tab: the card still shows A. The last number was never read into this
+  // page, so the click asks the worker, and the worker refuses: nothing of B comes out.
+  await tab.bringToFront();
+  await pressCardButton(tab, `Copy screenshot ${tilesA}`);
+  const message = await waitForText(tab, NEWER);
+  expect(message).toMatch(/newer capture/);
+  expect(await overlayHostCount(tab), 'the card stays open and shows why').toBe(1);
+  // The capture is gone for this card: every number and Copy full image are off.
+  await pollUntil(
+    async () => {
+      const all = await buttons(tab);
+      const numbers = all.filter((n) => /screenshot \d+/i.test(n.name));
+      const full = all.find((n) => n.name === 'Copy full image');
+      return numbers.length === tilesA && numbers.every((n) => n.disabled) && full?.disabled === true;
+    },
+    { timeoutMs: 10_000, message: 'the numbers of the old card were not turned off' },
+  );
+  await waitForText(tab, new RegExp(`^${tilesA} AI screenshots from `));
 
-  // A chip and "Copy full image" are refused in the same way. The clipboard is not written with B.
-  await pressCardButton(tab, 'Copy screenshot 1');
-  await waitForText(tab, /^A newer capture exists\./);
-  await pressCardButton(tab, 'Copy full image');
-  await waitForText(tab, /^A newer capture exists\./);
-
-  // The user presses the shortcut again: a new shelf, bound to capture B.
+  // The user presses the shortcut again: a new card, bound to capture B.
   await startShelf(tab);
   const tilesB = await shownScreenshots(tab);
-  await pressCardButton(tab, `Insert ${tilesB} screenshot${tilesB === 1 ? '' : 's'}`);
-  await waitForText(tab, /^Inserted \d+ screenshots?\.$/);
-  const pasted = await tab.evaluate(() => /** @type {any} */ (window).__pasted);
-  expect(pasted, 'the editor got the paste of capture B').not.toBeNull();
-  expect(pasted.names).toHaveLength(tilesB);
-  const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
-  expect(pasted.names[0]).toBe(`screenshot-01-of-${pad(tilesB)}.png`);
+  expect(tilesB).toBe(resultB.tilePlan.length);
+  await waitForText(tab, FIRST_STATUS);
+  await pressCardButton(tab, /^(Copy screenshot 1|Screenshot 1 is on the clipboard)$/);
+  await waitForText(tab, /^Screenshot 1 is on the clipboard\. Press .+\.$/);
+  await tab.click('#editor');
+  await tab.keyboard.press(process.platform === 'darwin' ? 'Meta+V' : 'Control+V');
+  const pasted = await pollUntil(
+    async () => {
+      const all = await tab.evaluate(() => /** @type {any} */ (window).__pastes);
+      return all.length === 1 && all[0].base64 ? all[0] : null;
+    },
+    { timeoutMs: 10_000, message: 'the paste did not reach the editor' },
+  );
+  const image = decodePng(base64ToBytes(pasted.base64[0]));
+  expect(describeImageDifference(image, await resultB.decodeTile(0)), 'the paste is screenshot 1 of capture B').toBe('');
 });
 
-test('shelf in a frame: it does not paste into the host page, and a tile can still be copied', async ({
+test('shelf in a frame: the numbers copy, the user pastes into the frame, and the host page gets no paste', async ({
   page,
   context,
   server,
 }) => {
   await capture(page, server, 900);
+  const result = await waitForResult(context);
 
   const tab = await context.newPage();
   await tab.goto(server.url('/shelf-frame.html'));
   await tab.bringToFront();
-  // The focus goes into the editor inside the frame: for the host page, the active element is the
+  // The cursor goes into the editor inside the frame: for the host page, the active element is the
   // <iframe> element.
-  await tab.frameLocator('#frame').locator('#editor').click();
+  const editor = tab.frameLocator('#frame').locator('#editor');
+  await editor.click();
   expect(await tab.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
   await startShelf(tab);
+  const tiles = await shownScreenshots(tab);
+  expect(tiles).toBeGreaterThan(1);
+  await waitForText(tab, FIRST_STATUS);
+  const texts = (await axNodes(tab)).map((n) => n.name).join(' | ');
+  expect(/frame/i.test(texts.replace(/Embedded composer/g, '')), 'no word about frames: nothing is refused').toBe(false);
 
-  const tiles = await shownTiles(tab);
-  await waitForText(tab, 'Spool cannot insert into an embedded frame. Click a number to copy one instead.');
+  /** The pastes that the editor in the frame got. */
+  const framePastes = () => editor.evaluate(() => /** @type {any} */ (window).__pastes);
+  const paste = process.platform === 'darwin' ? 'Meta+V' : 'Control+V';
 
-  // The button is off: a real click on it does nothing, and nothing is pasted anywhere.
-  await pressCardButton(tab, `Insert ${tiles} screenshots`, { even: 'disabled' });
-  await tab.waitForTimeout(500);
-  await waitForText(tab, 'Spool cannot insert into an embedded frame. Click a number to copy one instead.');
+  for (const n of [1, 2]) {
+    await tab.bringToFront();
+    await pressCardButton(tab, new RegExp(`^(Copy screenshot ${n}|Screenshot ${n} is on the clipboard)$`));
+    await waitForAx(tab, 'button', `Screenshot ${n} is on the clipboard`);
+    await editor.click();
+    await tab.keyboard.press(paste);
+    const got = await pollUntil(
+      async () => {
+        const all = await framePastes();
+        return all.length === n && all[n - 1].base64 ? all[n - 1] : null;
+      },
+      { timeoutMs: 10_000, message: `paste ${n} did not reach the editor in the frame` },
+    );
+    expect(got.trusted, 'the user\'s own paste').toBe(true);
+    const image = decodePng(base64ToBytes(got.base64[0]));
+    expect(describeImageDifference(image, await result.decodeTile(n - 1)), `the paste is screenshot ${n}`).toBe('');
+    // The card did not see that paste (it is inside the frame): the number stays "on the
+    // clipboard", and the next one is not loaded by itself.
+    await tab.waitForTimeout(700);
+    await waitForAx(tab, 'button', `Screenshot ${n} is on the clipboard`);
+  }
   expect(await tab.evaluate(() => /** @type {any} */ (window).__topPaste), 'the host page got no paste').toBe(0);
-  const inner = await tab.frameLocator('#frame').locator('body').evaluate(
-    () => /** @type {any} */ (window).__pasted,
-  );
-  expect(inner, 'the frame got no paste').toBeNull();
-
-  // A tile can still be copied (a trusted click).
-  await pressCardButton(tab, 'Copy screenshot 1');
-  await waitForAx(tab, 'button', 'Screenshot 1 copied');
-  expect(await tab.evaluate(() => /** @type {any} */ (window).__topPaste)).toBe(0);
 });

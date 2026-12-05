@@ -927,8 +927,8 @@ isolated world. So every page script follows these rules:
   stopped, so the page still receives it.
 
 ### `ui-kit.js` → `__spool.ui`
-Shared pieces of the toast and the shelf (the overlay keeps its own, older copy).
-- `createCardHost(css, { onOrphan, onDismiss })` → `{ host, shadow, root, listen, keepOnTop, destroy,
+Shared pieces of the toast and the card of the last capture (the overlay keeps its own, older copy). Types: `types/page-cards.d.ts`.
+- `createCardHost(css, { onOrphan, onDismiss })` → `{ host, shadow, root, listen, closeOnEscape, keepOnTop, raise, destroy,
   isDestroyed }`. The host has a **closed** shadow root, styles only through a constructable
   `CSSStyleSheet` (`BASE_CSS` + `css`), no attribute but `popover="manual"`, and the same top layer
   rules as the overlay (a child of `<html>`, or of the open modal dialog). A watchdog (1000 ms)
@@ -936,167 +936,232 @@ Shared pieces of the toast and the shelf (the overlay keeps its own, older copy)
   `onOrphan`. A new card closes the earlier cards. The registry `ns.cardClosers` holds one closer for each card
   on screen (`onDismiss`, then `destroy()`), also for a card of an earlier injection: each
   injection loads new instances of the scripts, and only the registry in the namespace survives.
-  `dismissCards()` calls every closer, so an old toast does not stay on the page and does not take the
-  Esc key of a new capture. `listen(target,
+  `dismissCards()` calls every closer, so an old card does not stay on the page and keeps no listener
+  (Esc, paste, copy, cut, visibility) of a new capture. `listen(target,
   type, handler, options)` acts only on trusted events, never throws, and is removed by `destroy()`.
+  `raise()`: hide the popover and show it again, which puts the card last in the top layer, above a
+  page element that a hit test does not see (`pointer-events: none`).
+- `closeOnEscape(surface, close, persistent)`: one `keydown` listener on the window, in the capture phase. A card that hides by
+  itself (`persistent` false: the short toast) takes every plain Esc, closes, and the page does not get the key. A card that
+  **stays** (`persistent` true: the long toast, the card of the last capture) takes Esc **only while the pointer is over
+  `surface` or the focus is inside the card** (`ShadowRoot.activeElement`). In every other case it does not touch the event: a chat
+  stops its answer with Esc, and the close button is the way to close the card. Esc with Ctrl, Meta or Alt, and Esc while the user
+  composes text (`isComposing`), are never taken.
 - `send(config, key, fields)` → `Promise<{ ok: true, data } | { ok: false, code, message }>`: one
   message to the service worker; `key` is a name in `config.msg` (for example `PAGE_GET_TILE`).
   Never throws.
-- `copyImage(promiseOfBlob)` → `Promise<boolean>`: `navigator.clipboard.write([new ClipboardItem({
-  'image/png': promise })])`. The call is made at once, so the caller must be in the task of the
-  user's gesture with no `await` before. False when the browser refuses, the API is missing or the
-  image fails. `pngBlob(base64)`, `drawPng(canvas, base64)` (uses `createImageBitmap`, never an
-  `<img>` or a blob URL, so the CSP of the page cannot block it), `focusedElement()` (looks into open
-  shadow roots; `null` for `<body>`), `isFrameOwner(element)` (`iframe`, `frame`, `object`, `embed`),
+- `writeImage(promiseOfBlob)` → `Promise<{ ok: true } | { ok: false, reason, name }>`: `navigator.clipboard.write([new
+  ClipboardItem({ 'image/png': promise })])`. The call is made at once, so a caller that needs the user's gesture calls it with no
+  `await` before. `reason`: `'unavailable'` (the page has no clipboard API, for example an `http:` page; nothing is called),
+  `'data'` (the image promise failed), `'blocked'` (the browser refused: `NotAllowedError` for a document without the focus or a
+  page with `Permissions-Policy: clipboard-write=()`, `SecurityError`, or any other refusal that is not the image's own failure).
+  `name` is the name of the browser's error. Never rejects. `canWriteImage()` tells if the API is there.
+  `copyImage(promiseOfBlob)` → `Promise<boolean>` is `(await writeImage(p)).ok` (the agent calls it).
+- `pngBlob(base64)`, `drawPng(canvas, base64)` (uses `createImageBitmap`, never an
+  `<img>` or a blob URL, so the CSP of the page cannot block it), `pageHidden()` (`document.visibilityState` is `'hidden'`),
+  `pageFocused()` (`document.hasFocus()`),
   `shortcutOf(config, 'start' | 'insert')` (the key of `config.shortcuts`, `''` when the command has none,
   the manifest key when the config has no keys), `withKeys(config, text)` (puts the real keys into
-  "Press Alt+Shift+V again." and "Press Alt+Shift+S to spool a page."), `dismissCards()`, `icon(name)`, `glyph()`, `num`, `sizeText`, `tileFileName`.
+  "Press Alt+Shift+V again." and "Press Alt+Shift+S to spool a page.", which the worker and the offscreen document write, as in
+  "Nothing to paste yet. Press Alt+Shift+S to spool a page."; a command without a key gets "Open the last capture here again."
+  and "Click the Spool button to spool a page."), `dismissCards()`, `icon(name)`, `glyph()`, `num`, `sizeText`, `tileFileName`.
 - `keysOf(config, 'start' | 'insert' | 'paste')` → `{ parts, text }`: a key as it shows on screen. The worker writes the keys for
   the system of the user into `config.keys` (`src/lib/keys.js`: "Alt+Shift+V" on Windows and Linux, "⌃⇧V" on a Mac;
   the Paste key is "Ctrl+V" or "⌘V"). A config without `keys` gets `config.shortcuts` split at "+" and the Paste key of
   `navigator.platform`. No parts: the command has no key. `withKeys` puts these texts into the messages.
-- `findPasteTarget({ remembered, ignore })` → `{ element, kind }`: where a paste goes. In this order: the element that has the
-  focus when it `takesPaste` (a textarea, an input, an editable element; connected to the page; not `ignore`), then `remembered`
-  when it is still in the page and takes a paste, then the composer that `findComposer()` finds, then any focused element
-  (`kind` `'other'`), then the body (`'none'`). `findComposer()` looks at the editable elements that are on the screen, in the page
-  and in open shadow roots (at most 60,000 elements and 200 roots), and `pickComposer` takes the one that sits lowest, among
-  editors whose bottom edges are within 48 px the largest. Nothing takes the focus.
-- `planBatches(count, limit)` cuts into batches of at most `limit`; `mapLimit(count, limit, work)` runs `work(i)` with at most
-  `limit` at once and stops at the first failure; `exceedsClipboard(widthPx, heightPx, maxBytes)` is `width × height × 4`
-  against the limit (a copy of `exceedsClipboardLimit` in `src/lib/clipboard-limit.js`: `test/unit/clipboard-limit.test.js`).
-  `createCardHost` also gives `raise()`: hide the popover and show it again, which puts the card last in the top layer, above a
-  page element that a hit test does not see (`pointer-events: none`).
+- `limitsOf(config)` → `{ maxImages, maxClipboardBytes }`: `config.limits`, or the built-in copies of `MAX_IMAGES_PER_MESSAGE` (20)
+  and `MAX_CLIPBOARD_BITMAP_BYTES` (256 MiB), which `test/unit/clipboard-limit.test.js` checks against `constants.js`.
+  `exceedsClipboard(widthPx, heightPx, maxBytes)` is `width × height × 4`
+  against the limit (a copy of `exceedsClipboardLimit` in `src/lib/clipboard-limit.js`).
+- `goneReason(config, code, message, place)` → the words of a card for an error reply that says the capture is gone for good, or
+  `''` for any other code. `E_CAPTURE_EXPIRED`: "This capture has expired. Capture again with Alt+Shift+S." (the real key; "…with
+  the Spool button." without one). `E_CAPTURE_REPLACED`: "A newer capture replaced this one."; `place` `'shelf'` adds "Press
+  Alt+Shift+V again." `E_SESSION_NOT_FOUND` (the worker does not know the capture): the message of the reply through `withKeys`,
+  or the words for "expired" when it has none.
+- **`createTray(options)`** → `{ element, copy(item, how?), adopt(index), setExternal(state, reason?), prompt(), setAdvance(on),
+  state(), stop() }`: the row of numbered buttons ("chips"), one for each AI screenshot, that the toast and the card of the last
+  capture share. `options`: `card` (its `listen`), `config`, `count`, `place` (`'toast' | 'shelf'`), `load(item)` and
+  `fallback(item)` (two requests to the worker, each a `Promise<Reply>`; `item` is a 0-based screenshot or `'full'`), `ready?()`
+  (the guard of the card), `advance?` (paste-to-advance at the start), `onStatus(status)` (a line for the card: `{ kind, level,
+  text, hint?, item? }`) and `onChange?()`.
+  - **Chips.** The label is the number. States for the life of the card, with these accessible names (also the tooltip): idle
+    "Copy screenshot 3"; loading "Copying screenshot 3"; on the clipboard "Screenshot 3 is on the clipboard"; done "Screenshot 3
+    pasted" (the tray saw the paste) or "Screenshot 3 copied" (another item took its place and no paste was seen); failed
+    "Screenshot 3 was not copied: <reason>". Nothing resets a chip after a time. The **next** chip (the lowest that is not done,
+    after the one on the clipboard) has an outline (`data-next`). The chips have one width, so a number never moves when a state
+    changes. More than `limits.maxImagesPerMessage` (20) screenshots: a line after chip 20 (and 40, …) and the note "Most AI chats
+    take 20 images in one message. Send after 20, then go on."
+  - **One clipboard queue.** Every write of the card goes through `copy()`. A click starts `clipboard.write` in the same task. A
+    new request takes the place of one that has not ended: the image promise of the older write is rejected, so that write
+    fails, and its chip goes back to the state that it had. When the browser already has the image of the older write (that
+    write cannot be stopped), the new write starts when the older one ended (at most 1 s later). So the newest request is always
+    the last write. A chip shows as on the clipboard only after its own write was accepted and no newer request exists, and one
+    chip at most is on the clipboard. `copy('full')` uses the same queue; after it no chip is on the clipboard. The requests to
+    the worker (`fallback`) keep the same order: one at a time, the next one only after the answer, and a request that was
+    replaced before it was sent is not sent.
+  - **Bytes.** The image of an item is asked for with `load(item)` when it is needed. When screenshot `k` is on the clipboard,
+    `k + 1` is fetched ahead, so the next write has its bytes at once. The tray keeps these two and no more. A page without
+    the clipboard API gets no bytes at all, and after a write that the worker made nothing is fetched ahead.
+  - **Failures**, in this order. (1) The reply says that the capture is gone (`goneReason`): the status says why, every chip is
+    off (`disabled`) and `state().gone` is true, for good. (2) The page has no clipboard API, or the browser refused the write:
+    the tray sends `fallback(item)`; `{ copied: true }` → on the clipboard; anything else (also an error reply) → the chip fails
+    with "This page blocks copying. Open the capture page and copy there." and the status has `kind: 'blocked'` (the card
+    makes **Open** stand out). (3) Any other failure: the chip fails with the message of the reply (for `E_SESSION_TOO_LARGE`
+    and for any reply that has one), or "Could not copy screenshot 3. Try again." The reason is in the status line and in the
+    name and tooltip of the chip, and it stays until the next action.
+  - **Paste-to-advance.** The tray listens for trusted `paste`, `copy` and `cut` events on the window (capture phase). Of a paste
+    it reads **`event.clipboardData.types` and nothing else** (never the items, the files or the data), and it never calls
+    `preventDefault` or `stopPropagation`. An *image paste* has `'Files'` and no `'text/plain'`. Armed: paste-to-advance is on, a
+    chip `k` is on the clipboard, and nothing paused it. Armed and image paste: `k` is done ("pasted"). The last one: "All N
+    pasted." After screenshot 20 (the limit of one message): "20 pasted. Send your message, then click 21.", paused. Else, **250
+    ms later and never inside the paste** (the page reads its paste first), the tray writes `k + 1` through the queue: "Screenshot
+    4 is on the clipboard. Press Ctrl+V." A second image paste before that write ended is `k` again: "Screenshot 3 may be in
+    twice. Remove one." (the next status keeps that warning). **Paused** ("Paused. Click a number to go on."; the chip on the
+    clipboard goes back to done or idle) by: a trusted paste that is not an image paste, a trusted `copy` or `cut` in the document
+    (the clipboard is not Spool's any more), `ready()` false at the time of the write. A refused write whose fallback also
+    failed pauses with "Click 4 to copy the next one." A click on any chip arms it again from that chip. A paste inside a
+    cross-origin frame is not seen: the user clicks the numbers.
+  - **The guard.** `ready()` is asked in the same task before anything brings bytes into the page or writes the clipboard: a
+    click, the fetch ahead, a write after a paste, `copy(0, 'first')`. Not ready: no `load`, no write; a click gets the status
+    "Something on this page covers Spool. Click again in a moment.", a write after a paste pauses, and the first screenshot
+    turns into "Click 1 to start."
+  - `copy(0, 'first')`: the first screenshot without a click. Refused by the browser and by the worker: no failure is shown,
+    the status is "Click 1 to start." (`prompt()`). `adopt(index)`: another writer (the agent, at finish) put that screenshot on
+    the clipboard. `setExternal('pending' | 'failed' | 'idle', reason?)`: the state of that other copy; while it is pending the
+    chips are off, so the two writes cannot race. `stop()`: the card closes; no timer and no request stays.
+- Version 2 removed what only the synthetic paste used: `findPasteTarget`, `findComposer`, `pickComposer`, `takesPaste`,
+  `isFrameOwner`, `planBatches`, `mapLimit`, `focusedElement`. No page script makes a `ClipboardEvent` or a `DataTransfer`.
 - Names that markup can shadow are read through the prototypes (see "Names that the page can
   shadow"), like in the other files.
 
 ### `toast.js` → `__spool.toast`
 - `show({ config, summary, copy })` → `{ setCopy(state, detail?), close() } | null`. `summary` is the
-  `FinishSummary` (section 7.4), `copy` is `'pending' | 'copied' | 'failed' | 'skipped'`
-  (`'skipped'`: the setting `copyOnDone` is off, nothing is copied, the state is final at once). A fifth state, `'toolarge'`: the
-  image is too tall to copy as one image: "Too tall to copy. Saved instead." (not saved: "Too tall to copy.", with the note
-  "Open the capture to save it."; some files not saved: "Too tall to copy. 2 of 6 files didn't save."). The block says "Press [keys]
-  in your chat to insert the N screenshots." (no "Long capture?", no paste hint), and the line for a desktop app stays. It closes the toast
+  `FinishSummary` (section 7.4). `copy` is the state of the copy of AI screenshot 1 that finish makes: `'pending' | 'copied' |
+  'failed' | 'skipped'` (`'skipped'`: the setting `copyOnDone` is off, nothing is copied, the state is final at once).
+  `'toolarge'` (version 1) is still accepted and shows like `'skipped'` on a long toast. It closes the toast
   that is on screen. `null` for a summary without a session ID. `dismiss()` closes the current toast.
-- Short capture (`fitsOneImage`): thumbnail on a `<canvas>` (the top of the image), the title,
-  "1,500 × 2,210 px · Saved to <place>" (the place: see below), **Open** (`page/open-result`) and
-  "Paste [Ctrl] [V]" (`config.keys.paste`: "⌘ V" on a Mac).
-  Long capture: stacked thumbnail, "Copied. Press Ctrl+V for the full image." ("⌘V" on a Mac: the title teaches
-  the key that pastes the full image), "N AI screenshots ready · Saved to <label>", a tinted block (the main route) with "Long capture? In
-  your chat tab, press [Alt]+[Shift]+[V] to insert all N screenshots." (the key is `config.keys.insert`, one keycap for each key,
-  with a "+" between them except for the glyphs of a Mac; with no key: "Set a shortcut for "Insert last capture" in your browser.
-  Then press it in your chat tab to insert all N screenshots.", no keycaps), the line "Desktop app: drag them from Pictures ›
-  Screenshots › Spool for AI." (the place of the save, then the folder of the AI screenshots: `TILES_FOLDER` in the toast is a copy of
-  `TILES_FOLDER_NAME` in `src/lib/names.js`, and `test/unit/toast-teaching.test.js` checks it; only for a save that wrote files, with
-  the setting `saveTiles` on), then "Or copy one at a time" with the links **Open** and, for a save in Downloads, **Show in folder** on
-  the same row, and one chip for each AI screenshot, labelled "1",
-  "2" … (`aria-label` "Copy screenshot N"; a trusted click calls `clipboard.write` with a promise of
-  `page/get-tile`; the chip says "N · Copied" for 2 s, with `aria-label` "Screenshot N copied"). The toast has no "more actions" menu: no
-  action is behind it. There is **no** "drag all tiles" chip: Chromium cannot drag several files to
-  another tab.
-- **Show in folder** (a button on a short toast, a link on a long one) shows for a save in Downloads with files saved (also with
-  `needsPermission`: the files are in Downloads). A trusted click sends `page/show-in-folder { sessionId }`. The toast stays; when the
+- **Short capture** (`tileCount` is 1): thumbnail on a `<canvas>` (the top of the image), the title ("Copying…", "Copied", "Not
+  copied" with `detail` or "Use Open to copy it.", "Ready" for `'skipped'`), the caption "1,500 × 2,210 px" with the save state
+  (below), **Save**, **Open** (`page/open-result`; the toast closes when the reply is `ok`) and "Paste [Ctrl] [V]"
+  (`config.keys.paste`: "⌘ V" on a Mac) when the copy worked. No chips.
+- **Long capture** (`tileCount` > 1; `fitsOneImage` is not looked at) is the **tray**. It **never hides by itself**: no
+  countdown, no bar, and `summary.teach` is ignored. It closes with the close button, with Esc under the rule of
+  `closeOnEscape` (the pointer over it or the focus inside it), or when a new capture or a new card starts in the tab.
+  - Title: `'pending'` "Copying screenshot 1…"; `'copied'` "Screenshot 1 of N is on your clipboard"; `'failed'` "Not copied"
+    with `detail` (or "Click 1 to try again.") in the note; `'skipped'` "N screenshots ready". After that the title follows the
+    tray: "Copying screenshot 3…", "Screenshot 3 of N is on your clipboard", "The full image is on your clipboard", "All N
+    screenshots are done", "This capture is gone".
+  - Caption: "N AI screenshots · 1,152 × 60,000 px" with the save state.
+  - A tinted block with the route: "Paste it, then click 2 for the next one. In another tab: press [Alt]+[Shift]+[V], then paste
+    once per screenshot." (the key is `config.keys.insert`, one keycap for each key, with a "+" between them except for the
+    glyphs of a Mac; with no key: "… In another tab: set a shortcut for Spool in your browser, then use it to paste the rest.").
+    The first sentence follows the tray: the next number, "Paste it." for the last one, "Click 1, paste it, then click the next
+    number." when nothing is on the clipboard.
+  - The chips: `ui.createTray` with `load` = `page/get-tile { sessionId, index }` (`page/get-clipboard` for `'full'`), `fallback`
+    = `page/clipboard-fallback { sessionId, item }`, `advance` = `config.settings.pasteAdvance` (on unless it is `false`), and
+    **no `ready`**: the toast has no guard against a cover, because it only offers the capture that this same page just made.
+    `setCopy('copied')` → `tray.adopt(0)`: chip 1 is on the clipboard and screenshot 2 is fetched ahead. `'pending'` and
+    `'failed'` go to `tray.setExternal`. Paste-to-advance runs here too, when the user pastes in the captured tab.
+  - The line of the tray (a failure, a pause, "Screenshot 3 may be in twice.") shows in the note; what is on the clipboard is in
+    the title. A status of kind `'blocked'` makes **Open** the main button.
+  - Actions: **Save**, **Open** (`page/open-result`; the long toast stays), **Desktop app** (`page/open-window`; tooltip "A small
+    window with the numbers, for apps outside the browser"), the link **Copy full image** (`tray.copy('full')`; left out when
+    `fullBytes` is 0 or `ui.exceedsClipboard(...)`), and **Show in folder**. A request that the worker refuses shows its message
+    in the note; a second press while one runs does nothing.
+- **Saving.** The save state comes from `summary.save`, and after a press on Save from the reply. "Saved" is said only for a
+  save that wrote files (`location` not `'none'`, `files` > 0, no `error`): **never for zero files**.
+  - Nothing saved and no problem: no save text (the caption ends with "· Not saved" only when `config.settings.autoSave` is on).
+  - Saved: the caption ends with "· Saved to <place>", and there is no Save button.
+  - A save that finish made and that did not work (auto-save on): a warning block, with **Save** as the main button:
+    "Not saved: <folder> needs your permission." (`needsPermission`), "Not saved: <folder> is missing." (`folderMissing`), "Not
+    saved: <error>", or "2 of 6 files didn't save. <error>" when some files were written (`failed`; "Some files" without the
+    count). `<folder>` is `save.folderLabel` in the format of the place ("Your folder" when the reply has none).
+  - **Save** sends `page/save { sessionId }`. The button says "Saving…" and ignores a second press. A save that wrote the files:
+    the caption gets "· Saved to <place>" and the button says "Saved" and is off. `opened: true`: the note says "Chrome needs one
+    click to save to <folder>. Finish it in the tab that opened." (`folderMissing`: "<folder> is missing. Choose a folder in the
+    tab that opened."), and the button stays. Any other result: the note has the reason (the texts above, or "Not saved. Try
+    again."), and the button stays. An error reply: its message.
+  - The first-save question (`save.askFolder`), the **Reconnect** block, the link **Change** and the line "Desktop app: drag
+    them from …" are gone. The toast never sends `page/open-options`.
+- **Show in folder** (a button on a short toast, a link on a long one) shows for a save in Downloads that wrote files, also after
+  a press on Save. A trusted click sends `page/show-in-folder { sessionId }`. The toast stays; when the
   worker refuses, its message shows in the note. It does not show for a folder that the user picked: the browser has no call to reveal it.
-- **Open** (tooltip "See it, copy or save it again"), **Set up**, **Reconnect** and **Change** wait for the
-  reply of the worker (`page/open-result` or `page/open-options`). The toast closes when the reply is
-  `ok`. When it is not (the capture is gone, the tab did not open, the worker did not answer), the toast
-  stays, shows the message in the note, and the countdown waits while the request runs. A second press
-  while a request runs does nothing.
-- A save in Downloads (`save.location` `downloads`, files saved, no `needsPermission`) adds a link
-  **Change** to the caption ("... · Saved to Downloads › Spool · Change", `aria-label` "Change the save
-  location"). It opens `page/open-options` with section `setup`. It is the standing way to a folder.
-- Questions (a block with a heading and two buttons; each stays 15 s):
-  - `save.askFolder` (no folder is chosen, one of the first three captures, 7.10): "Save to Pictures ›
-    Screenshots?" with **Set up** (`page/open-options`, section `setup`) and **Not now** (closes the
-    toast, stores nothing).
-  - `save.needsPermission` (a folder is chosen, but the browser has not granted access now, or the folder is
-    gone; the files went to Downloads): "Reconnect <folder>?" ("<folder>" is `save.folderLabel` in the
-    format of the place; "your folder" when the reply has none) with **Reconnect** (`page/open-options`,
-    section `reconnect`) and **Not now**. The caption says "Saved to Downloads › Spool this time", and has
-    no **Change** link. This block wins over `askFolder`.
-- Some files did not save (`save.error` with `save.files` > 0; `save.failed` is how many): the title is
-  "Copied, but 2 of 6 files didn't save." (`pending` "Copying…" first; `skipped`: "2 of 6 files didn't
-  save."; `failed`: "Not copied. 2 of 6 files didn't save."; without `failed`: "some files"), with a warning
-  level, **Open** as the main button, and the note "The full image is on your clipboard. Open the capture
-  to save the rest." The note shows first, and the first line of `summary.warnings` follows it.
-- Titles: `pending` "Copying…"; `skipped` "Saved" (not saved: "Not saved"); `copied` "Copied and saved"
-  (not saved: "Copied", the caption says why); long "Full image copied"; `failed` "Saved, not copied" or "Not copied", with `detail` (for
-  example "This image is too large to copy. Use the AI screenshots.") or "Use Open to copy or save it."
-  as a second line. The first line of `summary.warnings` shows under the caption.
-- The place of the save (`<label>`) shows in one format in the toast, the result page and Options:
+- The note shows, in this order: the line of the tray (or the failure of the first copy), the result of Save, the message of a
+  refused button, the first line of `summary.warnings`.
+- The place of the save (`<place>`) shows in one format in the toast, the capture page and Settings:
   "Downloads › Spool" for a save in Downloads, the names of the folder and of the folders below it for a
   chosen folder ("Pictures › Screenshots"; "Screenshots" when the user picked a folder of that name).
   `SaveInfo.label` on the wire is `Downloads/<folderName>` or the names joined with "/";
-  `formatSaveLabel()` in `src/lib/labels.js` makes the text (the result page, Options). The toast has
+  `formatSaveLabel()` in `src/lib/labels.js` makes the text (the capture page, Settings). The toast has
   its own copy, `placeLabel`, because a page script cannot import a module;
   `test/unit/toast-labels.test.js` checks that both give the same text.
-- `summary.teach === true` (one of the first three captures of more than one tile, 7.10): the toast has no countdown and no bar. It
-  stays until the user closes it (Esc, the close button, **Open**) or a new capture closes it. Hover and focus change nothing.
-- Countdown: 6 s, which starts when the copy is not `pending` any more. Hover, focus inside the toast
-  and a tile that is being copied hold it. **Esc closes the toast and the page does not get that key**
-  (a modal dialog of the page stays open). The close button has `aria-label` "Close (Esc)".
-- The toast never takes the focus, never uses `innerHTML` (all text of the capture goes through
-  `textContent`), has `role="status"` and `aria-live="polite"`. Motion: in 250 ms (y +8 px), out
+- **Countdown, short toast only**: 6 s, which starts when the copy is not `pending` any more. Hover, focus inside the toast, a
+  request that runs (Open, Save) and **a tab that is not shown** (`document.visibilityState` `'hidden'`, with a
+  `visibilitychange` listener) hold it; it goes on with the time that was left. After the answer of Save it has 6 s again. **Esc
+  closes a short toast and the page does not get that key** (a modal dialog of the page stays open). The close button has
+  `aria-label` "Close (Esc)".
+- The toast never takes the focus (a press on it does not move the focus), never uses `innerHTML` (all text of the capture goes
+  through `textContent`), has `role="status"` and `aria-live="polite"`. A long toast is at most as high as the window; many
+  numbers scroll inside it. Motion: in 250 ms (y +8 px), out
   167 ms; `prefers-reduced-motion`: opacity only and no countdown bar.
 
 ### `shelf.js` → `__spool.shelf`
-- `start()` opens the shelf; `dismiss()` closes it. Needs `config.mode === 'shelf'` and a
+The card of the last capture, in any tab ("shelf" is the name in the code only; no text on screen uses it).
+- `start()` opens the card; `dismiss()` closes it. Needs `config.mode === 'shelf'` and a
   `config.shelfToken` (1 to 64 characters), else it does nothing. `agent.start()` calls it in that
   mode (the service worker always calls `agent.start()`).
-- It finds the place of the paste first (`ui.findPasteTarget`, see `ui-kit.js`), asks `page/shelf-info`, and shows the capture
-  that its token is bound to: the thumbnail, the title "Insert into this chat?", the line "5 AI screenshots from github.com, 4 min
-  ago." (the host name is `ShelfSummary.sourceHost`: where the pixels come from; "from a local page" when it is empty; the age
-  is "just now", "N min ago", "N h ago") and "Into chat.example.com" (the host of the page that the shelf is in: where they would go; it
-  reads `location.hostname`, which markup cannot replace). The reply is the `ShelfSummary`: size, age, host, the place of the saved
-  files (for the hint about a desktop app), thumbnail; no title, no session ID, no warnings. Then **Insert N screenshots** ("Insert 1
-  screenshot"), one chip for each tile, and **Copy full image**. `{ summary: null }` → "Nothing to insert yet. Press Alt+Shift+S to
-  spool a page.", "Captures stay ready for 60 minutes." and "Desktop app? This shortcut works in browser tabs only. Capture a
-  page, then press Ctrl+V in the app, or drag the screenshots from the Spool for AI folder."; an error reply shows its message alone. The shelf asks for image
-  bytes only after a click: **Insert** reads every tile, a chip reads its tile, **Copy full image**
-  reads the full image. A refusal on the click (for example "A newer capture exists. Press
-  Alt+Shift+V again.") shows in the status line in place of the usual texts. The texts show the real keys
-  (`ui.withKeys`).
-- When the recorded element is a frame owner (`ui.isFrameOwner`: `iframe`, `frame`, `object`,
-  `embed`, also inside an open shadow root), the page scripts cannot reach into that frame, and an event
-  that they dispatch at it goes to the scripts of the top page. The shelf then does not dispatch. It
-  shows "Spool cannot insert into an embedded frame. Click a number to copy one instead." ("... Click Copy
-  full image." for one tile), turns **Insert** off and reads no tile. Chips and **Copy full image** work as usual.
-- **The place of the paste** is found at the open and again at the click (the editor can be made again, or the focus can move):
-  the focused editor, else the one that the shelf remembered, else a composer that it finds on the screen, else any focused
-  element, else the body. With no editor to paste into, the status line says "Click your message box first. Spool inserts where
-  your cursor is. Press Alt+Shift+V again after you click." and **Insert** still works (a page can take a paste anywhere). The
-  shelf never takes the focus.
-- Insert fetches the tiles of one batch with `page/shelf-get { token, item }`, **at most three at a time** (`mapLimit`), makes
-  `File`s `screenshot-01-of-05.png` (`image/png`, the number is the place among all tiles) in a `DataTransfer`, and dispatches
-  `new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true, composed: true })` at the place of the paste, with
-  the `dispatchEvent` of the prototype. A tile that fails stops the fetch, and nothing is pasted. `defaultPrevented` → "Inserted 5
-  screenshots." and the shelf closes after 2 s. The event is not trusted: a page can refuse it. Then the **steps**.
-- **More than `limits.maxImagesPerMessage` (20) tiles** go in batches of that size. The card says "Insert the first 20?" and "Most
-  AI chats take up to 20 images in one message. This capture has 26.", with the buttons **Insert first 20** and **Insert the other 6
-  next** ("Insert the next 20" when more than one batch is left). After a batch the shelf stays open and says "Inserted 1–20 of 26.
-  Send your message, then insert the rest."; the other button becomes the main one (a batch that was skipped stays on the main button, so nothing is lost behind a later batch). The last batch says "Inserted 21–26 of 26." and
-  closes after 2 s. The shelf says what it did: it handed these files to the page, and the page took the event. It cannot see what
-  the chat keeps.
-- **The steps** (a page refused the paste): "This chat won't take them all at once." ("This chat didn't take the paste." for one
-  image), "Copy one, press Ctrl+V, then come back." ("⌘V" on a Mac), the button **Copy screenshot 1 of 5**, a progress bar (`role`
-  `progressbar`), and "Desktop app? Press Ctrl+V for the full image, or drag the screenshots from Pictures › Screenshots › Spool for
-  AI." (without the place when nothing was saved). Each click starts `clipboard.write` with a promise of `page/shelf-get`; the status
-  says "Copied screenshot 1 of 5. Press Ctrl+V in your chat." and the button moves to the next one; after the last it says "All copied".
-  The steps start at the first screenshot of the batch that was refused. Each paste is the user's own, so it works on every site.
-- **Clickjacking guard.** A page can open its own element over the card, also one with `pointer-events: none`, and draw a fake
-  button there. **Insert** is off (`disabled`) while the card is new and for 400 ms after it became visible, and while
-  `IntersectionObserver` v2 (`trackVisibility: true`, `delay: 100`) says that the card is not visible. The observer watches the
-  card, not a button: a disabled button is drawn at 45% opacity, which counts as not visible. In Chromium 151 an element over the card
-  with `pointer-events: none` makes `isVisible` false at once (`e2e/shelf-composer.spec.js`). A click that arrives while the guard is
-  off does nothing and the card says "Something on this page covers Spool. Click again in a moment." The card puts itself back above
-  what covers it (`raise()`, at most once a second). A browser without v2 has the wait of 400 ms alone. Cross-origin insert needs no
-  second confirmation: every use of the shelf is cross-origin, so a second prompt would show every time and turn into a reflex;
-  automation that clicks once clicks twice. The card instead names both ends (the source host and the host of the page).
+- It asks `page/shelf-info` and shows the capture that its token is bound to. The reply is the `ShelfSummary`: count, size, age,
+  host, thumbnail; no title, no session ID, no warnings. **Header**: the thumbnail, "Paste the last capture", and two lines that
+  are part of the card in **every** state (also covered, paused, after a failure, after the capture is gone):
+  - the source: "5 AI screenshots from github.com · 4 min ago" (`ShelfSummary.sourceHost`; "from a local file" when it is empty;
+    the age is "just now", "N min ago", "N h ago", left out when the time is not known);
+  - the destination: "Into chat.example.com": `location.hostname`, for a `blob:` page the host of `new URL(location.href).origin`,
+    and "Into this page (no web address)" when there is none (`file:`, an opaque origin, an address that cannot be read).
+    `location` cannot be replaced by markup.
+  A host name of more than 48 characters is cut at its **start** ("…attacker.example"): the end of a host name says whose it
+  is, so the end stays in sight; the whole name is the tooltip.
+- **Body**: the chips (`ui.createTray` with `load` = `page/shelf-get { token, item }`, `fallback` =
+  `page/shelf-clipboard-fallback { token, item }`, `ready` = the guard, `advance` = the switch), a status line (`role="status"`,
+  polite) with a second, quiet line, **Copy full image** (`tray.copy('full')`), **Open** (`page/shelf-open { token, view: 'page'
+  }`), **Desktop app** (`view: 'window'`), and for more than one screenshot the switch "Load the next one after each paste"
+  (`role="switch"`; it starts at `config.settings.pasteAdvance` and changes this card only: no setting is written).
+  A refusal of Open or Desktop app shows in the status line; a second press while one runs does nothing.
+- **The card writes nothing into the page.** There is no synthetic paste, no search for a message box, no frame check, no
+  batches and no steps view: the user pastes with their own Ctrl+V, once for each screenshot, which works in every chat and in a
+  frame. After each image paste that the card sees in this tab, it loads the next screenshot (paste-to-advance, see
+  `createTray`). A paste inside a cross-origin frame is not seen: the user clicks the numbers.
+- **It stays** until the close button, Esc under the rule of `closeOnEscape` (the pointer over it or the focus inside it; in
+  every other case the page gets Esc), a new capture or a new card in this tab, or the end of the page. Nothing closes it after a
+  copy or after the last paste. A capture that expired or was replaced keeps the card open with the reason and with every chip
+  and **Copy full image** off.
+- **One guard for the whole card** (clickjacking). A page can open its own element over the card, also one with
+  `pointer-events: none`, and draw a fake button there. `watchVisibility(card)` runs from the open to the close:
+  `IntersectionObserver` v2 (`trackVisibility: true`, `delay: 100`) on the card (not on a button: a disabled button is drawn at
+  45% opacity, which counts as not visible), ready only 400 ms after the card became visible, and `raise()` at most once a second
+  while something covers it. A browser without v2 has the wait of 400 ms alone. **Every** action that brings bytes into the
+  page or writes the clipboard asks `guard.ready()` in the same task first: a click on a chip, Copy full image, the first
+  screenshot, each write after a paste, the fetch ahead. Not ready: no `page/shelf-get`, no write, and the status says
+  "Something on this page covers Spool. Click again in a moment." (the line goes when the card is ready again); a write after a
+  paste pauses instead. **Open** and **Desktop app** bring nothing into the page and need no guard. The card names both ends
+  instead of asking twice: a second prompt would show every time and turn into a reflex.
+- **The first screenshot.** When the guard becomes ready for the first time and the user has not used the card yet: if
+  `IntersectionObserver` v2 has **confirmed** that the card is visible (`guard.sure()`: an entry with `isVisible === true`, for
+  400 ms) and the document has the focus (`ui.pageFocused()`), the card puts screenshot 1 on the clipboard without a click
+  (`tray.copy(0, 'first')`): "Screenshot 1 is on the clipboard. Press Ctrl+V." and, for more than one screenshot, "Already pasted
+  1? Click 2." In every other case, and when the browser and the worker both refuse the write, chip 1 has the outline and the
+  status says "Click 1 to start." It is tried once. `COPY_FIRST_WITHOUT_CLICK` in `shelf.js` turns it off.
+- **One size.** The card is 360 px high (at most the window less 32 px) and 360 px wide in **every** state: loading, nothing to
+  paste, a refusal, a capture of 1 or of 60 screenshots, an expired capture. The chips scroll inside it (three rows show). A
+  page can find the outline of the card with `document.elementsFromPoint()`, so an outline that followed the content would tell
+  it whether a capture exists and how long it is. No state gives the card a class, an inline size or a rule of its own
+  (`test/unit/shelf-edge-cases.test.js`).
+- `{ summary: null }` → "Nothing to paste yet. Press Alt+Shift+S to spool a page." and "Captures stay ready for 60 minutes."
+  An error reply shows its reason alone: `ui.goneReason` for a capture that is gone, else the message of the worker. The
+  texts show the real keys (`ui.withKeys`).
 - **Copy full image** is left out for a capture that is too tall to copy as one image (`width × height × 4` over
-  `limits.maxClipboardBitmapBytes`, 256 MiB): "Too tall to copy as one image. Use the screenshots." The browser would decode it in
-  this tab, and a tab crashes far above the limit. Chips (a tile is small) still work. Chips and **Copy full image** start
-  `clipboard.write` in a trusted click with a promise of `page/shelf-get`; "Could not copy on this page." when the browser refuses.
-- A press on the shelf does not move the focus (the editor keeps it). Esc closes the shelf and the
-  page does not get that key. Same host rules as the toast.
+  `limits.maxClipboardBitmapBytes`, 256 MiB). The browser would decode it in
+  this tab, and a tab crashes far above the limit. Chips (a screenshot is small) still work.
+- A press on the card does not move the focus (the editor keeps it). Same host rules as the toast.
 
 ### `agent.js` → `__spool.agent`
 - `start()`, `isActive()`. In `config.mode === 'shelf'`, `start()` calls `__spool.shelf.start()` and
@@ -1544,43 +1609,67 @@ needs this section and every user of the message.
    screenshot 1 with `navigator.clipboard` in the worker (`clipboardWrite`, feature-detected) and
    replies `{ copied }` (an error reply counts as `copied: false`). The toast gets the final state
    with `setCopy('copied' | 'failed', reason)`.
-4. Toast: thumbnail, "Copied and saved" (or what failed, also how many files did not save), size and
-   save location. Actions: **Open** (`page/open-result`), tile chips for captures with more than one tile
-   (a click calls `clipboard.write` with a promise of `page/get-tile`), **Reconnect** when
-   `save.needsPermission` is true (`page/open-options` with section `reconnect`), **Set up** for a capture
-   that asks where to save (section `setup`), and the link **Change** on a save in Downloads (section
-   `setup`). Long captures show the
-   hint "Long capture? In your chat tab, press Alt+Shift+V to insert all N screenshots." (a Mac: ⌃⇧V) and, for a save that wrote the tiles,
-   "Desktop app: drag them from <place> › Spool for AI." **Show in folder** for a save in Downloads. Auto-hide after 6 s (the first three
-   long captures stay until the user closes them, 7.10); hover or focus pauses it; Esc closes it.
-5. **Shelf**: command `insert-capture` (Alt+Shift+V) in any tab. The SW injects the page scripts
-   with `config.mode = 'shelf'` and a one-time `config.shelfToken` bound to that tab and to the capture
+4. Toast (`toast.js`, section 5). A capture of one AI screenshot: thumbnail, "Copied" (or what failed), the size, **Save**,
+   **Open** (`page/open-result`) and the paste hint; it hides after 6 s (hover, focus, a running request and a hidden tab hold
+   it; Esc closes it). A capture of more AI screenshots: the **tray**, which never hides by itself. "Screenshot 1 of N is on
+   your clipboard", one numbered button for each AI screenshot (a click calls `clipboard.write` with a promise of
+   `page/get-tile`; the buttons keep their state; one clipboard queue), the hint "Paste it, then click 2 for the next one. In
+   another tab: press Alt+Shift+V, then paste once per screenshot." (a Mac: ⌃⇧V), **Save** (`page/save`), **Open**,
+   **Desktop app** (`page/open-window`) and the link **Copy full image** (`page/get-clipboard`). When the user pastes in the
+   captured tab, the toast loads the next screenshot after each image paste (step 5). Nothing is saved unless the setting
+   `autoSave` is on; a save that finish made and that did not work shows as a warning with **Save** as the main button.
+   **Show in folder** for a save in Downloads. The long toast closes with its close button, with Esc while the pointer is over
+   it or the focus is inside it, or when a new capture starts.
+5. **The card of the last capture** (`shelf.js`): command `insert-capture` (Alt+Shift+V) in any tab. The SW injects the page
+   scripts with `config.mode = 'shelf'` and a `config.shelfToken` bound to that tab and to the capture
    that is the last one now (7.8). In mode
-   `shelf` the agent's `start()` opens the shelf, not the selection overlay. The shelf asks
-   `page/shelf-info` and shows the last capture: **Insert N screenshots** reads every tile with
-   `page/shelf-get` (after the click, never before; three at a time; at most 20 tiles for one paste, the rest in the next batch) and
-   dispatches a synthetic `paste` event with a `DataTransfer` holding the PNG `File`s (`screenshot-01-of-05.png` …) at the editor that
-   has the focus at the click, or a composer that the shelf finds when none has it. `defaultPrevented === true` → "Inserted 5
-   screenshots." Else → the steps: "This chat won't take them all at once." with "Copy screenshot 1 of 5" (a trusted copy for each
-   screenshot, then the user's own Ctrl+V). The click is acted on only while the card is visible and not covered (5, clickjacking
-   guard). When the focus is in a frame owner (`iframe`, `frame`, `object`, `embed`) the
-   shelf does not dispatch: "Spool cannot insert into an embedded frame. Click a number to copy one
-   instead." A newer capture than the one of the token → "A newer capture exists. Press Alt+Shift+V again." Chips and
-   **Copy full image** use trusted clicks and `page/shelf-get`.
-   `{ summary: null }` → "Nothing to insert yet. Press Alt+Shift+S to spool a page."
+   `shelf` the agent's `start()` opens the card, not the selection overlay. The card asks
+   `page/shelf-info` and shows the last capture as a tray: where the pixels come from and into which page they go, one numbered
+   button for each AI screenshot (`page/shelf-get { token, item }`), **Copy full image**, **Open** and **Desktop app**
+   (`page/shelf-open`). It writes nothing into the page: the user pastes with their own Ctrl+V, once for each screenshot.
+   - The first screenshot goes on the clipboard without a click when the browser has confirmed that the card is visible and the
+     document has the focus; else the card says "Click 1 to start."
+   - **Paste-to-advance** (the setting `pasteAdvance`, and the switch on the card): after each trusted image paste in this tab
+     (the card reads the types of the paste event and nothing else), the next screenshot goes on the clipboard 250 ms later.
+     A paste of something else, a copy or a cut pauses it; after screenshot 20 it waits for the user to send the message.
+   - Every action that brings bytes into the page or writes the clipboard is acted on only while the card is visible and not
+     covered (5, one guard for the whole card).
+   - A newer capture than the one of the token, or a capture older than 60 minutes: the worker refuses, the card says why and
+     turns its buttons off. `{ summary: null }` → "Nothing to paste yet. Press Alt+Shift+S to spool a page."
+   - The card stays until the user closes it. Esc closes it only while the pointer is over it or the focus is inside it.
 
 ### 7.2 Clipboard rule
-The clipboard gets the **full image** (`page/get-clipboard` and `page/clipboard-fallback`
-send `item: 'full'`) on **Done**, unless the setting `copyOnDone` is off. One tile that is the image 1:1 (`fitsOneImage`) → it is also the best image for an AI. Any other capture,
-also one scaled tile → people get the full image; an AI gets the tiles through the shelf or the chips.
-A full image over `MAX_TRANSFER_BYTES` (40 MiB) cannot travel in a runtime message (Chrome stops a
-message at 64 MiB, and base64 adds a third). A separate limit guards the page: `navigator.clipboard.write` decodes `width × height ×
-4` bytes in the renderer of the page that calls it, so an image over `MAX_CLIPBOARD_BITMAP_BYTES` (256 MiB, about 44,800 px high at
-1,500 px wide) is **not written**: the agent skips the write (state `'toolarge'`, "Too tall to copy. Saved instead."), the shelf has no
-**Copy full image**, and the result page does not copy it. The files, the tiles and the shelf are unchanged. Below that size, a
-`page/get-clipboard` over the message limit fails with
-`E_SESSION_TOO_LARGE` ("This image is too large to copy. Use the AI screenshots."), `page/clipboard-fallback`
-replies `{ copied: false }`, and the toast says so. The same limit applies to every `pngBase64`.
+- **What goes on the clipboard.** Finish puts **AI screenshot 1** there (tile 0; for a capture that fits one image that is the
+  image), unless the setting `copyOnDone` is off. After that the user decides: a numbered button puts that AI screenshot there,
+  **Copy full image** the full image (`page/get-clipboard`, `page/shelf-get` with `item: 'full'`), and paste-to-advance the
+  next AI screenshot after each image paste. The full image is never written without that click.
+- **Who writes.** The page script that has the user's gesture: `navigator.clipboard.write([new ClipboardItem({ 'image/png':
+  promise })])`, with a promise of the bytes (`ui.writeImage`). When the page has no clipboard API (an `http:` page) or the
+  browser refuses (`Permissions-Policy: clipboard-write=()`, no focus), the card asks the worker to write the same item:
+  `page/clipboard-fallback { sessionId, item }` in the toast, `page/shelf-clipboard-fallback { token, item }` in the card of
+  another tab; `item` is a tile index or `'full'`. `{ copied: false }`, or an error reply, ends in "This page blocks copying. Open
+  the capture page and copy there." A card works when the answer is always `false`.
+- **One queue for each card** (`ui.createTray`, section 5). A newer request takes the place of an older one, so the clipboard
+  always holds what the card shows as "on the clipboard", and that is one item at most.
+- **Without a click.** Two writes have no click of their own: the first screenshot of a card that the command opened (only
+  with a card that the browser confirmed as visible, and a focused document), and the next screenshot 250 ms after the user's
+  own Ctrl+V. Observed in headless Chromium 158.0.8127.18 (Playwright 1.65, Windows 11, on a local test page, not on a real
+  chat site): the write after Ctrl+V is accepted (the key press is the gesture; also in a build without `clipboardWrite`), and
+  the page still receives screenshot `k` for the paste that is in progress, also when it reads the pasted `File` 1.5 s later
+  (`e2e/shelf-composer.spec.js`). The first screenshot is accepted in a tab that never had a gesture **because of the
+  permission `clipboardWrite`**: without it the browser refuses that write, and it refuses the same write from a page's own
+  script. The design does not depend on either: a refused write goes to the worker, and then to "Click 1 to start." or "Click
+  4 to copy the next one."
+- **Spool never reads the clipboard.** Of a paste event the tray reads `clipboardData.types` only, to tell an image paste from
+  a text paste. It never calls `preventDefault` on the user's paste and never makes a paste event.
+- **Limits.** An image over `MAX_TRANSFER_BYTES` (40 MiB) cannot travel in a runtime message (Chrome stops a
+  message at 64 MiB, and base64 adds a third): `page/get-clipboard` fails with
+  `E_SESSION_TOO_LARGE` ("This image is too large to copy. Use the AI screenshots."), the fallback
+  replies `{ copied: false }`, and the card shows the message of the reply. The same limit applies to every `pngBase64`. A
+  separate limit guards the page: `navigator.clipboard.write` decodes `width × height ×
+  4` bytes in the renderer of the page that calls it, so for a full image over `MAX_CLIPBOARD_BITMAP_BYTES` (256 MiB, about
+  44,800 px high at 1,500 px wide) the toast and the card have **no Copy full image**, and the capture page does not copy it. An
+  AI screenshot is always far below both limits.
 
 ### 7.3 Saving
 `createSaver({ folderStore, requestDownloads, makeUrl, revokeUrl }).save(request)` in

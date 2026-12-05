@@ -5,13 +5,13 @@
  * classic script in a node:vm context with the fake page of test/helpers/fake-card-dom.js.
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { ERR, MSG, PROTOCOL_VERSION, TARGET } from '../../src/shared/protocol.js';
 import { loadClassic } from '../helpers/load-classic.js';
 import {
   FakeElement,
   FakePopoverElement,
-  findAll,
   flush,
   setupCards,
   textOf,
@@ -282,38 +282,6 @@ describe('ui-kit.js: card host', () => {
   });
 });
 
-describe('ui-kit.js: focusedElement', () => {
-  it('is null for the page body, else the element that has the focus', () => {
-    const t = setup();
-    assert.equal(t.ui.focusedElement(), null);
-    const editor = new FakeElement('div');
-    t.page.activeElement = editor;
-    assert.equal(t.ui.focusedElement(), /** @type {any} */ (editor));
-  });
-
-  it('looks into an open shadow root', () => {
-    const t = setup();
-    const inner = new FakeElement('textarea');
-    const outer = new FakeElement('my-editor');
-    outer.shadowRoot = /** @type {any} */ ({ activeElement: inner });
-    t.page.activeElement = outer;
-    assert.equal(t.ui.focusedElement(), /** @type {any} */ (inner));
-  });
-
-  it('is null for <html> and when reading throws', () => {
-    const t = setup();
-    t.page.activeElement = t.documentElement;
-    assert.equal(t.ui.focusedElement(), null);
-    Object.defineProperty(t.page, 'activeElement', {
-      get() {
-        throw new Error('blocked');
-      },
-    });
-    assert.equal(t.ui.focusedElement(), null);
-    assert.deepEqual(findAll(t.body, () => true).length, 1);
-  });
-});
-
 // ---------------------------------------------------------------------------------------------
 // Mutation testing of the card kit: the namespace, edges of the
 // numbers, the shapes of an error reply, the clipboard and canvas guards, and the card host.
@@ -526,25 +494,6 @@ describe('ui-kit.js: the extension context', () => {
   });
 });
 
-describe('ui-kit.js: focusedElement in nested shadow roots', () => {
-  it('follows at most ten shadow roots down', () => {
-    const t = setup();
-    /** @type {FakeElement[]} */
-    const chain = Array.from({ length: 13 }, (_, i) => new FakeElement(`level-${i}`));
-    chain.forEach((host, i) => {
-      const next = chain[i + 1];
-      if (next) host.shadowRoot = /** @type {any} */ ({ activeElement: next });
-    });
-    t.page.activeElement = chain[0];
-    assert.equal(t.ui.focusedElement(), /** @type {any} */ (chain[10]));
-
-    const short = chain.slice(0, 4);
-    t.page.activeElement = short[0];
-    short[3].shadowRoot = null;
-    assert.equal(t.ui.focusedElement(), /** @type {any} */ (short[3]), 'a short chain goes to its end');
-  });
-});
-
 describe('ui-kit.js: card host, top layer and watchdog', () => {
   it('does not turn the host into a popover where the browser has none', () => {
     const t = setup({ files: [], popover: false });
@@ -651,7 +600,7 @@ describe('ui-kit.js: card host, top layer and watchdog', () => {
   });
 });
 
-describe('ui-kit.js: icons and frame owners', () => {
+describe('ui-kit.js: icons', () => {
   it('draws an icon at 16 px unless a size is given', () => {
     const { ui } = setup();
     const size = (/** @type {unknown} */ node) =>
@@ -660,26 +609,335 @@ describe('ui-kit.js: icons and frame owners', () => {
     assert.equal(size(ui.icon('check', 'x', 14)), '14');
     assert.equal(/** @type {FakeElement} */ (/** @type {unknown} */ (ui.icon('check'))).attributes.get('height'), '16');
   });
+});
 
-  it('knows the elements that hold another document, in any letter case', () => {
-    const { ui } = setup();
-    for (const tag of ['iframe', 'FRAME', 'Object', 'embed']) {
-      assert.equal(ui.isFrameOwner(/** @type {any} */ ({ tagName: tag })), true, tag);
-    }
-    for (const tag of ['div', 'BODY', 'IFRAMES', '']) {
-      assert.equal(ui.isFrameOwner(/** @type {any} */ ({ tagName: tag })), false, tag);
-    }
-    assert.equal(ui.isFrameOwner(null), false);
-    assert.equal(ui.isFrameOwner(new FakeElement('iframe')), true);
+// ---------------------------------------------------------------------------------------------
+// Version 2: the clipboard write with its reason, the limits, focus and visibility, the words for
+// a capture that is gone, and Esc for a card that stays. What only the synthetic paste used
+// (the search for a message box, the batches) is gone.
+// ---------------------------------------------------------------------------------------------
+
+describe('ui-kit.js: writeImage says why a write did not work', () => {
+  /** @param {unknown} value */
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+
+  it('ok: the browser took the image; the call is made at once', async () => {
+    const t = setup();
+    const done = t.ui.writeImage(Promise.resolve(t.ui.pngBlob(PNG_BASE64)));
+    assert.equal(t.clipboard.writes.length, 1, 'the write is already made');
+    assert.deepEqual(plain(await done), { ok: true });
+    assert.equal(t.ui.canWriteImage(), true);
   });
 
-  it('is false, and does not throw, when the tag cannot be read', () => {
-    const { ui } = setup();
-    const hostile = {
-      get tagName() {
-        throw new Error('blocked');
+  it("'blocked' with the name of the error: NotAllowedError, SecurityError, or any other refusal", async () => {
+    for (const name of ['NotAllowedError', 'SecurityError', 'DataError']) {
+      const t = setup();
+      t.clipboard.reject = true;
+      t.clipboard.rejectName = name;
+      const result = await t.ui.writeImage(Promise.resolve(t.ui.pngBlob(PNG_BASE64)));
+      assert.deepEqual(plain(result), { ok: false, reason: 'blocked', name }, name);
+    }
+  });
+
+  it("'blocked' when clipboard.write throws at once", async () => {
+    const t = setup();
+    t.context.navigator = {
+      clipboard: {
+        write: () => {
+          throw Object.assign(new Error('no'), { name: 'NotAllowedError' });
+        },
       },
     };
-    assert.equal(ui.isFrameOwner(/** @type {any} */ (hostile)), false);
+    const result = await t.ui.writeImage(Promise.resolve(t.ui.pngBlob(PNG_BASE64)));
+    assert.deepEqual(plain(result), { ok: false, reason: 'blocked', name: 'NotAllowedError' });
+  });
+
+  it("'unavailable' on a page without the clipboard API (an http: page): nothing is called", async () => {
+    const missing = setup();
+    missing.clipboard.missing = true;
+    assert.equal(missing.ui.canWriteImage(), false);
+    assert.deepEqual(plain(await missing.ui.writeImage(Promise.resolve(missing.ui.pngBlob(PNG_BASE64)))), {
+      ok: false,
+      reason: 'unavailable',
+      name: '',
+    });
+    assert.equal(missing.clipboard.writes.length, 0);
+
+    const noItem = setup();
+    delete noItem.context.ClipboardItem;
+    assert.equal(noItem.ui.canWriteImage(), false);
+    assert.equal((await noItem.ui.writeImage(Promise.resolve(noItem.ui.pngBlob(PNG_BASE64)))).reason, 'unavailable');
+
+    const noWrite = setup();
+    noWrite.context.navigator = { clipboard: { write: 'not a function' } };
+    assert.equal(noWrite.ui.canWriteImage(), false);
+
+    const hostile = setup();
+    Object.defineProperty(hostile.context, 'navigator', {
+      get() {
+        throw new Error('blocked');
+      },
+    });
+    assert.equal(hostile.ui.canWriteImage(), false, 'never throws');
+  });
+
+  it("'data' when the image promise failed: the page did not refuse anything", async () => {
+    const t = setup();
+    const result = await t.ui.writeImage(Promise.reject(new Error('This capture has expired.')));
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'data');
+    assert.equal(t.clipboard.writes.length, 1, 'the write was started: the image came too late');
+  });
+
+  it("'data' wins when the image failed and the browser refuses as well", async () => {
+    const t = setup();
+    t.clipboard.reject = true;
+    const result = await t.ui.writeImage(Promise.reject(new Error('gone')));
+    assert.equal(result.reason, 'data');
+  });
+
+  it('an error without a usable name gives an empty name, and a long name is cut', async () => {
+    const t = setup();
+    t.context.navigator = { clipboard: { write: () => Promise.reject('just a string') } };
+    assert.equal((await t.ui.writeImage(Promise.resolve(t.ui.pngBlob(PNG_BASE64)))).name, '');
+    t.context.navigator = { clipboard: { write: () => Promise.reject({ name: 'N'.repeat(100) }) } };
+    assert.equal((await t.ui.writeImage(Promise.resolve(t.ui.pngBlob(PNG_BASE64)))).name.length, 40);
+  });
+
+  it('never rejects and leaves no unhandled rejection, whatever fails', async () => {
+    /** @type {unknown[]} */
+    const unhandled = [];
+    const listener = (/** @type {unknown} */ reason) => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      const t = setup();
+      t.clipboard.reject = true;
+      await t.ui.writeImage(Promise.reject(new Error('lost')));
+      const missing = setup();
+      missing.clipboard.missing = true;
+      await missing.ui.writeImage(Promise.reject(new Error('lost')));
+      await flush();
+      await flush();
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+    assert.deepEqual(unhandled, []);
+  });
+
+  it('copyImage is writeImage as a yes or no (the agent calls it)', async () => {
+    const t = setup();
+    assert.equal(await t.ui.copyImage(Promise.resolve(t.ui.pngBlob(PNG_BASE64))), true);
+    t.clipboard.reject = true;
+    assert.equal(await t.ui.copyImage(Promise.resolve(t.ui.pngBlob(PNG_BASE64))), false);
+  });
+});
+
+describe('ui-kit.js: limits, focus and visibility', () => {
+  it('limitsOf gives the limits of the worker, and the built-in ones without them', () => {
+    const { ui } = setup();
+    const read = (/** @type {unknown} */ limits) => {
+      const got = ui.limitsOf(/** @type {any} */ ({ ...CONFIG, limits }));
+      return [got.maxImages, got.maxClipboardBytes];
+    };
+    assert.deepEqual(read(undefined), [20, 256 * 1024 * 1024]);
+    assert.deepEqual(read({ maxImagesPerMessage: 10, maxClipboardBitmapBytes: 1000 }), [10, 1000]);
+    assert.deepEqual(read({ maxImagesPerMessage: 7.9, maxClipboardBitmapBytes: 0 }), [7, 256 * 1024 * 1024]);
+    assert.deepEqual(read({ maxImagesPerMessage: 0, maxClipboardBitmapBytes: -1 }), [20, 256 * 1024 * 1024]);
+    assert.deepEqual(read({ maxImagesPerMessage: '5', maxClipboardBitmapBytes: '9' }), [20, 256 * 1024 * 1024]);
+    assert.equal(ui.limitsOf(undefined).maxImages, 20);
+  });
+
+  it('pageHidden follows document.visibilityState, and is false when it cannot be read', () => {
+    const t = setup();
+    assert.equal(t.ui.pageHidden(), false);
+    t.page.visibility = 'hidden';
+    assert.equal(t.ui.pageHidden(), true);
+    Object.defineProperty(t.doc, 'visibilityState', {
+      get() {
+        throw new Error('blocked');
+      },
+    });
+    assert.equal(t.ui.pageHidden(), false);
+  });
+
+  it('pageFocused follows document.hasFocus(), and is false when it cannot be asked', () => {
+    const t = setup();
+    assert.equal(t.ui.pageFocused(), true);
+    t.page.focused = false;
+    assert.equal(t.ui.pageFocused(), false);
+    /** @type {any} */ (t.doc).hasFocus = () => 'yes';
+    assert.equal(t.ui.pageFocused(), false, 'only true counts');
+    /** @type {any} */ (t.doc).hasFocus = undefined;
+    assert.equal(t.ui.pageFocused(), false);
+  });
+});
+
+describe('ui-kit.js: goneReason, the words for a capture that is gone', () => {
+  const keys = { shortcuts: { start: 'Alt+Shift+S', insert: 'Alt+Shift+V' } };
+  /** @param {Record<string, unknown>} [more] */
+  const config = (more = {}) => /** @type {any} */ ({ ...CONFIG, ...keys, ...more });
+
+  it('expired: "This capture has expired. Capture again with Alt+Shift+S.", in both cards', () => {
+    const { ui } = setup();
+    const text = 'This capture has expired. Capture again with Alt+Shift+S.';
+    assert.equal(ui.goneReason(config(), ERR.CAPTURE_EXPIRED, 'whatever the worker says', 'toast'), text);
+    assert.equal(ui.goneReason(config(), ERR.CAPTURE_EXPIRED, '', 'shelf'), text);
+  });
+
+  it('replaced: "A newer capture replaced this one.", and the card of another tab adds its key', () => {
+    const { ui } = setup();
+    assert.equal(ui.goneReason(config(), ERR.CAPTURE_REPLACED, 'x', 'toast'), 'A newer capture replaced this one.');
+    assert.equal(
+      ui.goneReason(config(), ERR.CAPTURE_REPLACED, 'x', 'shelf'),
+      'A newer capture replaced this one. Press Alt+Shift+V again.',
+    );
+  });
+
+  it('not known to the worker: its message with the real keys, or the words for "expired" without one', () => {
+    const { ui } = setup();
+    const mine = config({ shortcuts: { start: 'Ctrl+Shift+1', insert: 'Ctrl+Shift+2' } });
+    assert.equal(
+      ui.goneReason(mine, ERR.SESSION_NOT_FOUND, 'This capture has expired here. Press Alt+Shift+V again.', 'shelf'),
+      'This capture has expired here. Press Ctrl+Shift+2 again.',
+    );
+    assert.equal(
+      ui.goneReason(mine, ERR.SESSION_NOT_FOUND, '', 'toast'),
+      'This capture has expired. Capture again with Ctrl+Shift+1.',
+    );
+  });
+
+  it('any other code is not "gone": an empty string', () => {
+    const { ui } = setup();
+    for (const code of [ERR.SESSION_TOO_LARGE, ERR.BAD_MESSAGE, ERR.INTERNAL, 'E_UNREACHABLE', '']) {
+      assert.equal(ui.goneReason(config(), code, 'a message', 'shelf'), '', code);
+    }
+  });
+
+  it('a config without the table of codes (an older worker) still knows the two new codes', () => {
+    const { ui } = setup();
+    const old = /** @type {any} */ ({ ...CONFIG, err: {} });
+    assert.equal(ui.goneReason(old, 'E_CAPTURE_REPLACED', '', 'toast'), 'A newer capture replaced this one.');
+    assert.ok(ui.goneReason(old, 'E_CAPTURE_EXPIRED', '', 'toast').startsWith('This capture has expired.'));
+    assert.ok(ui.goneReason(undefined, 'E_SESSION_NOT_FOUND', '', 'toast').startsWith('This capture has expired.'));
+  });
+
+  it('the texts never use the words of version 1', () => {
+    const { ui } = setup();
+    const noKey = config({ shortcuts: { start: '', insert: '' } });
+    const all = [
+      ui.goneReason(noKey, ERR.CAPTURE_EXPIRED, '', 'shelf'),
+      ui.goneReason(noKey, ERR.CAPTURE_REPLACED, '', 'shelf'),
+      ui.withKeys(noKey, 'A newer capture exists. Press Alt+Shift+V again.'),
+      ui.withKeys(noKey, 'Nothing to paste yet. Press Alt+Shift+S to spool a page.'),
+    ];
+    assert.deepEqual(all, [
+      'This capture has expired. Capture again with the Spool button.',
+      'A newer capture replaced this one.',
+      'A newer capture exists. Open the last capture here again.',
+      'Nothing to paste yet. Click the Spool button to spool a page.',
+    ]);
+    for (const text of all) assert.ok(!/insert|tile|shelf|tray/i.test(text), text);
+  });
+});
+
+describe('ui-kit.js: Esc and a card that stays', () => {
+  /** @param {boolean} persistent */
+  function cardWith(persistent) {
+    const t = setup();
+    const card = t.ui.createCardHost('');
+    const surface = new FakeElement('div');
+    let closes = 0;
+    card.closeOnEscape(/** @type {any} */ (surface), () => {
+      closes += 1;
+    }, persistent);
+    const esc = (/** @type {Record<string, unknown>} */ more = {}) => t.win.dispatch('keydown', { key: 'Escape', ...more });
+    return { t, card, surface, esc, closes: () => closes };
+  }
+
+  it('a card that hides by itself takes every Esc: the page does not get the key', () => {
+    const c = cardWith(false);
+    const event = c.esc();
+    assert.equal(c.closes(), 1);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(event.immediatelyStopped, true);
+  });
+
+  it('a card that stays leaves Esc to the page while the pointer is somewhere else', () => {
+    const c = cardWith(true);
+    const event = c.esc();
+    assert.equal(c.closes(), 0, 'the card stays');
+    assert.equal(event.defaultPrevented, false, 'a chat stops its answer with this key');
+    assert.equal(event.propagationStopped, false);
+    assert.equal(event.immediatelyStopped, false);
+  });
+
+  it('a card that stays takes Esc while the pointer is over it', () => {
+    const c = cardWith(true);
+    c.surface.dispatch('pointerenter');
+    const over = c.esc();
+    assert.equal(c.closes(), 1);
+    assert.equal(over.defaultPrevented, true);
+    assert.equal(over.immediatelyStopped, true);
+    c.surface.dispatch('pointerleave');
+    const away = c.esc();
+    assert.equal(c.closes(), 1, 'the pointer left: the key is the page\'s again');
+    assert.equal(away.defaultPrevented, false);
+  });
+
+  it('a card that stays takes Esc while the focus is inside it', () => {
+    const c = cardWith(true);
+    /** @type {any} */ (c.card.host).shadow.activeElement = new FakeElement('button');
+    const event = c.esc();
+    assert.equal(c.closes(), 1);
+    assert.equal(event.defaultPrevented, true);
+    /** @type {any} */ (c.card.host).shadow.activeElement = null;
+    c.esc();
+    assert.equal(c.closes(), 1);
+  });
+
+  it('a fake pointer does not make the card take the key', () => {
+    const c = cardWith(true);
+    c.surface.dispatchEvent({ type: 'pointerenter', isTrusted: false });
+    const event = c.esc();
+    assert.equal(c.closes(), 0);
+    assert.equal(event.defaultPrevented, false);
+  });
+
+  it('only a trusted, plain Esc counts; it listens in the capture phase and goes with the card', () => {
+    const c = cardWith(false);
+    c.t.win.dispatchEvent({ type: 'keydown', key: 'Escape', isTrusted: false });
+    for (const more of [{ key: 'Enter' }, { isComposing: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      const event = c.esc(more);
+      assert.equal(event.defaultPrevented, false, JSON.stringify(more));
+    }
+    assert.equal(c.closes(), 0);
+    assert.equal(c.t.win.listeners.get('keydown')?.[0]?.capture, true);
+    c.card.destroy();
+    assert.equal(c.t.win.listenerCount('keydown'), 0);
+  });
+});
+
+describe('ui-kit.js: nothing of the synthetic paste is left', () => {
+  it('the kit has no search for a message box, no batches, and no frame check', () => {
+    const { ui } = setup();
+    for (const name of [
+      'findPasteTarget',
+      'findComposer',
+      'pickComposer',
+      'takesPaste',
+      'isFrameOwner',
+      'planBatches',
+      'mapLimit',
+      'focusedElement',
+    ]) {
+      assert.equal(name in ui, false, name);
+    }
+  });
+
+  it('no page script makes a paste event or a DataTransfer', () => {
+    for (const file of ['src/page/ui-kit.js', 'src/page/toast.js', 'src/page/shelf.js']) {
+      const source = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+      assert.equal(/ClipboardEvent|DataTransfer|dispatchEvent/.test(source), false, file);
+    }
   });
 });
