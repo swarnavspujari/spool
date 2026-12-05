@@ -27,7 +27,7 @@ permission change.
 
 You update by hand, and you must keep the same folder. The browser derives Spool's ID from the
 folder's location. If the location changes, the ID changes, and Spool starts again with default
-settings, default shortcuts and no saved folder.
+settings, default shortcuts and no chosen folder.
 
 Every release has the same download link, which always gives the newest version:
 `https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip`. The
@@ -114,10 +114,25 @@ the SHA-256 hash is equal. The `.sha256` file on the release page names the vers
 compare the hash that the release notes print. In PowerShell, run
 `Get-FileHash .\spool.zip -Algorithm SHA256`. On a Mac or Linux, run `shasum -a 256 spool.zip`.
 
+## Updating from 1.x to 2.0
+
+Spool 2.0 copies first. After you reload:
+
+- Your settings stay, and so does a folder that you chose.
+- Finishing a capture writes no files any more. Press **Save** on the toast when you want files, or
+  turn on "Save every capture" in Settings to get the 1.x behaviour back. It is off, also for an
+  existing install.
+- "Insert N screenshots" is gone. Press Alt+Shift+V in a tab to open the numbered row, and press
+  Ctrl+V once for each screenshot.
+- The defaults for the overlap (160 px) and the maximum length (100,000 px) are new. A value that
+  you chose yourself stays.
+
+The [release notes](https://github.com/swarnavspujari/spool/releases/latest) list the rest.
+
 ## Move from the zip to the store
 
 The store version has its own ID, so it does not share settings with the zip version. It starts
-with defaults. Do the Welcome step again to choose a save folder.
+with defaults. If you want files, choose a folder in Settings again.
 
 1. Install Spool from the store link. See the [install guide](install.md).
 2. On `chrome://extensions`, remove the zip copy of Spool. Two copies would both claim the same

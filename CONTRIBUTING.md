@@ -48,9 +48,12 @@ extension card after each edit. The details, including how to run one end-to-end
 - Name units: a plain name is CSS px, `...Px` is device px, `...Ms` is milliseconds.
 - Throw `SpoolError(code, message)` for expected failures. A message for the user is short, plain,
   and contains no page data.
-- In the interface, say "AI screenshot", "Copy & save", "Settings" and "capture page". The code
-  keeps its internal names (`tile`, `finish`, `options`, `result`). The glossary is at the top of
-  [docs/contracts.md](docs/contracts.md).
+- In the interface, say "AI screenshot" or "screenshot 3", "full image", "Copy", "Save", "Settings"
+  and "capture page". Never say "tile", "tray", "shelf" or "insert". The code keeps its internal
+  names (`tile`, `tray`, `shelf`, `finish`, `options`, `result`, and the command `insert-capture`).
+  The glossary is at the top of [docs/contracts.md](docs/contracts.md).
+- Spool copies first. No code writes a file unless the user pressed **Save** or the setting
+  `autoSave` is on. A chosen save folder never falls back to Downloads.
 
 ## Security rules
 
@@ -86,7 +89,9 @@ author, because computed names and aliases get past it. Review is the control fo
   handle. No `localStorage`, `sessionStorage`, Cache Storage or origin private file system. File
   pickers only in `src/options/` and `src/ui/`. `requestPermission` only in `src/options/`,
   `src/result/` and `src/ui/`. No `clipboard.read` and no `clipboard.readText`. Spool only writes
-  the clipboard. `new ClipboardEvent` and `new DragEvent` only in `src/page/`.
+  the clipboard. No `new ClipboardEvent` and no `new DragEvent` anywhere in `src/`: Spool makes no
+  synthetic paste or drop. (Reading `event.clipboardData.types` in a trusted `paste` event is
+  allowed. Reading its items, files or data is not.)
 - **Test hooks.** The names `spoolDebug` and `__spoolTest` do not appear in `src/`. Only
   `e2e/build-extension.mjs` adds them, to its own copy of the extension.
 - **Manifest.** `permissions` equals `scripts/permissions-baseline.json`. The Content Security
@@ -106,8 +111,8 @@ Nothing in the policy command checks these. A reviewer looks for each one in eve
    `src/shared/protocol.js` before it does anything else. The receivers are `src/sw/router.js` and
    `src/offscreen/offscreen.js`. A message has exactly the fields of its type.
 3. **No image data in `chrome.storage`.** The policy blocks the other stores but not
-   `chrome.storage`. Image data leaves memory only in the save step of a finished capture and in
-   the **Save** buttons of the capture page.
+   `chrome.storage`. Image data leaves memory only through the saver (after **Save**, or with
+   `autoSave` on) and through a clipboard write that the user asked for.
 4. **Trusted events only.** A page script that reacts to input checks `event.isTrusted`. A web page
    can send fake events. `e2e/synthetic-events.spec.js` tests the overlay.
 5. **Names that markup can shadow.** A page script reads page-controlled names (`document.title`,
@@ -120,9 +125,19 @@ Nothing in the policy command checks these. A reviewer looks for each one in eve
    that adds a permission with a warning disables the extension for every store user until they
    accept it. The steps are in [docs/development.md](docs/development.md#add-a-permission).
 8. **The clipboard is write-only.** Spool never reads it. A page-side write starts in a trusted
-   gesture, with no `await` before it.
+   gesture, with no `await` before it. The two writes without a gesture of their own are the first
+   screenshot of a card that the browser shows as visible, and the next screenshot after a trusted
+   image paste. Both go through the card guard.
 9. **The folder prompt needs a click.** `showDirectoryPicker` and `requestPermission` start in the
    first statement of a click handler on an extension page. The offscreen document never asks.
+10. **One guard for the whole card.** In `src/page/shelf.js` and `src/page/ui-kit.js`, every action
+    that fetches image bytes or writes the clipboard asks the guard first, in the same task. The card
+    has one size in every state, and it names where the pixels come from and where they go.
+11. **Document binding.** A message that reads a session, the last capture or a card token passes
+    through the `documentId` of the sender, checked in the offscreen document. A rule that only the
+    page script enforces (`copyOnDone`, "click first") is written down in the threat model.
+12. **No new external surface.** No `onMessageExternal`, no `onConnectExternal`, no `world: 'MAIN'`,
+    no synthetic event. A listener of the tray reads `clipboardData.types` and nothing else.
 
 ## Tests
 
@@ -134,7 +149,9 @@ Nothing in the policy command checks these. A reviewer looks for each one in eve
 
 ## Documents
 
-- Change a document in the same commit as the code it describes.
+- Change a document in the same commit as the code it describes. A few tests read documents (see
+  [docs/development.md](docs/development.md#documents-that-tests-read)): the install and update
+  guides, the README, the releasing guide and the release notes template.
 - Write plainly: short sentences, active voice, one idea per sentence. Lead with what the reader
   needs. State the reason when a rule looks odd.
 - Put user-facing steps in `docs/guides/`. Put engineering detail in the other files under `docs/`.

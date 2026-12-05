@@ -4,8 +4,9 @@ This guide is for the maintainer. A release is a tag. Pushing `vX.Y.Z` on a comm
 builds the zip, writes the notes, publishes a GitHub release and, when enabled, uploads the zip to
 the Chrome Web Store. Everything between the tag and the release is automatic.
 
-The first public tag is `v1.1.0`. The repository history was rebuilt before publication, so no
-earlier tag is public. 1.0.0 stays in `CHANGELOG.md` as history only.
+The first public tag was `v1.1.0`. The repository history was rebuilt before publication, so no
+earlier tag is public. 1.0.0 stays in `CHANGELOG.md` as history only. `v2.0.0` is the copy-first
+release.
 
 ## One-time repository setup
 
@@ -156,13 +157,22 @@ Linux desktop, say that those platforms are untested.
 
 In a fresh profile, with the zip build:
 
-- The Welcome tab opens. **Save to Pictures › Screenshots** opens the folder window in Pictures,
-  and the save works after the prompt.
-- A capture of a long page copies and saves. Ctrl+V (Cmd+V) pastes the full image.
-- Insert last capture works in a browser chat tab, and shows the source and the destination host.
-- Close the Welcome tab and capture: the toast can offer **Reconnect** and the files can land in
-  Downloads. The prompt offers **Allow on every visit**, and after you choose it a capture saves to
-  the folder with no prompt, also after a browser restart.
+- The Welcome tab opens, shows three steps and asks nothing about folders.
+- A capture of a long page puts screenshot 1 on the clipboard and writes no file. Ctrl+V (Cmd+V)
+  pastes it. The toast stays, and each number copies its screenshot and keeps its state.
+- In a real chat site, logged in (claude.ai, chatgpt.com, gemini), with the composer focused and
+  unfocused, and after you start a new chat: press Alt+Shift+V, paste with Ctrl+V once for each
+  screenshot, and check that each paste loads the next one. Nobody has done this yet. Record what
+  each site does.
+- **Desktop app.** Click **Desktop app**, press a digit key, switch to a desktop app and a
+  terminal, and paste. Switch back and check that the next screenshot was copied.
+- **Save.** Press **Save** with no folder chosen: the files land in `Downloads/Spool`. Choose a
+  folder in Settings, press **Save**, close the Spool tabs, restart the browser, press **Save**
+  again, and check that the toast opens the capture page and that one click there saves to the
+  folder. Look at the browser prompt: if it offers **Allow on every visit**, record it. Nobody has
+  seen this prompt for an extension yet.
+- Turn on "Save every capture" and check that a folder that needs permission writes nothing and does
+  not use Downloads.
 - The shortcuts match the Settings page. On a Mac they are Control+Shift+S and Control+Shift+V.
 
 ## When a release fails
