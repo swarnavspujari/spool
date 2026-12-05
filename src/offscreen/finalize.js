@@ -224,7 +224,6 @@ export function createFinalizer(deps) {
           heightPx: totalHeight,
           fullBytes: full === null ? 0 : full.size,
           manifestWarnings: manifest.warnings,
-          namesCount: true,
         }),
         ...warnings,
       ],

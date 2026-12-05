@@ -143,7 +143,7 @@ test('outputWarnings: tile count boundary is exactly 20 versus 21', () => {
   assert.equal(MAX_IMAGES_PER_MESSAGE, 20);
   assert.deepEqual(outputWarnings({ ...OK, tileCount: 20 }), []);
   assert.deepEqual(outputWarnings({ ...OK, tileCount: 21 }), [
-    'More than 20 screenshots. Send them in more than one message.',
+    'This capture has 21 screenshots. Most AI chats take 20 in one message.',
   ]);
 });
 
@@ -182,7 +182,7 @@ test('outputWarnings: order is tiles, full image, then manifest lines, cleaned a
     manifestWarnings: ['Part of the page changed.', '', '   ', 'A seam may be off.', 'A seam may be off.'],
   });
   assert.deepEqual(result, [
-    'More than 20 screenshots. Send them in more than one message.',
+    'This capture has 25 screenshots. Most AI chats take 20 in one message.',
     'The full image is too large for most chats. Use the AI screenshots.',
     'Part of the page changed.',
     'A seam may be off.',

@@ -260,7 +260,8 @@ test.describe('performance of a long capture', () => {
 
         // The title of a long capture shows when the copy is done, after the finalize.
         await waitForText(page, COPIED_TITLE, 300_000);
-        await waitForText(page, /\d+ AI screenshots ready · /, 30_000);
+        // Auto-save is on here: the caption names the place of the files.
+        await waitForText(page, /^\d+ AI screenshots · [\d,]+ × [\d,]+ px · Saved to Downloads › Spool$/, 30_000);
 
         const status = await offscreenStatus(context);
         const events = await workerEvents(context);
@@ -442,11 +443,10 @@ ${note}
       message: 'the offscreen document did not close after it held nothing',
     });
 
-    // What the user sees: the shelf has nothing to insert any more.
+    // What the user sees: the shelf has nothing to paste any more.
     await page.bringToFront();
     await startShelf(page);
-    // Version 2 says "paste" (the worker's text); version 1 said "insert".
-    await waitForText(page, /^Nothing to (insert|paste) yet\. Press Alt\+Shift\+S to spool a page\.$/);
+    await waitForText(page, /^Nothing to paste yet\. Press Alt\+Shift\+S to spool a page\.$/);
     await dismissToast(page);
   },
 );

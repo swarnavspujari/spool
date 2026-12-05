@@ -288,15 +288,16 @@ describe('the toast and the card show the real keys', () => {
   });
 
   it('a refusal of the worker or the offscreen document names the real key of the card', async () => {
-    const message = 'A newer capture exists. Press Alt+Shift+V again.';
+    // A token that the offscreen document does not know (it started again): the message of the reply.
+    const message = 'This capture has expired here. Press Alt+Shift+V again.';
     assert.ok(
       (await shelfText({ start: 'a', insert: 'Ctrl+Shift+I' }, refused(message))).includes(
-        'A newer capture exists. Press Ctrl+Shift+I again.',
+        'This capture has expired here. Press Ctrl+Shift+I again.',
       ),
     );
     assert.ok(
       (await shelfText({ start: 'a', insert: '' }, refused(message))).includes(
-        'A newer capture exists. Open the last capture here again.',
+        'This capture has expired here. Open the last capture here again.',
       ),
     );
     // A message without a key stays as it is.

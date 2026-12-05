@@ -1408,7 +1408,6 @@ describe('handlers', () => {
           MSG.PAGE_FINISH,
           MSG.PAGE_GET_CLIPBOARD,
           MSG.PAGE_GET_TILE,
-          MSG.PAGE_OPEN_OPTIONS,
           MSG.PAGE_OPEN_RESULT,
           MSG.PAGE_OPEN_WINDOW,
           MSG.PAGE_SAVE,

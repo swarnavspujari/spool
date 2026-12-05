@@ -215,6 +215,39 @@ test('shelf: it says where the pixels come from, how old they are, and into whic
   expect(names.some((n) => /insert/i.test(n)), 'no Insert button').toBe(false);
 });
 
+test('shelf: Open and Desktop app open the capture page of the last capture, in a tab and in a small window', async ({
+  page,
+  context,
+  server,
+}) => {
+  await makeLongCapture(page, server);
+  const result = await waitForResult(context);
+  const sessionId = result.manifest.sessionId;
+
+  const tab = await openCardInEditor(context, server, '/shelf-editor.html');
+  await shownScreenshots(tab);
+  // The card knows its token only: the worker finds the capture and opens the page.
+  const opened = context.waitForEvent('page');
+  await tab.bringToFront();
+  await pressCardButton(tab, 'Open');
+  const capturePage = await opened;
+  await capturePage.waitForURL(/\/src\/result\/result\.html#/);
+  expect(capturePage.url()).toMatch(new RegExp(`/src/result/result\\.html#${sessionId}$`));
+  await capturePage.waitForFunction(() => document.body.dataset['state'] === 'ready', null, { timeout: 60_000 });
+
+  const windowOpened = context.waitForEvent('page');
+  await tab.bringToFront();
+  await pressCardButton(tab, 'Desktop app');
+  const win = await windowOpened;
+  await win.waitForURL(/\/src\/result\/result\.html#/);
+  expect(win.url()).toMatch(new RegExp(`/src/result/result\\.html#${sessionId}&window$`));
+  await win.waitForFunction(() => document.body.dataset['state'] === 'ready', null, { timeout: 60_000 });
+  await expect(win.locator('#tile-grid')).toBeHidden();
+  // The card stays, and the page of the tab learned no session id.
+  expect(await overlayHostCount(tab)).toBe(1);
+  expect(await tab.evaluate((id) => document.documentElement.outerHTML.includes(id), sessionId)).toBe(false);
+});
+
 test('shelf: Copy full image puts the full image on the clipboard, and then no number is', async ({
   page,
   context,

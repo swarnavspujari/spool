@@ -348,16 +348,6 @@ kbd {
     return `${num(widthPx)} × ${num(heightPx)} px`;
   }
 
-  /**
-   * Names of the AI screenshot files: screenshot-01-of-05.png (1-based, two digits at least).
-   * @param {number} index  0-based.
-   * @param {number} count
-   */
-  function tileFileName(index, count) {
-    const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
-    return `screenshot-${pad(index + 1)}-of-${pad(count)}.png`;
-  }
-
   // ---- Extension context, messages, clipboard ----------------------------------------------
 
   /** False when the extension was reloaded, updated or removed (this script is orphaned). */
@@ -941,10 +931,14 @@ kbd {
 
   /**
    * The words of a card for a capture that is gone for good, from the code of an error reply:
-   * it expired (60 minutes), a newer capture took its place, or the service worker does not know
-   * it. The card has its own words for the first two; for the third it shows the message of the
-   * reply with the real keys, and the words for "expired" when the reply has none. An empty
-   * string: the code does not say that the capture is gone.
+   *  - E_CAPTURE_EXPIRED: it existed and its 60 minutes passed (or memory ran out);
+   *  - E_CAPTURE_REPLACED: it existed and a newer capture took its place;
+   *  - E_SESSION_NOT_FOUND: this page cannot reach it any more, and the worker cannot say why
+   *    (the offscreen document started again, or the card's token or document is not known).
+   * The card has its own words for the first two. For the third it shows the message of the
+   * reply with the real keys ("This capture has expired here. Press Alt+Shift+V again."), and
+   * plain words that claim no cause when the reply has none. An empty string: the code does not
+   * say that the capture is gone.
    * @param {PageConfig | undefined} config
    * @param {string} code
    * @param {string} message  The message of the reply.
@@ -952,13 +946,14 @@ kbd {
    * @returns {string}
    */
   function goneReason(config, code, message, place) {
-    const expired = () => {
+    /** @param {string} lead */
+    const again = (lead) => {
       const key = keysOf(config, 'start').text;
-      return key
-        ? `This capture has expired. Capture again with ${key}.`
-        : 'This capture has expired. Capture again with the Spool button.';
+      return key ? `${lead} Capture again with ${key}.` : `${lead} Capture again with the Spool button.`;
     };
-    if (code === errorCode(config, 'CAPTURE_EXPIRED', 'E_CAPTURE_EXPIRED')) return expired();
+    if (code === errorCode(config, 'CAPTURE_EXPIRED', 'E_CAPTURE_EXPIRED')) {
+      return again('This capture has expired.');
+    }
     if (code === errorCode(config, 'CAPTURE_REPLACED', 'E_CAPTURE_REPLACED')) {
       const key = keysOf(config, 'insert').text;
       return place === 'shelf' && key
@@ -966,7 +961,9 @@ kbd {
         : TRAY_TEXT.replaced;
     }
     if (code === errorCode(config, 'SESSION_NOT_FOUND', 'E_SESSION_NOT_FOUND')) {
-      return message ? withKeys(config, message.slice(0, MAX_ERROR_LENGTH)) : expired();
+      return message
+        ? withKeys(config, message.slice(0, MAX_ERROR_LENGTH))
+        : again('This capture has ended.');
     }
     return '';
   }
@@ -1744,7 +1741,6 @@ kbd {
       glyph,
       num,
       sizeText,
-      tileFileName,
       contextValid,
       send,
       pngBlob,

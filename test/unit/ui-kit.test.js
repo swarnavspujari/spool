@@ -35,13 +35,10 @@ function setup(options = { files: [] }) {
 }
 
 describe('ui-kit.js: text helpers', () => {
-  it('formats sizes, numbers and tile file names', () => {
+  it('formats sizes and numbers', () => {
     const { ui } = setup();
     assert.equal(ui.num(6240), '6,240');
     assert.equal(ui.sizeText(1500, 2210), '1,500 × 2,210 px');
-    assert.equal(ui.tileFileName(0, 5), 'screenshot-01-of-05.png');
-    assert.equal(ui.tileFileName(11, 12), 'screenshot-12-of-12.png');
-    assert.equal(ui.tileFileName(99, 100), 'screenshot-100-of-100.png');
   });
 
   it('decodes base64 into a PNG blob and refuses a missing image', () => {
@@ -793,7 +790,7 @@ describe('ui-kit.js: goneReason, the words for a capture that is gone', () => {
     );
   });
 
-  it('not known to the worker: its message with the real keys, or the words for "expired" without one', () => {
+  it('not known to the worker: its message with the real keys, or words that claim no cause without one', () => {
     const { ui } = setup();
     const mine = config({ shortcuts: { start: 'Ctrl+Shift+1', insert: 'Ctrl+Shift+2' } });
     assert.equal(
@@ -802,7 +799,7 @@ describe('ui-kit.js: goneReason, the words for a capture that is gone', () => {
     );
     assert.equal(
       ui.goneReason(mine, ERR.SESSION_NOT_FOUND, '', 'toast'),
-      'This capture has expired. Capture again with Ctrl+Shift+1.',
+      'This capture has ended. Capture again with Ctrl+Shift+1.',
     );
   });
 
@@ -818,7 +815,7 @@ describe('ui-kit.js: goneReason, the words for a capture that is gone', () => {
     const old = /** @type {any} */ ({ ...CONFIG, err: {} });
     assert.equal(ui.goneReason(old, 'E_CAPTURE_REPLACED', '', 'toast'), 'A newer capture replaced this one.');
     assert.ok(ui.goneReason(old, 'E_CAPTURE_EXPIRED', '', 'toast').startsWith('This capture has expired.'));
-    assert.ok(ui.goneReason(undefined, 'E_SESSION_NOT_FOUND', '', 'toast').startsWith('This capture has expired.'));
+    assert.ok(ui.goneReason(undefined, 'E_SESSION_NOT_FOUND', '', 'toast').startsWith('This capture has ended.'));
   });
 
   it('the texts never use the words of version 1', () => {

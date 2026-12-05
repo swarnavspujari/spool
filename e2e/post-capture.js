@@ -1,8 +1,9 @@
 // @ts-check
 /**
- * Shared steps of the specs for the flow after Done (done-flow.spec.js, shelf.spec.js): capture the
- * chat panel and press Done. The result is the toast on the page, the full image on the clipboard
- * and the last capture in the offscreen document.
+ * Shared steps of the specs for the flow after Finish (done-flow.spec.js, the shelf and tray
+ * specs): capture the chat panel and press Finish (Enter). The result is the toast on the page,
+ * AI screenshot 1 on the clipboard and the last capture in the offscreen document. Nothing is
+ * written to disk unless the setting autoSave is on.
  */
 
 import {
@@ -12,7 +13,7 @@ import {
   stepUntil,
   waitForText,
 } from './driver.js';
-import { savedDownloads } from './fixtures.js';
+import { findServiceWorker, savedDownloads } from './fixtures.js';
 import { PANEL, panelBox, panelClickPoint } from './scenarios.js';
 import { savePathProblems, thumbnailProblems } from './save-check.js';
 import { base64ToBytes, pollUntil } from './util.js';
@@ -23,12 +24,46 @@ import { decodePng } from '../test/helpers/png-decode.js';
 /** @typedef {import('./fixtures.js').ResultTab} ResultTab */
 /** @typedef {import('../test/helpers/png-decode.js').DecodedPng} DecodedPng */
 
-/** The text of the toast title when the copy worked. */
-export const COPIED_TITLE =
-  /^(Copied and saved|Copied|Copied\. Press (Ctrl\+V|⌘V) for the full image\.)$/;
+/**
+ * The text of the toast title when the copy of AI screenshot 1 worked: "Copied" for a capture that
+ * is one screenshot, "Screenshot 1 of 3 is on your clipboard" for a longer one.
+ */
+export const COPIED_TITLE = /^(Copied|Screenshot 1 of [\d,]+ is on your clipboard)$/;
 
 /**
- * Captures the whole chat panel (a click selects it) and presses Done at the end.
+ * The stored settings of this browser (only the keys that a test set; the extension fills in the
+ * defaults).
+ * @param {BrowserContext} context
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function storedSettings(context) {
+  const sw = await findServiceWorker(context);
+  const stored = await sw.evaluate(async () => (await chrome.storage.sync.get('settings'))['settings'] ?? {});
+  return /** @type {Record<string, unknown>} */ (stored);
+}
+
+/**
+ * Changes some settings of this browser and keeps the others.
+ * @param {BrowserContext} context
+ * @param {Record<string, unknown>} changes
+ */
+export async function changeSettings(context, changes) {
+  const sw = await findServiceWorker(context);
+  await sw.evaluate(async (more) => {
+    const got = (await chrome.storage.sync.get('settings'))['settings'] ?? {};
+    await chrome.storage.sync.set({ settings: { ...got, ...more } });
+  }, changes);
+}
+
+/**
+ * Captures the whole chat panel (a click selects it) and presses Finish (Enter) at the end.
+ *
+ * `auto: true` is the flow of a user: Auto starts by itself when the panel is selected (the
+ * setting autoStart, on by default) and goes down to the end. When a spec turned autoStart off,
+ * the key A starts it. Pressing A while Auto runs would stop it, so the key is pressed only then.
+ *
+ * `auto: false` steps by hand with Space. Auto must not run at the same time, so autoStart is
+ * turned off first (the other settings stay as they are).
  * @param {Page} page
  * @param {{ url: (path: string) => string }} server
  * @param {{ bands: number, auto?: boolean, query?: string }} options  `bands`: length of the panel
@@ -37,13 +72,16 @@ export const COPIED_TITLE =
  * @returns {Promise<{ steps: number }>}
  */
 export async function captureChatAndFinish(page, server, { bands, auto = false, query = '' }) {
+  const context = page.context();
+  const autoStart = (await storedSettings(context))['autoStart'] !== false;
+  if (!auto && autoStart) await changeSettings(context, { autoStart: false });
   await page.goto(server.url(`/chat-inner.html?bands=${bands}${query}`));
   const box = await panelBox(page);
   const point = panelClickPoint(box);
   await beginCapture(page, () => clickSelect(page, point.x, point.y));
   let steps = 0;
   if (auto) {
-    await page.keyboard.press('a');
+    if (!autoStart) await page.keyboard.press('a');
     await pollUntil(
       async () => {
         const s = await scrollState(page, PANEL);

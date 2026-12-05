@@ -144,8 +144,8 @@ const MESSAGE_LISTENER_MESSAGE =
  *
  * The rules keep image data out of storage (CONTRIBUTING.md): the only storage is the directory
  * handle of the chosen save folder in IndexedDB, and the user's own save. They also keep the
- * folder picker and the permission prompt in pages that have a user click, and the synthetic
- * paste of the shelf in the page scripts.
+ * folder picker and the permission prompt in pages that have a user click, and keep synthetic
+ * paste and drop events out of every file.
  * @type {ReadonlyArray<{ pattern: RegExp, allowed: readonly string[], message: string }>}
  */
 const RESTRICTED_APIS = [
@@ -183,9 +183,13 @@ const RESTRICTED_APIS = [
     message: 'reading the clipboard is forbidden: Spool only writes it',
   },
   {
-    pattern: /\bnew\s+(?:ClipboardEvent|DragEvent)\b/g,
-    allowed: ['src/page/'],
-    message: 'synthetic paste and drop events are allowed only in src/page/ (the shelf)',
+    // Version 2 has no synthetic paste: the user pastes with their own key, and a page script only
+    // writes the clipboard. A made-up paste or drop event would be the deleted "insert all".
+    pattern: /\bnew\s+(?:ClipboardEvent|DragEvent|DataTransfer)\b/g,
+    allowed: [],
+    message:
+      'synthetic paste and drop events are forbidden: the user pastes, Spool only writes the ' +
+      'clipboard',
   },
 ];
 

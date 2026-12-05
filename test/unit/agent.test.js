@@ -62,12 +62,6 @@ const CLIPBOARD_TYPES = new Set([
   MSG.PAGE_GET_CLIPBOARD,
   MSG.PAGE_CLIPBOARD_FALLBACK,
 ]);
-/**
- * The contentY of a session that does not start at the top of the scroll range counts from
- * `maxHeightCss` (DEFAULT_SETTINGS: 100,000): room for content that loads above while Auto goes up.
- */
-const HEADROOM = DEFAULT_SETTINGS.maxHeightCss;
-
 /** What the service worker answers to page/finish. */
 const SUMMARY = Object.freeze({
   sessionId: SESSION_A,
@@ -862,8 +856,8 @@ describe('agent.js: stepping', () => {
       direction: 'initial',
       viewport: { width: 1000, height: 800 },
       rect: REGION,
-      // scrollTop 450 + rect.y 120 - box.y 100, counted from the headroom (not at the top)
-      contentY: HEADROOM + 470,
+      // scrollTop 450 + rect.y 120 - box.y 100: the place in the scroll range
+      contentY: 470,
     });
     assert.deepEqual(h.overlay().sessions, [REGION]);
     // scroll-behavior and scrollbar-width are set on the scroll target and on <html>; the old
@@ -899,7 +893,7 @@ describe('agent.js: stepping', () => {
     // Scroll tops 750, 1050, 1350, 1650, 1950, then 2000 (clamped: moves 50).
     for (let i = 0; i < 6; i += 1) await h.cmd('down');
     assert.deepEqual(
-      h.frames().map((f) => [f.direction, f.contentY - HEADROOM]),
+      h.frames().map((f) => [f.direction, f.contentY]),
       [
         ['initial', 470],
         ['down', 770],
@@ -954,7 +948,7 @@ describe('agent.js: stepping', () => {
     await h.begin();
     for (let i = 0; i < 5; i += 1) await h.cmd('up'); // 700, 400, 100, 0 (clamped), then no move
     assert.deepEqual(
-      h.frames().map((f) => [f.direction, f.contentY - HEADROOM]),
+      h.frames().map((f) => [f.direction, f.contentY]),
       [
         ['initial', 1020],
         ['up', 720],
@@ -1193,9 +1187,8 @@ describe('agent.js: a frame that failed is captured again before the page scroll
   /**
    * [direction, contentY] of every capture-frame message.
    * @param {ReturnType<typeof createHarness>} h
-   * @param {number} [base]  Subtracted from each contentY (HEADROOM for a start below the top).
    */
-  const frameLog = (h, base = 0) => h.frames().map((f) => [f.direction, f.contentY - base]);
+  const frameLog = (h) => h.frames().map((f) => [f.direction, f.contentY]);
 
   it('manual: the next step captures at the current position, then scrolls', async () => {
     const h = createHarness();
@@ -1253,7 +1246,7 @@ describe('agent.js: a frame that failed is captured again before the page scroll
     await h.begin();
     await h.cmd('up'); // scrolls to 700, fails
     await h.cmd('down'); // the user asks for the other direction
-    assert.deepEqual(frameLog(h, HEADROOM), [
+    assert.deepEqual(frameLog(h), [
       ['initial', 1020],
       ['up', 720],
       ['up', 720], // the missed frame, as it was meant: an up frame
@@ -1318,7 +1311,7 @@ describe('agent.js: a frame that failed is captured again before the page scroll
     await h.cmd('down'); // scrolls to 800, throws before the frame is sent
     h.scan.fail = false;
     await h.cmd('down');
-    assert.deepEqual(frameLog(h, HEADROOM), [
+    assert.deepEqual(frameLog(h), [
       ['initial', 520],
       ['down', 820], // no frame was sent for the failed try
       ['down', 1120],

@@ -382,16 +382,16 @@ describe('shelf.js: the capture is gone while the card is open', () => {
     assert.ok(card.chips().every((c) => c.disabled));
   });
 
-  it('the refusal of today\'s worker (no code of its own yet) turns the card off with its message', async () => {
+  it('a token that the offscreen document does not know turns the card off with its message', async () => {
     const t = setup({
       replies: {
-        [MSG.PAGE_SHELF_GET]: refuse(ERR.SESSION_NOT_FOUND, 'A newer capture exists. Press Alt+Shift+V again.'),
+        [MSG.PAGE_SHELF_GET]: refuse(ERR.SESSION_NOT_FOUND, 'This capture has expired here. Press Alt+Shift+V again.'),
       },
     });
     const card = await open(t);
     card.chip(1).dispatch('click');
     await flush();
-    assert.equal(card.status(), 'A newer capture exists. Press Alt+Shift+V again.');
+    assert.equal(card.status(), 'This capture has expired here. Press Alt+Shift+V again.');
     assert.ok(card.chips().every((c) => c.disabled));
   });
 

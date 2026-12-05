@@ -35,13 +35,6 @@ describe('ui.keysOf and ui.withKeys', () => {
       'Nothing to paste yet. Press ⌃⇧S to spool a page.');
   });
 
-  it('keeps replacing the keys in the text that a version 1 worker still sends', () => {
-    const { ui } = page();
-    const config = { shortcuts: { start: 'Ctrl+Shift+Y', insert: 'Ctrl+Shift+I' } };
-    assert.equal(ui.withKeys(config, 'Nothing to insert yet. Press Alt+Shift+S to spool a page.'),
-      'Nothing to insert yet. Press Ctrl+Shift+Y to spool a page.');
-  });
-
   it('a config from an older worker has no `keys`: the shortcuts are split at "+"', () => {
     const { ui } = page();
     const config = { shortcuts: { start: 'Ctrl+Shift+Y', insert: 'Ctrl+Shift+I' } };

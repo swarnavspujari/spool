@@ -382,50 +382,6 @@ describe('post-capture handlers', () => {
     });
   });
 
-  describe('page/open-options', () => {
-    it('opens the options page at the save section, next to the tab', async () => {
-      const { handlers, offscreen } = setup();
-      const reply = await call(
-        handlers,
-        MSG.PAGE_OPEN_OPTIONS,
-        { section: 'save' },
-        contentSender({ tabId: 7, windowId: 3, index: 0 }),
-      );
-      assert.deepEqual(reply, {});
-      assert.deepEqual(fake.argsOf('tabs.create'), [
-        [
-          {
-            url: `${EXTENSION_ORIGIN}${PATHS.options}#save`,
-            windowId: 3,
-            index: 1,
-            openerTabId: 7,
-          },
-        ],
-      ]);
-      assert.deepEqual(offscreen.sent, [], 'needs no offscreen document');
-    });
-
-    it('fails with a plain message when the tab cannot open', async () => {
-      const { handlers } = setup();
-      fake.behavior.tabsCreate = async () => {
-        throw new Error('no');
-      };
-      await assert.rejects(
-        call(handlers, MSG.PAGE_OPEN_OPTIONS, { section: 'save' }, contentSender()),
-        spoolError(ERR.INTERNAL, 'Could not open Settings. Try again.'),
-      );
-    });
-
-    it('refuses a sender without a tab', async () => {
-      const { handlers } = setup();
-      await assert.rejects(
-        call(handlers, MSG.PAGE_OPEN_OPTIONS, { section: 'save' }, extensionPageSender(PATHS.result)),
-        spoolError(ERR.FORBIDDEN_SENDER),
-      );
-      assert.equal(fake.argsOf('tabs.create').length, 0);
-    });
-  });
-
   describe('page/shelf-info', () => {
     it('asks with the token and the tab of the sender, and returns the checked, trimmed summary', async () => {
       const { handlers, offscreen } = setup();
@@ -675,7 +631,6 @@ describe('post-capture handlers', () => {
         makeMessage(MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }),
         makeMessage(MSG.PAGE_GET_TILE, { sessionId: SESSION_ID, index: 0 }),
         makeMessage(MSG.PAGE_OPEN_RESULT, { sessionId: SESSION_ID }),
-        makeMessage(MSG.PAGE_OPEN_OPTIONS, { section: 'save' }),
         makeMessage(MSG.PAGE_SHELF_INFO, { token: TOKEN }),
         makeMessage(MSG.PAGE_SHELF_GET, { token: TOKEN, item: 'full' }),
       ];
@@ -725,35 +680,4 @@ describe('post-capture handlers', () => {
       assert.equal(reply.error.code, ERR.BAD_MESSAGE);
     });
   });
-});
-
-describe('page/open-options: the sections that the toast opens', () => {
-  /** @type {ReturnType<typeof installFakeChrome>} */
-  let fake;
-  beforeEach(() => {
-    fake = installFakeChrome();
-  });
-  afterEach(() => {
-    fake.uninstall();
-  });
-
-  for (const section of ['setup', 'reconnect']) {
-    it(`opens the options page at #${section}, next to the tab`, async () => {
-      const handlers = createHandlers({
-        offscreen: /** @type {any} */ ({}),
-        loadSettings: async () => ({ ...DEFAULT_SETTINGS }),
-      });
-      const handler = handlers[MSG.PAGE_OPEN_OPTIONS];
-      assert.ok(handler);
-      const reply = await handler(
-        makeMessage(MSG.PAGE_OPEN_OPTIONS, { section }),
-        contentSender({ tabId: 7, windowId: 3, index: 0 }),
-      );
-      assert.deepEqual(reply, {});
-      assert.equal(
-        /** @type {any} */ (fake.argsOf('tabs.create')[0]?.[0]).url,
-        `${EXTENSION_ORIGIN}${PATHS.options}#${section}`,
-      );
-    });
-  }
 });

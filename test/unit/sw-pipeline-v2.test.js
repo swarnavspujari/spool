@@ -382,11 +382,6 @@ describe('service worker, version 2', () => {
       const bad = contentSender({ documentId: 'not-a-document-id' });
       await assert.rejects(call(handlers, MSG.PAGE_GET_TILE, { sessionId: SESSION_ID, index: 0 }, bad), spoolError(ERR.FORBIDDEN_SENDER));
     });
-
-    it('page/open-options needs no document (it reaches no capture)', async () => {
-      const { handlers } = setup();
-      assert.deepEqual(await call(handlers, MSG.PAGE_OPEN_OPTIONS, { section: 'save' }, contentSender({ documentId: null })), {});
-    });
   });
 
   describe('page/finish', () => {

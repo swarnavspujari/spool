@@ -68,7 +68,7 @@ function setup(replies = {}) {
 /**
  * @param {ReturnType<typeof setup>} t
  * @param {Record<string, unknown>} info
- * @param {'pending' | 'copied' | 'failed' | 'skipped' | 'toolarge'} [copy]
+ * @param {'pending' | 'copied' | 'failed' | 'skipped'} [copy]
  * @param {Record<string, unknown>} [config]
  */
 function show(t, info, copy = 'copied', config = CONFIG) {
@@ -233,7 +233,6 @@ describe('toast.js: the title, the icon and the levels', () => {
       ['copied', 'info', ICON.check],
       ['failed', 'error', ICON.warn],
       ['skipped', 'info', ICON.check],
-      ['toolarge', 'info', ICON.warn],
     ]);
     for (const [copy, level, path] of cases) {
       const toast = show(t, summary(), copy);

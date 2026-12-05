@@ -13,7 +13,6 @@ import {
   MAX_DOWNLOAD_PATH_LENGTH,
   MAX_DOWNLOAD_PATH_SEGMENTS,
   MAX_SOURCE_HOST_LENGTH,
-  OPTIONS_SECTIONS,
   PATHS,
   RESULT_VIEWS,
   SAVE_ITEM_ALL,
@@ -40,7 +39,6 @@ export const MSG = Object.freeze({
   PAGE_CLIPBOARD_FALLBACK: 'page/clipboard-fallback',
   PAGE_GET_TILE: 'page/get-tile',
   PAGE_OPEN_RESULT: 'page/open-result',
-  PAGE_OPEN_OPTIONS: 'page/open-options',
   PAGE_SHOW_IN_FOLDER: 'page/show-in-folder',
   PAGE_SHELF_INFO: 'page/shelf-info',
   PAGE_SHELF_GET: 'page/shelf-get',
@@ -122,10 +120,15 @@ const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 const MAX_DATA_URL_LENGTH = 60 * 1024 * 1024;
 const MAX_VIEWPORT = 100_000;
 /**
- * Largest `contentY` (CSS px). Blink lays out in fixed-point `LayoutUnit`s (1/64 px in 32 bits),
- * so a page can be about 33.5 million px tall, and a hostile page can scroll near that end.
- * Real pages stay far below 10 million px (that is 10,000 screens). With this bound, every
- * position stays a small, safe integer in device px (at most 16 x 10,000,000).
+ * Largest `contentY` (CSS px), either side of 0. Blink lays out in fixed-point `LayoutUnit`s
+ * (1/64 px in 32 bits), so a page can be about 33.5 million px tall, and a hostile page can scroll
+ * near that end. Real pages stay far below 10 million px (that is 10,000 screens). With this
+ * bound, every position stays a small, safe integer in device px (at most 16 x 10,000,000).
+ *
+ * `contentY` may be negative: only the differences between the frames of a session count (the
+ * offscreen store places each slice relative to the others and the manifest counts from the top
+ * slice). The first frame has its position in the scroll range, and content that a chat loads
+ * above it while Auto goes up gets a negative contentY.
  */
 const MAX_CONTENT_Y = 10_000_000;
 
@@ -221,10 +224,6 @@ export function isSourceHost(v) {
 function isBoolean(v) {
   return typeof v === 'boolean';
 }
-/** @param {unknown} v @returns {v is string} */
-function isOptionsSection(v) {
-  return typeof v === 'string' && OPTIONS_SECTIONS.includes(v);
-}
 /**
  * The root folder of the downloads (`Settings.folderName`): one clean path segment, 1 to 40
  * characters. Settings are normalized before they are used, so a valid value is unchanged.
@@ -316,7 +315,7 @@ function isRect(v) {
 
 /**
  * True when v is a valid FrameMeta and its rect lies inside its viewport (1 px tolerance).
- * `contentY` is at least -1 and at most MAX_CONTENT_Y.
+ * `contentY` is finite and at most MAX_CONTENT_Y away from 0 (it may be negative).
  * @param {unknown} v
  * @returns {v is import('./types.js').FrameMeta}
  */
@@ -329,7 +328,7 @@ export function isFrameMeta(v) {
   if (rect.x < -1 || rect.y < -1) return false;
   if (rect.x + rect.width > viewport.width + 1) return false;
   if (rect.y + rect.height > viewport.height + 1) return false;
-  if (!isFiniteNumber(v.contentY) || v.contentY < -1 || v.contentY > MAX_CONTENT_Y) return false;
+  if (!isFiniteNumber(v.contentY) || Math.abs(v.contentY) > MAX_CONTENT_Y) return false;
   return true;
 }
 
@@ -386,11 +385,6 @@ const SPEC = Object.freeze({
     target: TARGET.SW,
     from: ['content'],
     fields: { sessionId: isSessionId },
-  },
-  [MSG.PAGE_OPEN_OPTIONS]: {
-    target: TARGET.SW,
-    from: ['content'],
-    fields: { section: isOptionsSection },
   },
   [MSG.PAGE_SHOW_IN_FOLDER]: {
     target: TARGET.SW,

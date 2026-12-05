@@ -106,7 +106,6 @@ const CONTRACT = {
     from: ['content'],
     fields: () => ({ sessionId: SESSION_ID }),
   },
-  'page/open-options': { target: 'sw', from: ['content'], fields: () => ({ section: 'save' }) },
   'page/show-in-folder': {
     target: 'sw',
     from: ['content'],
@@ -732,12 +731,14 @@ describe('isFrameMeta', () => {
     assert.equal(ok({ x: 0, y: 400, width: 100, height: 402 }), false);
   });
 
-  it('contentY must be finite, at least -1 and at most 10 million', () => {
-    for (const contentY of [-1, 0, 123.5, 200_000, 9_999_999, 10_000_000]) {
+  it('contentY must be finite and at most 10 million either side of 0', () => {
+    // Negative: content that a chat loaded above the first frame while Auto went up.
+    for (const contentY of [-10_000_000, -9_999_999, -100, -1.01, -1, 0, 123.5, 200_000, 9_999_999, 10_000_000]) {
       assert.equal(isFrameMeta({ ...validMeta(), contentY }), true, String(contentY));
     }
-    const bad = [-1.01, -100, NaN, Infinity, -Infinity, '0', null, undefined];
-    for (const contentY of [...bad, 10_000_000.5, 10_000_001, 30_000_000, 1e9, Number.MAX_VALUE]) {
+    const bad = [NaN, Infinity, -Infinity, '0', null, undefined];
+    const far = [10_000_000.5, 10_000_001, 30_000_000, 1e9, Number.MAX_VALUE];
+    for (const contentY of [...bad, ...far, ...far.map((y) => -y)]) {
       assert.equal(isFrameMeta({ ...validMeta(), contentY }), false, String(contentY));
     }
   });
@@ -1414,42 +1415,6 @@ describe('page/show-in-folder', () => {
         kind,
       );
     }
-  });
-});
-
-describe('page/open-options: the sections of the options page', () => {
-  const open = (/** @type {unknown} */ section) =>
-    routeCheck(makeMessage('page/open-options', { section }), senderOf('content'), TARGET.SW, ENV);
-
-  it('accepts save, setup and reconnect', () => {
-    for (const section of ['save', 'setup', 'reconnect']) {
-      assert.deepEqual(open(section), { ok: true, type: 'page/open-options', kind: 'content' }, section);
-    }
-  });
-
-  it('accepts nothing else: not another page of the extension, not a script, not a type', () => {
-    const refused = errorResponse(ERR.BAD_MESSAGE, 'Bad field: section');
-    for (const section of [
-      'welcome', // Only the worker opens it, on install.
-      'Save',
-      'save ',
-      '#save',
-      '../result/result.html',
-      'javascript:alert(1)',
-      '',
-      7,
-      null,
-      undefined,
-      ['save'],
-      { toString: () => 'save' },
-    ]) {
-      assert.deepEqual(open(section), refused, JSON.stringify(section));
-    }
-  });
-
-  it('OPTIONS_SECTIONS lists exactly these three', async () => {
-    const { OPTIONS_SECTIONS } = await import('../../src/shared/constants.js');
-    assert.deepEqual([...OPTIONS_SECTIONS].sort(), ['reconnect', 'save', 'setup']);
   });
 });
 

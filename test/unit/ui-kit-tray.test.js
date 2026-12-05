@@ -484,12 +484,13 @@ describe('ui.createTray: failures', () => {
       place: 'shelf',
       config: { shortcuts: { start: 'Alt+Shift+S', insert: 'Ctrl+Shift+9' } },
       replies: {
-        [MSG.PAGE_GET_TILE]: refuse(ERR.SESSION_NOT_FOUND, 'A newer capture exists. Press Alt+Shift+V again.'),
+        // What the offscreen document says for a token that it does not know (it started again).
+        [MSG.PAGE_GET_TILE]: refuse(ERR.SESSION_NOT_FOUND, 'This capture has expired here. Press Alt+Shift+V again.'),
       },
     });
     await t.click(1);
     assert.equal(t.lastStatus()?.kind, 'gone');
-    assert.equal(t.lastStatus()?.text, 'A newer capture exists. Press Ctrl+Shift+9 again.');
+    assert.equal(t.lastStatus()?.text, 'This capture has expired here. Press Ctrl+Shift+9 again.');
     assert.ok(t.chips().every((c) => c.disabled));
   });
 

@@ -2,19 +2,18 @@
 /**
  * The capture page as the tray for desktop apps and terminals (docs/contracts.md section 6.2):
  * numbered chips with lasting state, digit keys and Space for "copy next", the full image with F,
- * the small window (`#<id>&window`), and the Save button.
+ * the small window (`#<id>&window`) that "Desktop app" on the toast opens, and the Save button.
  *
  * What these tests cannot show: "copy the next one when I come back". Playwright turns on focus
  * emulation for every page it drives, so a page never sees a real blur or focus. That behaviour is
  * checked by hand (or with a script that drives Chrome without attaching to the page) and by the
  * unit tests of src/result/tray-model.js.
  *
- * Save: until the offscreen document handles `offscreen/last-save`, it answers E_BAD_MESSAGE. The
- * page must then say that nothing was saved and keep the button. The Save test accepts both
- * builds and checks the matching behaviour for each.
+ * Save: Finish writes nothing (auto-save is off by default), so the page opens unsaved, and with no
+ * folder chosen Save writes to Downloads › Spool.
  */
-import { expect, findServiceWorker, test, waitForResult } from './fixtures.js';
-import { readClipboardImage } from './driver.js';
+import { expect, test, waitForResult } from './fixtures.js';
+import { pressCardButton, readClipboardImage } from './driver.js';
 import { captureChatAndFinish, describeImageDifference, waitForCopiedToast } from './post-capture.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
@@ -113,19 +112,12 @@ test('result-tray: the small window has the chips, Save and no previews; Esc clo
   const result = await captureLong(page, context, server);
   const count = result.tilePlan.length;
   const sessionId = result.manifest.sessionId;
-  const sw = await findServiceWorker(context);
+  // "Desktop app" on the toast: the service worker opens the capture page as a small window.
   const opened = context.waitForEvent('page');
-  await sw.evaluate(
-    (hash) =>
-      chrome.windows.create({
-        url: chrome.runtime.getURL(`src/result/result.html#${hash}`),
-        type: 'popup',
-        width: 420,
-        height: 560,
-      }),
-    `${sessionId}&window`,
-  );
+  await page.bringToFront();
+  await pressCardButton(page, 'Desktop app');
   const win = await opened;
+  expect(win.url()).toMatch(new RegExp(`/src/result/result\\.html#${sessionId}&window$`));
   await win.waitForFunction(() => document.body.dataset['state'] === 'ready', null, { timeout: 60_000 });
 
   await expect(win).toHaveTitle(`Spool · ${count} screenshots`);
@@ -133,8 +125,8 @@ test('result-tray: the small window has the chips, Save and no previews; Esc clo
   await expect(win.locator('#tile-grid')).toBeHidden();
   await expect(win.locator('#tab-ai')).toBeHidden();
   await expect(win.locator('#save')).toBeVisible();
-  // "Saved" when Done saved the capture (a build where Done still saves by default).
-  await expect(win.locator('#save-label')).toHaveText(/^(Save to Downloads|Saved)$/);
+  // Finish saved nothing, and no folder is chosen.
+  await expect(win.locator('#save-label')).toHaveText('Save to Downloads');
   await expect(win.locator('#open-full')).toBeVisible();
   await expect(win.locator('#copy-on-return')).toBeAttached();
   // The first chip has the focus: Space copies screenshot 1.
@@ -150,23 +142,20 @@ test('result-tray: the small window has the chips, Save and no previews; Esc clo
   await expect(win).toHaveTitle(`Spool · 2 of ${count}`);
 
   const closed = win.waitForEvent('close');
-  await win.keyboard.press('Escape');
+  // The window closes on the key down, so the key up of the press can find no page any more.
+  await win.keyboard.press('Escape').catch(() => undefined);
   await closed;
 });
 
 /**
  * The Save button of one screenshot: the same route as Save with its index. Its outcome goes to
- * the status line, and the main button keeps its state. Without a handler for
- * `offscreen/last-save` (E_BAD_MESSAGE) the page says it did not save.
+ * the status line, and the main button keeps its state.
  * @param {Page} tab
  */
 async function saveOneScreenshot(tab) {
   const mainLabel = await tab.locator('#save-label').textContent();
   await tab.getByRole('button', { name: 'Save screenshot 2' }).click();
-  await expect(tab.locator('#status')).toHaveText(
-    /^(Saved screenshot 2 in Downloads › .+\.|Could not save screenshot 2\. Try again\.)$/,
-    { timeout: 60_000 },
-  );
+  await expect(tab.locator('#status')).toHaveText(/^Saved screenshot 2 in Downloads › .+\.$/, { timeout: 60_000 });
   await expect(tab.locator('#save-label')).toHaveText(mainLabel ?? '');
 }
 
@@ -183,41 +172,21 @@ test('result-tray: the save flag focuses Save, and Save without a folder goes to
   await tab.waitForFunction(() => document.body.dataset['state'] === 'ready', null, { timeout: 60_000 });
   const note = tab.locator('#save-note');
 
-  if ((await tab.locator('#save-label').textContent()) === 'Saved') {
-    // A build where Done still saves by default: the capture opens as saved. Save is disabled
-    // (it cannot take the focus), and S sends nothing.
-    await expect(note).toHaveText(/^Saved \d+ files in Downloads › .+\.$/);
-    await expect(tab.locator('#save')).toBeDisabled();
-    expect(await tab.evaluate(() => document.activeElement?.id)).not.toBe('save');
-    const before = await note.textContent();
-    await tab.keyboard.press('s');
-    await tab.waitForTimeout(500);
-    await expect(note).toHaveText(before ?? '');
-    await saveOneScreenshot(tab);
-    return;
-  }
-
+  // Finish saved nothing: the page opens unsaved, with the focus on Save.
   expect(await tab.evaluate(() => document.activeElement?.id)).toBe('save');
   await expect(note).toHaveText('One click saves this capture to Downloads.');
   await expect(tab.locator('#save-label')).toHaveText('Save to Downloads');
 
   await tab.keyboard.press('Enter');
-  await expect(note).toHaveText(/^(Saved \d+ files in Downloads › .+\.|Could not save the files\. Try again\.)$/, {
-    timeout: 60_000,
-  });
+  const count = result.tilePlan.length;
+  await expect(note).toHaveText(new RegExp(`^Saved ${count + 1} files in Downloads › .+\\.$`), { timeout: 60_000 });
+  // The button reads Saved, and S sends nothing more.
+  await expect(tab.locator('#save-label')).toHaveText('Saved');
+  await expect(tab.locator('#save')).toBeDisabled();
+  await expect(tab.locator('#show-folder')).toBeVisible();
   const text = (await note.textContent()) ?? '';
-  if (text.startsWith('Saved')) {
-    // The offscreen document saved: the button reads Saved, and S sends nothing more.
-    await expect(tab.locator('#save-label')).toHaveText('Saved');
-    await expect(tab.locator('#save')).toBeDisabled();
-    await expect(tab.locator('#show-folder')).toBeVisible();
-    await tab.keyboard.press('s');
-    await tab.waitForTimeout(500);
-    await expect(note).toHaveText(text);
-  } else {
-    // This build has no handler for offscreen/last-save yet (E_BAD_MESSAGE): not saved, try again.
-    await expect(tab.locator('#save')).toBeEnabled();
-    await expect(tab.locator('#save-label')).toHaveText('Save to Downloads');
-  }
+  await tab.keyboard.press('s');
+  await tab.waitForTimeout(500);
+  await expect(note).toHaveText(text);
   await saveOneScreenshot(tab);
 });

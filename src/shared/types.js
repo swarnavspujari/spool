@@ -58,6 +58,9 @@
  * @property {Rect} rect          Capture rect. Clipped to the scroll target's visible box.
  *                                The same for every frame of a session.
  * @property {number} contentY    Content coordinate (inside the scroll target) of rect's top edge.
+ *                                Only the differences between the frames of a session count: the
+ *                                first frame has its place in the scroll range, and content that
+ *                                loads above it later can give a negative value.
  */
 
 /** @typedef {'first'|'exact'|'corrected'|'ambiguous'|'unmatched'|'duplicate'} SeamStatus */
@@ -168,8 +171,6 @@
  *                                     how many files did not save. The files that did are `files`.
  * @property {string} [folderLabel]    With `needsPermission` or `folderMissing`: the chosen folder
  *                                     that could not be used, like `label` ("Pictures/Screenshots").
- * @property {boolean} [askFolder]     Deprecated (version 1, the first-save question). Nothing sets
- *                                     it in version 2; the last cleanup removes it.
  */
 
 /**
@@ -201,9 +202,6 @@
  * @property {number} thumbnailHeightPx
  * @property {SaveInfo} save
  * @property {string[]} warnings            Short, plain-English lines.
- * @property {boolean} [teach]              Deprecated (version 1). In version 2 the toast of a long
- *                                          capture always stays until the user closes it, so the
- *                                          toast ignores this; the last cleanup removes it.
  */
 
 /**
@@ -248,8 +246,8 @@
 /**
  * Numbers that a page script needs and cannot import (docs/contracts.md section 5).
  * @typedef {Object} PageLimits
- * @property {number} maxImagesPerMessage      `MAX_IMAGES_PER_MESSAGE`: most images that the shelf
- *                                             inserts in one paste.
+ * @property {number} maxImagesPerMessage      `MAX_IMAGES_PER_MESSAGE`: most images that an AI chat
+ *                                             takes in one message (the tray marks the line).
  * @property {number} maxClipboardBitmapBytes  `MAX_CLIPBOARD_BITMAP_BYTES`.
  */
 

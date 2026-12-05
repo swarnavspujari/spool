@@ -28,9 +28,11 @@ import { decodePng } from '../test/helpers/png-decode.js';
 /** @typedef {import('@playwright/test').Page} Page */
 
 const FIRST_STATUS = /^(Screenshot 1 is on the clipboard\. Press .+\.|Click 1 to start\.)$/;
-/** What the card says when its capture is not the last one any more (today's worker, or version 2). */
-const NEWER =
-  /^(A newer capture exists\. (Press .+ again\.|Open the last capture here again\.)|A newer capture replaced this one\.( Press .+ again\.)?)$/;
+/**
+ * What the card says when its capture is not the last one any more: the worker answers
+ * E_CAPTURE_REPLACED, and the card has its own words for it, with the key that opens it again.
+ */
+const NEWER = /^A newer capture replaced this one\. Press .+ again\.$/;
 
 /**
  * Closes the card of a page with its close button (a card that stays leaves Esc to the page).

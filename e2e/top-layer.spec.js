@@ -7,10 +7,12 @@
  */
 import { expect, startCapture, test, waitForResult } from './fixtures.js';
 import {
+  CLOSE_CARD,
   beginCapture,
   clickSelect,
   diffSnapshots,
   frameCount,
+  hoverCardButton,
   overlayHostCount,
   scrollState,
   snapshotPage,
@@ -98,7 +100,8 @@ test('top-layer: with a modal dialog open, the overlay is above it and a capture
   await expectNoProblems(checks, scale);
 
   // The overlay is gone and the toast that took its place sits inside the open dialog (the rest of
-  // the page is inert while it is open). Esc closes the toast and not the dialog.
+  // the page is inert while it is open). Esc closes the toast and not the dialog. The toast of a
+  // long capture takes Esc only while the pointer is over it, so the pointer goes there first.
   await pollUntil(() => page.evaluate(() => document.querySelector('#dlg > [popover]') !== null), {
     timeoutMs: 15_000,
     message: 'the toast did not appear inside the open dialog',
@@ -109,6 +112,7 @@ test('top-layer: with a modal dialog open, the overlay is above it and a capture
   await pollUntil(
     async () => {
       if (await page.evaluate(() => document.querySelector('[popover]') === null)) return true;
+      await hoverCardButton(page, CLOSE_CARD);
       await page.keyboard.press('Escape');
       return false;
     },
