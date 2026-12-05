@@ -45,6 +45,7 @@ import {
   stackLayout,
   startSave,
   summaryLine,
+  targetLabel,
   tileLabelParts,
   windowSubtitle,
 } from './save-plan.js';
@@ -966,11 +967,16 @@ addEventListener('blur', (event) => {
   if (event.target === window) returnCopier.left();
 });
 addEventListener('focus', (event) => {
-  if (event.target === window) onReturn();
+  if (event.target !== window) return;
+  onReturn();
+  void refreshSaveTarget();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') returnCopier.left();
-  else onReturn();
+  else {
+    onReturn();
+    void refreshSaveTarget();
+  }
 });
 
 ui.returnInput.addEventListener('change', () => {
@@ -1013,6 +1019,46 @@ function saveDeps() {
         }),
       ),
   };
+}
+
+/**
+ * True when two save targets are the same folder: the same label and, for a folder, the same
+ * entry (a folder chosen again elsewhere can have the same name).
+ * @param {import('./save-plan.js').SaveTargetLike} a
+ * @param {import('./save-plan.js').SaveTargetLike} b
+ * @returns {Promise<boolean>}
+ */
+async function sameTarget(a, b) {
+  if (targetLabel(a) !== targetLabel(b)) return false;
+  if (!a || !b) return a === b;
+  try {
+    return await /** @type {FileSystemDirectoryHandle} */ (a.handle).isSameEntry(
+      /** @type {FileSystemDirectoryHandle} */ (b.handle),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads the save target again (the page got the focus back: the user may have chosen a folder in
+ * Settings meanwhile). When it changed, the Save button names the new place and saves there; a
+ * Save area that says "Saved", or a save on its way, stays as it is. Never rejects.
+ */
+async function refreshSaveTarget() {
+  // Before the page is built the first read is still on its way.
+  if (!state.summary || !tray) return;
+  const next = await getSaveTarget();
+  if (await sameTarget(state.saveTarget, next)) return;
+  state.saveTarget = next;
+  if (saveButton.state === 'saving' || saveButton.state === 'saved') return;
+  applySaveView(
+    initialSaveView(state.summary.save, {
+      autoSave: settings.autoSave,
+      saveFlag: target.save,
+      target: state.saveTarget,
+    }),
+  );
 }
 
 /**

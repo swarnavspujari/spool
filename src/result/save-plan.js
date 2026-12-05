@@ -171,6 +171,30 @@ export function folderPlace(target) {
 }
 
 /**
+ * What tells one save target from another: the folder and its sub folders as the offscreen
+ * document labels them ("Pictures/Screenshots"), or '' when no folder is chosen.
+ * @param {SaveTargetLike} target
+ * @returns {string}
+ */
+export function targetLabel(target) {
+  if (!target) return '';
+  const name = typeof target.handle?.name === 'string' ? target.handle.name : '';
+  return [name, ...(target.subPath ?? [])].join('/');
+}
+
+/**
+ * True when the folder state of a save (`needsPermission`, `folderMissing`) is about the folder
+ * that is chosen now. A folder chosen since then (or Downloads) makes it old news.
+ * @param {SaveInfo} save
+ * @param {SaveTargetLike} target
+ * @returns {boolean}
+ */
+function aboutTarget(save, target) {
+  if (!target) return false;
+  return !save.folderLabel || save.folderLabel === targetLabel(target);
+}
+
+/**
  * The label of the main Save button: "Save to Pictures › Screenshots", or "Save to Downloads"
  * when no folder is chosen.
  * @param {SaveTargetLike} target
@@ -338,9 +362,13 @@ export function saveOutcomeView(outcome, item, keys) {
  * The Save area when the page opens, from `summary.save` (the latest save of the capture).
  * - Saved: "Saved N files in <place>." and the button reads "Saved".
  * - Not saved because of the folder, when auto-save is on or the page was opened to save: "Not
- *   saved: <folder> needs your permission." / "Not saved: <folder> is missing."
+ *   saved: <folder> needs your permission." / "Not saved: <folder> is missing. Choose a folder in
+ *   Settings." For a folder that is missing the button opens Settings: asking Chrome for access to
+ *   a folder that is gone cannot help.
  * - Opened to save (`&save`): "One click: Chrome needs it to save to <folder>."
  * - Otherwise nothing: not saving is the default, and the page does not nag about it.
+ * The folder state counts only while that folder is the chosen one (`target`): the page reads the
+ * target again when it gets the focus back, and a folder chosen since then can be saved to.
  * @param {SaveInfo} save
  * @param {{ autoSave: boolean, saveFlag: boolean, target: SaveTargetLike }} input
  * @returns {SaveView}
@@ -356,15 +384,21 @@ export function initialSaveView(save, { autoSave, saveFlag, target }) {
     }
     return { text: saved, tone: 'ok', button: 'saved', showFolder: save.location === 'downloads' };
   }
-  if ((autoSave || saveFlag) && save.folderMissing) {
-    return { ...none, text: `Not saved: ${folderOf(save, place)} is missing.`, tone: 'warn' };
+  const current = aboutTarget(save, target);
+  if ((autoSave || saveFlag) && save.folderMissing && current) {
+    return {
+      ...none,
+      text: `Not saved: ${folderOf(save, place)} is missing. Choose a folder in Settings.`,
+      tone: 'warn',
+      button: 'settings',
+    };
   }
   if (saveFlag) {
     return target
       ? { ...none, text: `One click: Chrome needs it to save to ${place}.`, tone: 'warn' }
       : { ...none, text: 'One click saves this capture to Downloads.', tone: 'info' };
   }
-  if (autoSave && save.needsPermission) {
+  if (autoSave && save.needsPermission && current) {
     return { ...none, text: `Not saved: ${folderOf(save, place)} needs your permission.`, tone: 'warn' };
   }
   return none;
