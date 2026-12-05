@@ -1,6 +1,10 @@
 // @ts-check
-import { expect, findServiceWorker, startCapture, test } from './fixtures.js';
-import { overlayHostCount } from './driver.js';
+/**
+ * Where Spool says no with the "!" badge on its button: pages where extensions cannot run, and the
+ * insert key (Alt+Shift+V) in a tab where a capture runs.
+ */
+import { expect, findServiceWorker, startCapture, startShelf, test } from './fixtures.js';
+import { overlayHostCount, waitForOverlay } from './driver.js';
 import { pollUntil } from './util.js';
 
 /** Pages where extensions cannot run: the extension must refuse them with a "!" badge. */
@@ -32,3 +36,27 @@ for (const url of RESTRICTED_URLS) {
     expect(context.pages(), 'no extra tab was opened').toHaveLength(1);
   });
 }
+
+test('the insert key during a capture shows the badge, and the capture goes on', async ({ page, context, server }) => {
+  await page.goto(server.url('/chat-inner.html?bands=100'));
+  await startCapture(page);
+  await waitForOverlay(page);
+  const sw = await findServiceWorker(context);
+  const tabId = await sw.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    return tab?.id ?? -1;
+  });
+
+  await startShelf(page); // Alt+Shift+V in the same tab.
+  const flag = await sw.evaluate(async (id) => ({
+    text: await chrome.action.getBadgeText({ tabId: id }),
+    title: await chrome.action.getTitle({ tabId: id }),
+  }), tabId);
+  expect(flag).toEqual({ text: '!', title: 'Finish or cancel the capture in this tab first.' });
+  // The capture is untouched: its overlay is still there, and no token was registered.
+  expect(await overlayHostCount(page)).toBeGreaterThan(0);
+  const grants = await sw.evaluate(
+    () => globalThis.__spoolTest.events.filter((e) => e.type === 'offscreen/shelf-grant').length,
+  );
+  expect(grants).toBe(0);
+});
