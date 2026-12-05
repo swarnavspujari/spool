@@ -1029,6 +1029,7 @@ kbd {
      * @property {TrayItem} item
      * @property {'click' | 'first' | 'advance'} how
      * @property {{ state: ChipState, reason: string } | null} before  The chip before the request.
+     * @property {boolean} fullWasClip  The full image was on the clipboard before the request.
      * @property {(() => void) | null} cancel  Rejects the image promise of the write.
      */
     /**
@@ -1044,6 +1045,9 @@ kbd {
     let pending = null;
     /** @type {Flight | null} */
     let flight = null;
+    /** Ends when the last request to the worker (the fallback) was answered. */
+    /** @type {Promise<void>} */
+    let workerLine = Promise.resolve();
     /** What this card put on the clipboard last (and nothing took its place since), or null. */
     /** @type {TrayItem | null} */
     let onClip = null;
@@ -1287,7 +1291,7 @@ kbd {
           chip.reason = old.before.reason;
         }
       } else if (full === 'loading') {
-        full = 'idle';
+        full = old.fullWasClip ? 'clip' : 'idle';
       }
       old.cancel?.();
     }
@@ -1326,6 +1330,7 @@ kbd {
         item,
         how,
         before: chip ? { state: chip.state, reason: chip.reason } : null,
+        fullWasClip: full === 'clip',
         cancel: null,
       };
       pending = mine;
@@ -1345,10 +1350,15 @@ kbd {
         if (pending !== mine || stopped) return;
         /** @type {Flight} */
         const mark = { delivered: false, ended: false, end: Promise.resolve() };
+        let cancelled = false;
         const gate = /** @type {Promise<Blob>} */ (
           new Promise((resolve, reject) => {
-            mine.cancel = () => reject(SUPERSEDED);
+            mine.cancel = () => {
+              cancelled = true;
+              reject(SUPERSEDED);
+            };
             source.then((blob) => {
+              if (cancelled) return;
               mark.delivered = true;
               resolve(blob);
             }, reject);
@@ -1365,8 +1375,15 @@ kbd {
       // starts when it ended. It is then the last write, whatever the sizes of the two images.
       const older = flight;
       if (older && older.delivered && !older.ended) {
-        const limit = new Promise((resolve) => setTimeout(resolve, SETTLE_WAIT_MS));
-        void Promise.race([older.end, limit]).then(write);
+        /** @type {ReturnType<typeof setTimeout> | undefined} */
+        let timer;
+        const limit = new Promise((resolve) => {
+          timer = setTimeout(resolve, SETTLE_WAIT_MS);
+        });
+        void Promise.race([older.end, limit]).then(() => {
+          clearTimeout(timer);
+          write();
+        });
       } else {
         write();
       }
@@ -1397,18 +1414,36 @@ kbd {
      * @param {Pending} mine
      */
     function askWorker(mine) {
-      void options.fallback(mine.item).then((reply) => {
-        if (stopped || pending !== mine) return;
-        if (reply.ok && reply.data['copied'] === true) landed(mine);
+      // One request to the worker at a time, in order: a write of the worker cannot be stopped,
+      // so a newer one is sent only after the older one was answered. A request that was replaced
+      // while it waited is not sent at all.
+      const answer = workerLine.then(() =>
+        stopped || pending !== mine ? null : options.fallback(mine.item),
+      );
+      workerLine = answer.then(
+        () => undefined,
+        () => undefined,
+      );
+      void answer.then((reply) => {
+        if (reply === null || stopped || pending !== mine) return;
+        if (reply.ok && reply.data['copied'] === true) landed(mine, true);
         else if (!reply.ok && isGone(reply.code)) becomeGone(reply.code, reply.message);
         else refused(mine);
       });
     }
 
-    /** The item of the request is on the clipboard. @param {Pending} mine */
-    function landed(mine) {
+    /**
+     * The item of the request is on the clipboard.
+     * @param {Pending} mine
+     * @param {boolean} [byWorker]  The worker wrote it. This page cannot write, so it gets no bytes
+     *   ahead: the next write goes to the worker as well.
+     */
+    function landed(mine, byWorker = false) {
       pending = null;
       const { item } = mine;
+      // What the user asked for is on the clipboard: paste-to-advance goes on from there, also
+      // when something paused it while the image was on its way.
+      if (mine.how === 'click') paused = false;
       replaceClip(item);
       onClip = item;
       if (typeof item === 'number') {
@@ -1438,7 +1473,7 @@ kbd {
       }
       emit(status);
       repaint();
-      if (typeof item === 'number') fetchAhead(item + 1);
+      if (typeof item === 'number' && !byWorker) fetchAhead(item + 1);
     }
 
     /**
@@ -1474,6 +1509,7 @@ kbd {
      * @param {any} error  What the fetch failed with, or null.
      */
     function failed(mine, error) {
+      if (stopped || pending !== mine) return; // A newer request took its place meanwhile.
       const code = typeof error?.code === 'string' ? error.code : '';
       const message = error?.fromReply === true ? String(error.message ?? '') : '';
       if (isGone(code)) {

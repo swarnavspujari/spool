@@ -76,7 +76,11 @@
   const STACK_THUMB_MAX_HEIGHT = 60;
   const MAX_TEXT_LENGTH = 200;
 
+  // A long toast with many numbers stays inside the window: the numbers scroll after five rows,
+  // and the card scrolls when the window is lower than the card.
   const CSS = `
+.card { max-height: calc(100% - 32px); overflow-x: hidden; overflow-y: auto; }
+.tray { max-height: 192px; overflow-x: hidden; overflow-y: auto; padding: 4px; margin: -4px; }
 .main { display: flex; align-items: flex-start; gap: 12px; }
 .thumb {
   position: relative; flex: none; border-radius: 6px; background: #FFFFFF; overflow: hidden;

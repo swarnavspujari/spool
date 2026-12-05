@@ -540,6 +540,11 @@ describe('ui.createTray: failures', () => {
     assert.equal(t.chip(2).dataset['state'], 'clip');
     assert.equal(t.lastStatus()?.kind, 'clip');
     assert.deepEqual(await t.landed(), [], 'the page wrote nothing: the worker did');
+    assert.deepEqual(
+      t.sentOf(MSG.PAGE_GET_TILE).map((m) => m.index),
+      [1],
+      'and the next screenshot is not fetched into a page that cannot write it',
+    );
   });
 
   it('a fallback that answers with an error (no handler yet: E_BAD_MESSAGE) counts as not copied', async () => {
@@ -1160,5 +1165,123 @@ describe('ui.createTray: the copy that finish made (the toast)', () => {
     t.tray.setExternal('idle');
     assert.deepEqual(t.states(), ['idle', 'idle', 'idle', 'idle', 'idle']);
     assert.ok(t.chips().every((c) => c.disabled === false));
+  });
+});
+
+describe('ui.createTray: edges of the queue', () => {
+  it('a second copy of the full image that a number replaces leaves "full image copied" as it was', async () => {
+    const slow = deferred();
+    let hold = false;
+    const t = setup({
+      replies: {
+        [MSG.PAGE_GET_CLIPBOARD]: () => (hold ? slow.promise : { ok: true, pngBase64: pngOf('full') }),
+        [MSG.PAGE_GET_TILE]: () => slow.promise,
+      },
+    });
+    t.tray.copy('full');
+    await flush();
+    assert.equal(t.tray.state().full, 'clip');
+    hold = true;
+    t.tray.copy('full'); // again, and it is slow this time
+    assert.equal(t.tray.state().full, 'loading');
+    t.chip(2).dispatch('click'); // the user changes their mind
+    assert.equal(t.tray.state().full, 'clip', 'the clipboard still holds the full image');
+    assert.equal(t.tray.state().clip, 'full');
+  });
+
+  it('a text paste while a clicked number is loading does not leave the tray paused when that number lands', async () => {
+    const slow = deferred();
+    const t = setup({
+      replies: {
+        [MSG.PAGE_GET_TILE]: (msg) =>
+          msg.index === 2 ? slow.promise : { ok: true, pngBase64: pngOf(msg.index) },
+      },
+    });
+    await t.click(1);
+    t.chip(3).dispatch('click');
+    t.paste(['text/plain']); // screenshot 1 is not on the clipboard any more
+    assert.equal(t.tray.state().paused, true);
+    slow.resolve({ ok: true, pngBase64: pngOf(2) });
+    await flush();
+    assert.equal(t.chip(3).dataset['state'], 'clip');
+    assert.equal(t.tray.state().paused, false, 'the user asked for 3: it goes on from 3');
+    t.paste();
+    t.timers.advance(250);
+    await flush();
+    assert.equal(t.chip(4).dataset['state'], 'clip');
+  });
+
+  it('a fetch that fails for a request that was replaced meanwhile is not shown as a failure', async () => {
+    const slow = deferred();
+    const t = setup({
+      replies: {
+        [MSG.PAGE_GET_TILE]: (msg) =>
+          msg.index === 0 ? slow.promise : { ok: true, pngBase64: pngOf(msg.index) },
+      },
+    });
+    t.chip(1).dispatch('click');
+    await t.click(2);
+    slow.resolve({ ok: false, error: { code: ERR.INTERNAL, message: 'Something went wrong.' } });
+    await flush();
+    assert.deepEqual(t.states(), ['idle', 'clip', 'idle', 'idle', 'idle']);
+    assert.equal(t.statuses.filter((s) => s.kind === 'failed').length, 0);
+  });
+});
+
+describe('ui.createTray: the worker writes in the order of the requests', () => {
+  /** A page that cannot write (http:), and a worker whose answers the test holds. */
+  function page() {
+    /** @type {{ item: unknown, answer: (value: unknown) => void }[]} */
+    const asked = [];
+    const t = setup({
+      replies: {
+        [MSG.PAGE_CLIPBOARD_FALLBACK]: (msg) =>
+          new Promise((resolve) => {
+            asked.push({ item: msg.item, answer: resolve });
+          }),
+      },
+    });
+    t.clipboard.missing = true;
+    return { t, asked };
+  }
+
+  it('a newer request is sent to the worker only after the older one was answered', async () => {
+    const { t, asked } = page();
+    await t.click(2);
+    assert.deepEqual(asked.map((a) => a.item), [1]);
+    await t.click(3);
+    // The worker may still be writing screenshot 2: a write of the worker cannot be stopped.
+    assert.deepEqual(asked.map((a) => a.item), [1], 'screenshot 3 waits');
+    assert.deepEqual(t.states(), ['idle', 'idle', 'loading', 'idle', 'idle']);
+    asked[0]?.answer({ ok: true, copied: true });
+    await flush();
+    assert.deepEqual(asked.map((a) => a.item), [1, 2], 'now it is sent: it lands last');
+    assert.deepEqual(t.states(), ['idle', 'idle', 'loading', 'idle', 'idle'], 'the older answer changes nothing');
+    asked[1]?.answer({ ok: true, copied: true });
+    await flush();
+    assert.deepEqual(t.states(), ['idle', 'idle', 'clip', 'idle', 'idle']);
+  });
+
+  it('a request that was replaced before it was sent is not sent at all', async () => {
+    const { t, asked } = page();
+    await t.click(1);
+    t.chip(2).dispatch('click');
+    t.chip(3).dispatch('click');
+    t.chip(4).dispatch('click');
+    asked[0]?.answer({ ok: true, copied: false });
+    await flush();
+    assert.deepEqual(asked.map((a) => a.item), [0, 3], 'screenshots 2 and 3 were never asked for');
+    asked[1]?.answer({ ok: true, copied: true });
+    await flush();
+    assert.deepEqual(t.states(), ['idle', 'idle', 'idle', 'clip', 'idle']);
+    assert.equal(t.statuses.filter((s) => s.kind === 'blocked').length, 0, 'the old failure is not news');
+  });
+
+  it('a worker that never answers an old request does not stop the card from closing', async () => {
+    const { t } = page();
+    await t.click(1);
+    t.tray.stop();
+    await flush();
+    assert.equal(t.consoleErrors.length, 0);
   });
 });
