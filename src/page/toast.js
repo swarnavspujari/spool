@@ -1,35 +1,35 @@
 // @ts-check
 /**
- * The toast after a capture: a small dark card at the bottom right of the page. It shows the top
- * of the image, what happened ("Copied and saved"), the size and the place, and the actions.
+ * The toast after a capture: a small dark card at the bottom right of the page that was captured.
  *
  * Classic script for the page's isolated world. Contract: docs/contracts.md section 5 and 7.1.
  * Every injection replaces `__spool.toast` (no "already loaded" guard). Needs ui-kit.js.
  *
- * Short capture (one tile): thumbnail, title, caption, [Open], [Show in folder] and the paste
- * hint.
- * Long capture (more tiles): stacked thumbnail, "Copied. Press Ctrl+V for the full image.", a
- * tinted block with the main route ("Long capture? In your chat tab, press [Alt]+[Shift]+[V] to
- * insert all N screenshots." with keycaps for the real key), a line for a desktop app ("Desktop
- * app: drag them from Pictures › Screenshots › Spool for AI."), chips "1", "2" ... (a
- * click copies that screenshot), [Open] and [Show in folder]. There is NO "drag all tiles" chip:
- * Chromium cannot drag several files to another tab. [Show in folder] shows for a save in
- * Downloads only: the browser can reveal a file that it downloaded, and has no call for a folder
- * that the user picked.
- * An image that is too tall to copy (state 'toolarge') says so: "Too tall to copy. Saved
- * instead." The first few long captures stay until the user dismisses them (`summary.teach`).
- * The place of the save shows as "Downloads › Spool" (see `placeLabel`). A save in Downloads
- * adds a link "Change" to the caption (the standing way to set up a folder).
- * No folder is chosen and this capture asks: a block "Save to Pictures › Screenshots?" with
- * [Set up] and [Not now]. The save went to Downloads although a folder is chosen: a block
- * "Reconnect Pictures › Screenshots?" with [Reconnect] and [Not now].
- * Some files did not save: the title says how many, and the note says what to do.
+ * Short capture (one AI screenshot): thumbnail, "Copied", the size, [Save] and [Open], and the
+ * paste hint. It hides after 6 s; hover, focus, a request that runs and a hidden tab hold the
+ * countdown. Esc closes it.
  *
- * Rules: the toast never takes the focus. It hides after 6 s; a hovered or focused toast, or one
- * that is copying, waits. A long capture that teaches (`summary.teach`) does not hide by itself.
- * Esc closes it. The thumbnail is drawn on a <canvas> from the bytes (no <img>, no blob URL: the
- * CSP of the page cannot block it). Every listener acts only on trusted
- * events. The text of the capture (title, folder, errors) is set with `textContent` only.
+ * Long capture (more AI screenshots): the tray. It NEVER hides by itself: the user pastes one
+ * screenshot, comes back and clicks the next number, so the card must still be there. It closes
+ * with the close button, with Esc while the pointer is over it or the focus is inside it (in every
+ * other case the page gets Esc), or when a new capture starts.
+ *   - "Screenshot 1 of N is on your clipboard", "N AI screenshots · 1,152 × 60,000 px".
+ *   - A tinted block with the route: "Paste it, then click 2 for the next one. In another tab:
+ *     press [Alt]+[Shift]+[V], then paste once per screenshot."
+ *   - One numbered button for each AI screenshot (`ui.createTray`): the state of each stays for
+ *     the life of the card, one clipboard queue, the reason of a failure in the note, and
+ *     paste-to-advance when the user pastes in this tab.
+ *   - [Save] [Open] [Desktop app], the link "Copy full image", and "Show in folder" for a save in
+ *     Downloads.
+ *
+ * Saving: nothing is saved unless the setting `autoSave` is on. [Save] sends `page/save`; the
+ * service worker saves, or opens the capture page when the chosen folder needs a click there. The
+ * toast never says "Saved" for a save that wrote no file.
+ *
+ * Rules: the toast never takes the focus. The thumbnail is drawn on a <canvas> from the bytes (no
+ * <img>, no blob URL: the CSP of the page cannot block it). Every listener acts only on trusted
+ * events. The text of the capture (folder, errors) is set with `textContent` only. The toast has
+ * no guard against a cover: it only offers the capture that this same page just made.
  */
 (() => {
   'use strict';
@@ -37,6 +37,8 @@
   /** @typedef {import('../../types/page-globals.js').ToastHandle} ToastHandle */
   /** @typedef {import('../../types/page-globals.js').ToastModule} ToastModule */
   /** @typedef {import('../../types/page-globals.js').CopyState} CopyState */
+  /** @typedef {import('../../types/page-cards.js').Tray} Tray */
+  /** @typedef {import('../../types/page-cards.js').TrayStatus} TrayStatus */
   /** @typedef {import('../shared/types.js').FinishSummary} FinishSummary */
   /** @typedef {import('../shared/types.js').PageConfig} PageConfig */
 
@@ -64,12 +66,8 @@
   if (!loadedUi) throw new Error('Spool: ui-kit.js must load before toast.js.');
   const ui = loadedUi;
 
-  /** The toast hides after this long (counted while nothing holds it). */
+  /** A short toast hides after this long (counted while nothing holds it). */
   const AUTO_HIDE_MS = 6000;
-  /** A block that asks for a decision ("Set up", "Reconnect") stays longer. */
-  const PERMISSION_HIDE_MS = 15000;
-  /** "Copied" on a tile chip goes back to the number after this long. */
-  const CHIP_RESET_MS = 2000;
   /** Length of the closing animation (same as `--out` timing in ui-kit.js). */
   const CLOSE_MS = 167;
   const THUMB_WIDTH = 56;
@@ -77,10 +75,6 @@
   const STACK_THUMB_WIDTH = 30;
   const STACK_THUMB_MAX_HEIGHT = 60;
   const MAX_TEXT_LENGTH = 200;
-  /** The place that "Set up" makes. A copy of `PICTURES_PLACE` in src/options/setup-model.js. */
-  const PICTURES_PLACE = 'Pictures › Screenshots';
-  /** The folder of the AI screenshots. A copy of `TILES_FOLDER_NAME` in src/lib/names.js. */
-  const TILES_FOLDER = 'Spool for AI';
 
   const CSS = `
 .main { display: flex; align-items: flex-start; gap: 12px; }
@@ -96,37 +90,27 @@
 .stack .thumb { left: 0; top: 4px; border-radius: 4px; }
 .body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-self: stretch; }
 .head { display: flex; align-items: flex-start; gap: 6px; }
-.head .title { flex: 1; min-width: 0; padding-top: 2px; }
+.head .title { flex: 1; min-width: 0; padding-top: 2px; overflow-wrap: anywhere; }
 .head .icon-btn { margin: -6px -6px 0 0; width: 28px; height: 28px; flex: none; }
-.actions { margin-top: auto; padding-top: 8px; display: flex; align-items: center; gap: 6px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.actions .link { height: 28px; }
 .grow { flex: 1; }
 .paste { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .hint {
-  display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 12px;
+  display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 12px;
   border: 1px solid rgba(255, 178, 36, 0.6); border-radius: 10px;
   background: rgba(255, 178, 36, 0.12); color: var(--text); line-height: 24px;
 }
-.hint svg { flex: none; color: var(--accent-text); }
+.hint svg { flex: none; margin-top: 4px; color: var(--accent-text); }
 .hint .say { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .keys { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; }
 .keys .plus { color: var(--muted); }
-.tiles { display: flex; flex-direction: column; gap: 6px; }
-.tilehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.tilehead .link { height: 28px; }
-.links { display: flex; align-items: center; gap: 6px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.permission {
-  display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px;
-  background: var(--raised);
+.problem {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px;
+  border-radius: 8px; background: var(--raised); color: var(--accent-text);
+  overflow-wrap: anywhere;
 }
-.permission h2 { margin: 0; font: 400 14px/20px ${ui.FONT}; overflow-wrap: anywhere; }
-.permission .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-.btn.quiet { border-color: transparent; background: transparent; }
-.btn.quiet:hover:not(:disabled) { background: var(--line); }
-.caption .link {
-  display: inline; height: auto; padding: 0 2px; font: inherit; font-weight: 600;
-  line-height: inherit;
-}
+.problem svg { flex: none; margin-top: 2px; }
 .bar {
   position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--line);
   display: none;
@@ -142,7 +126,7 @@
   .bar { display: none !important; }
 }
 @media (forced-colors: active) {
-  .hint { border-color: CanvasText; background: Canvas; }
+  .hint, .problem { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
 }
 `;
 
@@ -164,7 +148,7 @@
 
   /**
    * The text for the place of a save: "Downloads › Spool", "Screenshots". The offscreen document
-   * writes "Downloads/Spool" for a save in Downloads. The result page and Options show the same
+   * writes "Downloads/Spool" for a save in Downloads. The capture page and Settings show the same
    * place with the same separator. This is a copy of `formatSaveLabel` in src/lib/labels.js (a
    * page script cannot import a module); test/unit/toast-labels.test.js checks that both agree.
    * @param {string} label
@@ -195,68 +179,57 @@
   }
 
   /**
-   * What the toast says for a capture and the state of the copy.
-   * @param {{ saved: boolean, long: boolean, tiles: number, label: string, size: string,
-   *   error: string, partial: boolean, missing: string, thisTime: boolean, paste: string }} f
-   *   `partial`: some files saved and others did not. `missing`: how many, in words ("2 of 6
-   *   files didn't save"). `thisTime`: the folder needs a reconnect, so this save is a one-off.
-   *   `paste`: the Paste key for the system ("Ctrl+V", "⌘V").
-   * @param {CopyState} copy
+   * What a `SaveInfo` says, read field by field (a reply is data, not a trusted object).
+   * @param {unknown} raw
    */
-  function words(f, copy) {
-    /** @type {'info' | 'warn' | 'error'} */
-    let level = 'info';
-    let title;
-    if (copy === 'pending') title = 'Copying…';
-    else if (copy === 'toolarge') {
-      // The image is too tall to put on the clipboard. The files are what the person has.
-      title = f.partial
-        ? `Too tall to copy. ${capitalize(f.missing)}.`
-        : f.saved
-          ? 'Too tall to copy. Saved instead.'
-          : 'Too tall to copy.';
-      level = f.saved && !f.partial ? 'info' : 'warn';
-    } else if (copy === 'skipped') {
-      title = f.partial ? `${capitalize(f.missing)}.` : f.saved ? 'Saved' : 'Not saved';
-      if (f.partial) level = 'warn';
-    } else if (copy === 'failed') {
-      title = f.partial
-        ? `Not copied. ${capitalize(f.missing)}.`
-        : f.saved
-          ? 'Saved, not copied'
-          : 'Not copied';
-      level = 'error';
-    } else if (f.partial) {
-      title = `Copied, but ${f.missing}.`;
-      level = 'warn';
-    } else if (f.long) title = `Copied. Press ${f.paste} for the full image.`;
-    else title = f.saved ? 'Copied and saved' : 'Copied';
-
-    const where = f.saved
-      ? `Saved to ${f.label}${f.thisTime ? ' this time' : ''}`
-      : f.error || 'Not saved';
-    const caption = f.long
-      ? `${ui.num(f.tiles)} AI screenshots ready · ${where}`
-      : `${f.size} · ${where}`;
-    return { title, level, caption };
+  function readSave(raw) {
+    const s = /** @type {Record<string, unknown>} */ (
+      typeof raw === 'object' && raw !== null ? raw : {}
+    );
+    const files = safeCount(s['files']);
+    const error = safeText(s['error'], 120);
+    const located = s['location'] === 'folder' || s['location'] === 'downloads';
+    return {
+      /** Every file was written. Never true for a save of no file. */
+      saved: located && files > 0 && error === '',
+      /** Some files were written and others were not. */
+      partial: located && files > 0 && error !== '',
+      inDownloads: s['location'] === 'downloads' && files > 0,
+      place: placeLabel(safeText(s['label'], 80)) || 'Downloads',
+      folder: placeLabel(safeText(s['folderLabel'], 80)) || 'Your folder',
+      needsPermission: s['needsPermission'] === true,
+      folderMissing: s['folderMissing'] === true,
+      error,
+      files,
+      failed: safeCount(s['failed']),
+    };
   }
 
-  /** @param {string} text */
-  function capitalize(text) {
-    return text.slice(0, 1).toUpperCase() + text.slice(1);
+  /** @typedef {ReturnType<typeof readSave>} Save */
+
+  /**
+   * "2 of 6 files didn't save." A reply can come without the count: then it is "Some files".
+   * @param {Save} save
+   * @returns {string}
+   */
+  function missingText(save) {
+    return save.failed > 0
+      ? `${ui.num(save.failed)} of ${ui.num(save.files + save.failed)} files didn't save.`
+      : "Some files didn't save.";
   }
 
   /**
-   * How many files did not save, in words. A reply can come without the count: then it is
-   * "some files".
-   * @param {number} saved  Files that saved.
-   * @param {number} failed  Files that did not (0 when the count is not known).
+   * Why a save that should have happened wrote nothing, or not everything. Empty: no problem.
+   * @param {Save} save
    * @returns {string}
    */
-  function missingText(saved, failed) {
-    return failed > 0
-      ? `${ui.num(failed)} of ${ui.num(saved + failed)} files didn't save`
-      : "some files didn't save";
+  function problemText(save) {
+    if (save.saved) return '';
+    if (save.needsPermission) return `Not saved: ${save.folder} needs your permission.`;
+    if (save.folderMissing) return `Not saved: ${save.folder} is missing.`;
+    if (save.partial) return `${missingText(save)} ${save.error}`;
+    if (save.error) return `Not saved: ${save.error}`;
+    return '';
   }
 
   /**
@@ -269,51 +242,41 @@
     if (!sessionId) return null;
 
     const tiles = Math.max(1, safeCount(summary.tileCount));
-    const long = tiles > 1 && summary.fitsOneImage !== true;
-    // One of the first long captures: it stays until the user dismisses it (it teaches the keys).
-    const sticky = long && summary.teach === true;
+    const long = tiles > 1;
+    const settings = /** @type {Partial<PageConfig['settings']>} */ (config.settings ?? {});
+    const autoSave = settings.autoSave === true;
     const insertKeys = ui.keysOf(config, 'insert');
     const pasteKeys = ui.keysOf(config, 'paste');
-    const save = summary.save ?? { location: 'none', label: '', files: 0, needsPermission: false };
-    const saved = save.location !== 'none' && safeCount(save.files) > 0;
-    const error = safeText(save.error, 120);
-    // Some files saved and others did not: the toast must not say "Copied and saved".
-    const partial = saved && error !== '';
-    const facts = {
-      saved,
-      long,
-      tiles,
-      label: placeLabel(safeText(save.label, 80)) || 'Downloads',
-      size: ui.sizeText(safeCount(summary.widthPx), safeCount(summary.heightPx)),
-      error,
-      partial,
-      missing: partial ? missingText(safeCount(save.files), safeCount(save.failed)) : '',
-      thisTime: save.needsPermission === true,
-      paste: pasteKeys.text,
-    };
-    const needsPermission = save.needsPermission === true;
-    // No folder is chosen and this capture asks "Save to Pictures › Screenshots?". A folder that
-    // needs permission has its own question ("Reconnect").
-    const askFolder = save.askFolder === true && !needsPermission;
-    const hasQuestion = needsPermission || askFolder;
-    // The link "Change" shows on every save in Downloads, as the standing way to a folder.
-    const canChange = save.location === 'downloads' && saved && !needsPermission;
-    // "Show in folder": the browser can reveal a file that it downloaded. It cannot reveal a folder
-    // that the user picked, so the button shows for a save in Downloads only.
-    const canReveal = save.location === 'downloads' && saved;
-    // The folder of the AI screenshots exists only when the tiles were saved.
-    const tilesPlace =
-      saved && config.settings?.saveTiles !== false
-        ? `${placeLabel(safeText(save.label, 80)) || 'Downloads'} › ${TILES_FOLDER}`
-        : '';
-    const folderPlace = placeLabel(safeText(save.folderLabel, 80));
+    const widthPx = safeCount(summary.widthPx);
+    const heightPx = safeCount(summary.heightPx);
+    const size = ui.sizeText(widthPx, heightPx);
     const warning = Array.isArray(summary.warnings) ? safeText(summary.warnings[0], 140) : '';
+    // The full image can be copied when there is one and the browser can decode it in this tab.
+    const canCopyFull =
+      safeCount(summary.fullBytes) > 0 &&
+      !ui.exceedsClipboard(widthPx, heightPx, ui.limitsOf(config).maxClipboardBytes);
 
     let state = copy;
     let detail = '';
+    /** What the capture says about its save, and after a press on Save what the reply says. */
+    let save = readSave(summary.save);
+    /** The warning of a save that finish made and that did not work. A press on Save ends it. */
+    let problem = problemText(save);
+    /** What a press on Save led to, when it did not save: a line for the note. */
+    let saveNote = '';
+    /** That line is a failure (not the news that a tab opened). */
+    let saveFailed = false;
+    let saving = false;
+    /** The user saved from this toast: the button says "Saved" and is off. */
+    let savedHere = false;
     /** Why a button did not work (the message of the service worker), or ''. */
     let actionMessage = '';
+    /** The last line of the tray (a failure, a pause), for the note. */
+    /** @type {TrayStatus | null} */
+    let trayStatus = null;
     let closed = false;
+    /** The card is built: the tray may ask for a new drawing. */
+    let built = false;
     const token = {};
     const card = ui.createCardHost(CSS, {
       onOrphan: () => close(true),
@@ -353,23 +316,13 @@
     }
     void ui.drawPng(canvas, safeText(summary.thumbnailPngBase64, 400_000));
 
-    // Title and caption.
+    // Title, caption and note.
     const iconSlot = ui.el('span', 'icon-slot');
     iconSlot.style.display = 'inline-flex';
     const titleText = ui.text('');
     const title = ui.el('div', 'title');
     title.append(iconSlot, titleText);
-    const captionText = ui.text('');
     const caption = ui.el('div', 'caption');
-    caption.append(captionText);
-    /** @type {HTMLButtonElement | null} */
-    let changeLink = null;
-    if (canChange) {
-      changeLink = ui.el('button', 'link change', 'Change');
-      changeLink.type = 'button';
-      changeLink.setAttribute('aria-label', 'Change the save location');
-      caption.append(ui.text(' · '), changeLink);
-    }
     const note = ui.el('div', 'caption');
     note.style.display = 'none';
     const close_ = ui.el('button', 'icon-btn');
@@ -379,112 +332,98 @@
     close_.append(ui.icon('close'));
     const head = ui.el('div', 'head');
     head.append(title, close_);
-
     const body = ui.el('div', 'body');
     body.append(head, caption, note);
-
-    // Actions of the short toast.
-    const openButton = ui.el('button', partial ? 'btn primary' : 'btn');
-    openButton.type = 'button';
-    openButton.append(ui.icon('open'), ui.text('Open'));
-    openButton.title = 'See it, copy or save it again';
-    const pasteHint = ui.el('span', 'paste small');
-    pasteHint.append(ui.text('Paste'), ...pasteKeys.parts.map((part) => ui.el('kbd', '', part)));
-    /** @type {HTMLButtonElement | null} */
-    let revealButton = null;
-    if (canReveal) {
-      revealButton = ui.el('button', 'btn');
-      revealButton.type = 'button';
-      revealButton.append(ui.icon('folder'), ui.text('Show in folder'));
-    }
-    if (!long) {
-      const actions = ui.el('div', 'actions');
-      actions.append(openButton);
-      if (revealButton) actions.append(revealButton);
-      actions.append(ui.el('span', 'grow'), pasteHint);
-      body.append(actions);
-    }
-
     const main = ui.el('div', 'main');
     main.append(lead, body);
     surface.append(main);
 
-    // Long toast: the hint, then one chip for each tile and the Open link.
-    /** @type {HTMLButtonElement[]} */
-    const chips = [];
-    /** @type {HTMLButtonElement | null} */
-    let openLink = null;
+    // Long toast: the route into a chat, in a tinted block.
     /** @type {HTMLElement | null} */
     let say = null;
-    /** @type {HTMLElement | null} */
-    let desktopLine = null;
     if (long) {
-      // The main route: a tinted block with the real key as keycaps. The words depend on the state
-      // of the copy: see renderHint().
       say = ui.el('span', 'say');
       const hint = ui.el('p', 'hint');
       hint.append(ui.icon('insert'), say);
-      // For a desktop chat app: the shelf cannot work there, but the files are in a folder.
-      if (tilesPlace) {
-        desktopLine = ui.el('p', 'caption', `Desktop app: drag them from ${tilesPlace}.`);
-        desktopLine.style.margin = '0';
-      }
-      const label = ui.el('div', 'small muted', 'Or copy one at a time');
-      label.id = 'tile-label';
-      const group = ui.el('div', 'chips');
-      group.setAttribute('role', 'group');
-      group.setAttribute('aria-labelledby', 'tile-label');
-      for (let i = 0; i < tiles; i += 1) {
-        const chip = ui.el('button', 'chip', String(i + 1));
-        chip.type = 'button';
-        chip.setAttribute('aria-label', `Copy screenshot ${i + 1}`);
-        chips.push(chip);
-        group.append(chip);
-      }
-      openLink = ui.el('button', 'link');
-      openLink.type = 'button';
-      openLink.append(ui.text('Open'), ui.icon('open', '', 14));
-      const links = ui.el('span', 'links');
-      links.append(openLink);
-      if (revealButton) {
-        revealButton.className = 'link';
-        links.append(revealButton);
-      }
-      const tileHead = ui.el('div', 'tilehead');
-      tileHead.append(label, links);
-      const wrap = ui.el('div', 'tiles');
-      wrap.append(tileHead, group);
       surface.append(hint);
-      if (desktopLine) surface.append(desktopLine);
-      surface.append(wrap);
     }
 
-    // A decision for the user: set up a folder (none is chosen), or reconnect it (the browser
-    // dropped access, and this capture went to Downloads).
-    /** @type {HTMLButtonElement | null} */
-    let allowButton = null;
-    /** @type {HTMLButtonElement | null} */
-    let laterButton = null;
-    if (hasQuestion) {
-      const question = askFolder
-        ? `Save to ${PICTURES_PLACE}?`
-        : `Reconnect ${folderPlace || 'your folder'}?`;
-      const heading = ui.el('h2', '', question);
-      allowButton = ui.el('button', 'btn primary');
-      allowButton.type = 'button';
-      allowButton.textContent = askFolder ? 'Set up' : 'Reconnect';
-      laterButton = ui.el('button', 'btn quiet');
-      laterButton.type = 'button';
-      laterButton.textContent = 'Not now';
-      laterButton.style.height = '36px';
-      const buttons = ui.el('div', 'buttons');
-      buttons.append(allowButton, laterButton);
-      const block = ui.el('div', 'permission');
-      block.setAttribute('role', 'group');
-      block.setAttribute('aria-label', askFolder ? 'Save to a folder' : 'Reconnect your folder');
-      block.append(heading, buttons);
-      surface.append(block);
+    // A save that finish made and that did not work: say so, with Save as the main button.
+    const problemLine = ui.text('');
+    const problemBlock = ui.el('p', 'problem');
+    problemBlock.setAttribute('role', 'note');
+    problemBlock.append(ui.icon('warn'), problemLine);
+    surface.append(problemBlock);
+
+    // Long toast: the numbered buttons.
+    /** @type {Tray | null} */
+    let tray = null;
+    if (long) {
+      tray = ui.createTray({
+        card,
+        config,
+        count: tiles,
+        place: 'toast',
+        load: (item) =>
+          item === 'full'
+            ? ui.send(config, 'PAGE_GET_CLIPBOARD', { sessionId })
+            : ui.send(config, 'PAGE_GET_TILE', { sessionId, index: item }),
+        fallback: (item) => ui.send(config, 'PAGE_CLIPBOARD_FALLBACK', { sessionId, item }),
+        advance: settings.pasteAdvance !== false,
+        onStatus: (status) => {
+          // A new line of the tray takes the place of what an earlier action left. What is on
+          // the clipboard is in the title, so that line shows only when it carries a warning.
+          const quiet =
+            status.kind === 'clear' || (status.kind === 'clip' && status.level !== 'error');
+          trayStatus = quiet ? null : status;
+          actionMessage = '';
+          if (built) render();
+        },
+        onChange: () => {
+          if (built) render();
+        },
+      });
+      surface.append(tray.element);
     }
+
+    // Actions.
+    const saveButton = ui.el('button', 'btn');
+    saveButton.type = 'button';
+    const saveLabel = ui.text('Save');
+    saveButton.append(saveLabel);
+    saveButton.title = 'Save the full image and the AI screenshots as files';
+    const openButton = ui.el('button', 'btn');
+    openButton.type = 'button';
+    openButton.append(ui.icon('open'), ui.text('Open'));
+    openButton.title = 'See it, copy or save it again';
+    const revealButton = ui.el('button', long ? 'link' : 'btn');
+    revealButton.type = 'button';
+    revealButton.append(ui.icon('folder'), ui.text('Show in folder'));
+    const pasteHint = ui.el('span', 'paste small');
+    pasteHint.append(ui.text('Paste'), ...pasteKeys.parts.map((part) => ui.el('kbd', '', part)));
+    /** @type {HTMLButtonElement | null} */
+    let windowButton = null;
+    /** @type {HTMLButtonElement | null} */
+    let fullButton = null;
+    const fullLabel = ui.text('Copy full image');
+    const actions = ui.el('div', 'actions');
+    actions.append(saveButton, openButton);
+    if (long) {
+      windowButton = ui.el('button', 'btn', 'Desktop app');
+      windowButton.type = 'button';
+      windowButton.title = 'A small window with the numbers, for apps outside the browser';
+      actions.append(windowButton, ui.el('span', 'grow'));
+      if (canCopyFull) {
+        fullButton = ui.el('button', 'link');
+        fullButton.type = 'button';
+        fullButton.append(fullLabel);
+        actions.append(fullButton);
+      }
+      actions.append(revealButton);
+    } else {
+      actions.append(revealButton, ui.el('span', 'grow'), pasteHint);
+    }
+    surface.append(actions);
 
     const bar = ui.el('div', 'bar');
     bar.setAttribute('aria-hidden', 'true');
@@ -492,18 +431,15 @@
     surface.append(bar);
     root.append(surface);
 
-    // ---- State -------------------------------------------------------------------------------
-    /** Why the countdown waits: hover, focus, a tile that is being copied. */
+    // ---- Countdown (a short toast only) ------------------------------------------------------
+    /** Why the countdown waits: hover, focus, a request that runs, a tab that is not shown. */
     const holds = new Set();
     let started = false;
     let paused = false;
-    let remaining = hasQuestion ? PERMISSION_HIDE_MS : AUTO_HIDE_MS;
-    // A toast that teaches has no countdown: the user closes it (Esc, the close button, Open).
+    let remaining = AUTO_HIDE_MS;
     let startedAt = 0;
     /** @type {ReturnType<typeof setTimeout> | null} */
     let hideTimer = null;
-    /** @type {Set<ReturnType<typeof setTimeout>>} */
-    const chipTimers = new Set();
 
     function now() {
       return typeof performance?.now === 'function' ? performance.now() : Date.now();
@@ -515,15 +451,14 @@
     }
 
     function armTimer() {
-      if (sticky) return;
       stopTimer();
       startedAt = now();
       hideTimer = setTimeout(() => close(false), Math.max(0, remaining));
     }
 
-    /** The countdown runs when nothing holds the toast and the copy is not pending. */
+    /** The countdown runs when nothing holds the toast. A long toast has none. */
     function syncTimer() {
-      if (closed || !started || sticky) return;
+      if (closed || !started || long) return;
       const hold = holds.size > 0;
       if (hold && !paused) {
         paused = true;
@@ -540,7 +475,7 @@
     function startCountdown() {
       if (started || closed) return;
       started = true;
-      if (sticky) return;
+      if (long) return; // It stays until the user closes it.
       root.style.setProperty('--hide', `${remaining}ms`);
       root.dataset.timing = '';
       if (holds.size > 0) {
@@ -563,8 +498,7 @@
       if (closed) return;
       closed = true;
       stopTimer();
-      for (const timer of chipTimers) clearTimeout(timer);
-      chipTimers.clear();
+      tray?.stop();
       if (current?.token === token) current = null;
       const finish = () => card.destroy();
       if (immediately) {
@@ -576,65 +510,127 @@
     }
 
     // ---- Texts -------------------------------------------------------------------------------
-    /** The words of the tinted block: the route into a chat. */
-    function renderHint() {
-      if (!say) return;
+    /** The title of a short toast. */
+    function shortTitle() {
+      if (state === 'pending') return 'Copying…';
+      if (state === 'copied') return 'Copied';
+      if (state === 'failed') return 'Not copied';
+      if (state === 'toolarge') return 'Too tall to copy.';
+      return 'Ready';
+    }
+
+    /**
+     * The title of a long toast: what is on the clipboard now. Until the user uses the tray it
+     * follows the copy that finish made.
+     * @param {Tray} t
+     */
+    function longTitle(t) {
+      const s = t.state();
       const count = ui.num(tiles);
-      // An image that was not copied has no "Ctrl+V" route: the screenshots are the way.
-      const lead = state === 'toolarge' ? 'Press ' : 'Long capture? In your chat tab, press ';
-      const tail =
-        state === 'toolarge'
-          ? ` in your chat to insert the ${count} screenshots.`
-          : ` to insert all ${count} screenshots.`;
+      if (s.gone) return 'This capture is gone';
+      if (s.loading === 'full') return 'Copying the full image…';
+      if (typeof s.loading === 'number') return `Copying screenshot ${ui.num(s.loading + 1)}…`;
+      if (typeof s.clip === 'number') {
+        return `Screenshot ${ui.num(s.clip + 1)} of ${count} is on your clipboard`;
+      }
+      if (s.clip === 'full') return 'The full image is on your clipboard';
+      if (s.done === tiles) return `All ${count} screenshots are done`;
+      if (state === 'failed' && !s.touched) return 'Not copied';
+      return `${count} screenshots ready`;
+    }
+
+    /** The words of the tinted block: the route into a chat. @param {Tray} t */
+    function renderHint(t) {
+      if (!say) return;
+      const s = t.state();
+      const here =
+        typeof s.clip === 'number'
+          ? s.clip + 1 < tiles
+            ? `Paste it, then click ${ui.num(s.clip + 2)} for the next one.`
+            : 'Paste it.'
+          : s.next >= 0
+            ? `Click ${ui.num(s.next + 1)}, paste it, then click the next number.`
+            : 'Click a number to copy that screenshot again.';
       if (insertKeys.parts.length > 0) {
-        say.replaceChildren(ui.text(lead), keycaps(insertKeys), ui.text(tail));
+        say.replaceChildren(
+          ui.text(`${here} In another tab: press `),
+          keycaps(insertKeys),
+          ui.text(', then paste once per screenshot.'),
+        );
       } else {
         say.replaceChildren(
           ui.text(
-            'Set a shortcut for "Insert last capture" in your browser. Then press it in your ' +
-              `chat tab to insert all ${count} screenshots.`,
+            `${here} In another tab: set a shortcut for Spool in your browser, then use it to ` +
+              'paste the rest.',
           ),
         );
       }
     }
 
     function render() {
-      renderHint();
-      const said = words(facts, state);
-      titleText.data = said.title;
-      title.dataset.level = said.level;
+      if (closed) return;
+      const s = tray?.state() ?? null;
+      const failedNow = s ? s.gone || (state === 'failed' && !s.touched) : state === 'failed';
+      const busy = s ? s.loading !== null : state === 'pending';
+      if (tray) renderHint(tray);
+      titleText.data = tray ? longTitle(tray) : shortTitle();
+      title.dataset.level = failedNow ? 'error' : 'info';
       iconSlot.replaceChildren(
-        state === 'pending'
+        busy
           ? ui.icon('spinner', 'spin')
-          : said.level !== 'info'
+          : failedNow || state === 'toolarge'
             ? ui.icon('warn')
             : ui.icon('check'),
       );
-      captionText.data = said.caption;
-      caption.dataset.level = facts.saved || state === 'pending' ? 'info' : 'warn';
-      // What the person must know comes first: a failed copy, then files that did not save, then
-      // the first warning of the capture.
+
+      // The caption: what the capture is, and where it was saved (only when it was).
+      const what = long ? `${ui.num(tiles)} AI screenshots · ${size}` : size;
+      const where = save.saved
+        ? ` · Saved to ${save.place}`
+        : autoSave && !problem && !save.partial
+          ? ' · Not saved'
+          : '';
+      caption.textContent = `${what}${where}`;
+      caption.dataset.level = 'info';
+
+      problemBlock.style.display = problem ? 'flex' : 'none';
+      problemLine.data = problem;
+
+      // The note. What the person must act on comes first.
       /** @type {string[]} */
       const lines = [];
-      if (state === 'failed') {
-        lines.push(detail || 'Use Open to copy or save it.');
-      } else if (state === 'toolarge') {
-        // Saved: the files are the result. Not saved: Open is the only way left to keep it.
-        if (!facts.saved) lines.push('Open the capture to save it.');
-      } else if (partial && state !== 'pending') {
-        lines.push(
-          state === 'copied'
-            ? 'The full image is on your clipboard. Open the capture to save the rest.'
-            : 'Open the capture to save the rest.',
-        );
-      }
+      if (trayStatus) lines.push(trayStatus.text);
+      else if (state === 'failed' && !s?.touched) {
+        lines.push(detail || (long ? 'Click 1 to try again.' : 'Use Open to copy it.'));
+      } else if (state === 'toolarge' && !long) lines.push('Open the capture to copy or save it.');
+      if (saveNote) lines.push(saveNote);
       if (actionMessage) lines.push(actionMessage);
       if (warning) lines.push(warning);
       const extra = lines.join(' ');
       note.style.display = extra ? 'block' : 'none';
       note.textContent = extra;
-      note.dataset.level = state === 'failed' || partial ? 'error' : 'warn';
+      const trouble =
+        failedNow || saveFailed || actionMessage !== '' || trayStatus?.level === 'error';
+      const news = trayStatus !== null && saveNote === '' && warning === '';
+      note.dataset.level = trouble ? 'error' : news ? 'info' : 'warn';
+
+      // Buttons.
+      const showSave = !save.saved || savedHere;
+      saveButton.style.display = showSave ? 'inline-flex' : 'none';
+      saveLabel.data = saving ? 'Saving…' : savedHere ? 'Saved' : 'Save';
+      saveButton.disabled = savedHere;
+      const blocked = trayStatus?.kind === 'blocked';
+      saveButton.className = problem && !blocked ? 'btn primary' : 'btn';
+      // The page blocks the clipboard: the capture page is the way, so Open stands out.
+      openButton.className = blocked ? 'btn primary' : 'btn';
+      revealButton.style.display = save.inDownloads ? 'inline-flex' : 'none';
       pasteHint.style.display = state === 'copied' ? 'flex' : 'none';
+      if (fullButton && s) {
+        fullButton.disabled = s.gone;
+        fullLabel.data =
+          s.full === 'loading' ? 'Copying…' : s.full === 'clip' ? 'Full image copied' : 'Copy full image';
+      }
+      if (windowButton && s) windowButton.disabled = s.gone;
     }
 
     // ---- Actions -----------------------------------------------------------------------------
@@ -642,22 +638,23 @@
     let acting = false;
 
     /**
-     * Sends the request of a button and waits for the answer: the toast closes when it worked, and
-     * the note says why when it did not (the capture is gone, the tab did not open). The countdown
-     * waits while the request runs.
+     * Sends the request of a button and waits for the answer. The note says why when it did not
+     * work (the capture is gone, the tab did not open). The countdown waits while it runs.
      * @param {string} key
-     * @param {Record<string, unknown>} fields
+     * @param {boolean} closeAfter  The toast closes when it worked (a short toast).
      */
-    function act(key, fields) {
+    function act(key, closeAfter) {
       if (acting) return;
       acting = true;
       hold('action', true);
-      void ui.send(config, key, fields).then((reply) => {
+      void ui.send(config, key, { sessionId }).then((reply) => {
         acting = false;
         hold('action', false);
         if (closed) return;
         if (reply.ok) {
-          close(false);
+          actionMessage = '';
+          if (closeAfter) close(false);
+          else render();
           return;
         }
         actionMessage = safeText(reply.message, 140);
@@ -665,60 +662,44 @@
       });
     }
 
-    function open() {
-      act('PAGE_OPEN_RESULT', { sessionId });
-    }
-
     /**
-     * Copies one tile. The clipboard write starts in this click (no await before it); the tile
-     * arrives later, as a promise.
-     * @param {number} index
-     * @param {HTMLButtonElement} chip
+     * Save: the service worker writes every file of this capture, or opens the capture page when
+     * the chosen folder needs a click there. A second press while it runs does nothing.
      */
-    function copyTile(index, chip) {
-      if (chip.dataset['state'] === 'pending') return;
-      const blob = ui
-        .send(config, 'PAGE_GET_TILE', { sessionId, index })
-        .then((reply) => {
-          if (!reply.ok) throw new Error(reply.message);
-          return ui.pngBlob(reply.data['pngBase64']);
-        });
-      setChip(chip, index, 'pending');
-      hold(`tile ${index}`, true);
-      void ui.copyImage(blob).then((ok) => {
-        hold(`tile ${index}`, false);
+    function saveNow() {
+      if (saving || savedHere) return;
+      saving = true;
+      problem = '';
+      saveNote = '';
+      saveFailed = false;
+      hold('save', true);
+      render();
+      void ui.send(config, 'PAGE_SAVE', { sessionId }).then((reply) => {
+        saving = false;
         if (closed) return;
-        setChip(chip, index, ok ? 'copied' : 'failed');
-        const timer = setTimeout(() => {
-          chipTimers.delete(timer);
-          if (!closed) setChip(chip, index, 'idle');
-        }, CHIP_RESET_MS);
-        chipTimers.add(timer);
+        if (!reply.ok) {
+          saveNote = safeText(reply.message, 140) || 'Not saved. Try again.';
+          saveFailed = true;
+        } else {
+          const result = readSave(reply.data['save']);
+          if (result.saved) {
+            save = result;
+            savedHere = true;
+          } else if (reply.data['opened'] === true) {
+            saveNote = result.folderMissing
+              ? `${result.folder} is missing. Choose a folder in the tab that opened.`
+              : `Chrome needs one click to save to ${result.folder}. Finish it in the tab that opened.`;
+          } else {
+            saveNote = problemText(result) || 'Not saved. Try again.';
+            saveFailed = true;
+          }
+        }
+        // The answer is new: a short toast gives the time to read it.
+        remaining = AUTO_HIDE_MS;
+        if (started && !long) root.style.setProperty('--hide', `${remaining}ms`);
+        render();
+        hold('save', false);
       });
-    }
-
-    /**
-     * @param {HTMLButtonElement} chip
-     * @param {number} index
-     * @param {'idle' | 'pending' | 'copied' | 'failed'} next
-     */
-    function setChip(chip, index, next) {
-      const n = String(index + 1);
-      chip.dataset['state'] = next;
-      chip.replaceChildren();
-      if (next === 'copied') {
-        chip.append(ui.icon('check', '', 14), ui.text(`${n} · Copied`));
-        chip.setAttribute('aria-label', `Screenshot ${n} copied`);
-      } else if (next === 'failed') {
-        chip.append(ui.text(`${n} · Failed`));
-        chip.setAttribute('aria-label', `Screenshot ${n} could not be copied`);
-      } else if (next === 'pending') {
-        chip.append(ui.icon('spinner', 'spin', 14), ui.text(n));
-        chip.setAttribute('aria-label', `Copying screenshot ${n}`);
-      } else {
-        chip.append(ui.text(n));
-        chip.setAttribute('aria-label', `Copy screenshot ${n}`);
-      }
     }
 
     /**
@@ -733,42 +714,36 @@
     }
 
     card.listen(close_, 'click', () => close(false));
-    card.listen(openButton, 'click', open);
-    if (openLink) card.listen(openLink, 'click', open);
-    if (revealButton) card.listen(revealButton, 'click', reveal);
-    chips.forEach((chip, i) => card.listen(chip, 'click', () => copyTile(i, chip)));
-    if (allowButton) {
-      card.listen(allowButton, 'click', () => {
-        act('PAGE_OPEN_OPTIONS', { section: askFolder ? 'setup' : 'reconnect' });
-      });
-    }
-    if (laterButton) card.listen(laterButton, 'click', () => close(false));
-    if (changeLink) {
-      card.listen(changeLink, 'click', () => {
-        act('PAGE_OPEN_OPTIONS', { section: 'setup' });
-      });
-    }
+    card.listen(saveButton, 'click', saveNow);
+    card.listen(openButton, 'click', () => act('PAGE_OPEN_RESULT', !long));
+    card.listen(revealButton, 'click', reveal);
+    if (windowButton) card.listen(windowButton, 'click', () => act('PAGE_OPEN_WINDOW', false));
+    if (fullButton) card.listen(fullButton, 'click', () => tray?.copy('full'));
 
-    // Hover and focus hold the countdown. A press does not take the focus from the page.
+    // Hover, focus and a tab that is not shown hold the countdown. A press does not take the
+    // focus from the page.
     card.listen(surface, 'pointerenter', () => hold('hover', true));
     card.listen(surface, 'pointerleave', () => hold('hover', false));
     card.listen(surface, 'focusin', () => hold('focus', true));
     card.listen(surface, 'focusout', () => hold('focus', false));
     card.listen(surface, 'mousedown', (e) => e.preventDefault());
+    card.listen(document, 'visibilitychange', () => hold('hidden', ui.pageHidden()));
+    if (ui.pageHidden()) holds.add('hidden');
 
-    // Esc closes the toast, and only the toast: the page does not get this key (an open dialog of
-    // the page stays; the next Esc is its own).
-    card.listen(
-      window,
-      'keydown',
-      (e) => {
-        if (e.key !== 'Escape' || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        close(false);
-      },
-      true,
-    );
+    // Esc closes the toast. A long toast stays on the page for a long time, so it takes the key
+    // only while the pointer is over it or the focus is inside it.
+    card.closeOnEscape(surface, () => close(false), long);
+
+    /**
+     * The state of the copy that finish made, for the tray: chip 1 follows it.
+     */
+    function syncTray() {
+      if (!tray) return;
+      if (state === 'copied') tray.adopt(0);
+      else if (state === 'pending') tray.setExternal('pending');
+      else if (state === 'failed') tray.setExternal('failed', detail);
+      else tray.setExternal('idle');
+    }
 
     // ---- Handle ------------------------------------------------------------------------------
     /** @type {ToastHandle} */
@@ -779,6 +754,7 @@
         if (next === state && text === detail) return;
         state = next;
         detail = text;
+        syncTray();
         render();
         if (state !== 'pending') startCountdown();
       },
@@ -787,7 +763,8 @@
       },
     };
 
-    chips.forEach((chip, i) => setChip(chip, i, 'idle'));
+    built = true;
+    syncTray();
     render();
     current = {
       token,
