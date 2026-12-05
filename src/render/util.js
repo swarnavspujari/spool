@@ -330,28 +330,23 @@ export function thumbnailPlan(widthPx, heightPx) {
  * Warnings of a finished capture, in display order: tile count, full image size, then the lines of
  * the manifest (joins that could not be checked).
  *
- * The tile count line: with `namesCount` (what finalize passes) "This capture has 26 screenshots.
- * Most AI chats take 20 in one message."; without it the version 1 line "More than 20
- * screenshots. Send them in more than one message." (kept for the callers and tests of version 1
- * until the last package switches them over).
+ * The tile count line names the count: "This capture has 26 screenshots. Most AI chats take 20 in
+ * one message."
  * @param {{
  *   tileCount: number,
  *   widthPx: number,
  *   heightPx: number,
  *   fullBytes: number,
  *   manifestWarnings?: readonly string[] | null,
- *   namesCount?: boolean,
  * }} input
  * @returns {string[]}
  */
-export function outputWarnings({ tileCount, widthPx, heightPx, fullBytes, manifestWarnings, namesCount }) {
+export function outputWarnings({ tileCount, widthPx, heightPx, fullBytes, manifestWarnings }) {
   /** @type {string[]} */
   const warnings = [];
   if (tileCount > MAX_IMAGES_PER_MESSAGE) {
     warnings.push(
-      namesCount === true
-        ? `This capture has ${tileCount} screenshots. Most AI chats take ${MAX_IMAGES_PER_MESSAGE} in one message.`
-        : `More than ${MAX_IMAGES_PER_MESSAGE} screenshots. Send them in more than one message.`,
+      `This capture has ${tileCount} screenshots. Most AI chats take ${MAX_IMAGES_PER_MESSAGE} in one message.`,
     );
   }
   if (widthPx > MAX_IMAGE_DIMENSION_PX || heightPx > MAX_IMAGE_DIMENSION_PX || fullBytes > MAX_IMAGE_BYTES) {
