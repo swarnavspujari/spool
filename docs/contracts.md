@@ -946,6 +946,15 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
   type, handler, options)` acts only on trusted events, never throws, and is removed by `destroy()`.
   `raise()`: hide the popover and show it again, which puts the card last in the top layer, above a
   page element that a hit test does not see (`pointer-events: none`).
+- **What an ancestor can pass into the host.** `:host { all: initial !important }` resets every property except `direction`,
+  `unicode-bidi` and custom properties, and it cannot undo a CSS `zoom` of an ancestor (the zoom of the host multiplies it).
+  So the host also sets `zoom: 1`, `direction: ltr` and `unicode-bidi: isolate` (`!important`; an inner `!important` wins over
+  every rule of the page, also an inline style on the host). The stylesheets name their colours and curves as `var(--name)`,
+  and `resolveTokens` writes the values in before the sheet is made: **no custom property at run time**. A page can register a
+  custom property for the whole document (`@property`, `CSS.registerProperty`) with a syntax that makes a value of ours invalid
+  (`--graphite` as a `<length>` turns a background transparent while IntersectionObserver v2 still reports it visible). The
+  countdown bar of the toast gets its length as an inline `animation-duration`, not through a property. An inherited zoom is
+  checked by the card of the last capture itself (`shelf.js`, the guard).
 - `closeOnEscape(surface, close, persistent)`: one `keydown` listener on the window, in the capture phase. A card that hides by
   itself (`persistent` false: the short toast) takes every plain Esc, closes, and the page does not get the key. A card that
   **stays** (`persistent` true: the long toast, the card of the last capture) takes Esc **only while the pointer is over
@@ -964,7 +973,9 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
   `copyImage(promiseOfBlob)` → `Promise<boolean>` is `(await writeImage(p)).ok` (the agent calls it).
 - `pngBlob(base64)`, `drawPng(canvas, base64)` (uses `createImageBitmap`, never an
   `<img>` or a blob URL, so the CSP of the page cannot block it), `pageHidden()` (`document.visibilityState` is `'hidden'`),
-  `pageFocused()` (`document.hasFocus()`),
+  `pageFocused()` (`document.hasFocus()`), `focusInFrame(own)` (the focused element of the page, also inside an open shadow
+  root, is an `<iframe>`, `<frame>`, `<object>`, `<embed>`, fenced frame or portal, and not `own`), `focusPage(element)` (gives
+  the focus back to a page element with `preventScroll`; never throws),
   `shortcutOf(config, 'start' | 'insert')` (the key of `config.shortcuts`, `''` when the command has none,
   the manifest key when the config has no keys), `withKeys(config, text)` (puts the real keys into
   "Press Alt+Shift+V again." and "Press Alt+Shift+S to spool a page.", which the worker and the offscreen document write, as in
@@ -978,17 +989,26 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
   and `MAX_CLIPBOARD_BITMAP_BYTES` (256 MiB), which `test/unit/clipboard-limit.test.js` checks against `constants.js`.
   `exceedsClipboard(widthPx, heightPx, maxBytes)` is `width × height × 4`
   against the limit (a copy of `exceedsClipboardLimit` in `src/lib/clipboard-limit.js`).
-- `goneReason(config, code, message, place)` → the words of a card for an error reply that says the capture is gone for good, or
-  `''` for any other code. `E_CAPTURE_EXPIRED`: "This capture has expired. Capture again with Alt+Shift+S." (the real key; "…with
-  the Spool button." without one). `E_CAPTURE_REPLACED`: "A newer capture replaced this one."; `place` `'shelf'` adds "Press
-  Alt+Shift+V again." `E_SESSION_NOT_FOUND` (the worker does not know the capture): the message of the reply through `withKeys`,
-  or the words for "expired" when it has none.
-- **`createTray(options)`** → `{ element, copy(item, how?), adopt(index), setExternal(state, reason?), prompt(), setAdvance(on),
-  state(), stop() }`: the row of numbered buttons ("chips"), one for each AI screenshot, that the toast and the card of the last
-  capture share. `options`: `card` (its `listen`), `config`, `count`, `place` (`'toast' | 'shelf'`), `load(item)` and
-  `fallback(item)` (two requests to the worker, each a `Promise<Reply>`; `item` is a 0-based screenshot or `'full'`), `ready?()`
-  (the guard of the card), `advance?` (paste-to-advance at the start), `onStatus(status)` (a line for the card: `{ kind, level,
-  text, hint?, item? }`) and `onChange?()`.
+- `goneReason(config, code, place)` → the words of a card **that showed a capture** for an error reply that says it is gone for
+  good, each with the way forward and the real key, or `''` for any other code. `E_CAPTURE_EXPIRED`: "This capture has expired.
+  Capture again with Alt+Shift+S." ("…with the Spool button." without a key). `E_CAPTURE_REPLACED`: "A newer capture replaced
+  this one. Press Alt+Shift+V to paste it." (`place` `'shelf'`: "… Press Alt+Shift+V again."; no key: the first sentence
+  alone). `E_SESSION_NOT_FOUND`: "This capture has ended. Capture again with Alt+Shift+S." The message of such a reply is not
+  shown: the worker writes it for a card that never had a capture ("Nothing to paste yet. Press Alt+Shift+S to spool a page."),
+  and the offscreen document closes when the last capture expires, so "not found" is what an expired capture usually gives.
+- **`createTray(options)`** → `{ element, copy(item), adopt(index), setExternal(state, reason?), prompt(hint?), end(code),
+  finished(), setAdvance(on), state(), stop() }`: the row of numbered buttons ("chips"), one for each AI screenshot, that the
+  toast and the card of the last capture share. `options`: `card` (its `listen`), `config`, `count`, `place` (`'toast' |
+  'shelf'`), `load(item)` and `fallback(item)` (two requests to the worker, each a `Promise<Reply>`; `item` is a 0-based
+  screenshot or `'full'`), `ready?()` (the guard of the card), `onPress?(keyboard)` (a chip was pressed, before the tray acts;
+  `keyboard`: Enter or Space, a click with `detail` 0), `advance?` (paste-to-advance at the start), `onStatus(status)` (a line
+  for the card: `{ kind, level, text, hint?, item? }`) and `onChange?()`. `state()` → `{ count, clip, loading, next, done, pasted,
+  full, gone, touched, advance, paused }`.
+  - **The first write is the user's.** Nothing is fetched and nothing is written before a trusted click on a chip or on Copy full
+    image, or `adopt()` (the copy that the finish made: the finish was the user's action). Paste-to-advance and the worker's
+    fallback come only after one. `copy(item)` is that click; there is no write "without a click" any more. `prompt(hint?)` says
+    "Click 1 to start." (with `hint` as the quiet line) and gives the next chip `data-invite` (it stands out) until the first
+    click.
   - **Chips.** The label is the number. States for the life of the card, with these accessible names (also the tooltip): idle
     "Copy screenshot 3"; loading "Copying screenshot 3"; on the clipboard "Screenshot 3 is on the clipboard"; done "Screenshot 3
     pasted" (the tray saw the paste) or "Screenshot 3 copied" (another item took its place and no paste was seen); failed
@@ -1003,12 +1023,15 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
     the last write. A chip shows as on the clipboard only after its own write was accepted and no newer request exists, and one
     chip at most is on the clipboard. `copy('full')` uses the same queue; after it no chip is on the clipboard. The requests to
     the worker (`fallback`) keep the same order: one at a time, the next one only after the answer, and a request that was
-    replaced before it was sent is not sent.
+    replaced before it was sent is not sent. A write of the worker cannot be stopped either, so a write of the page hands its
+    image to the browser only after the last request to the worker was answered: a late write of screenshot 1 by the worker
+    never lands after the page's write of screenshot 2.
   - **Bytes.** The image of an item is asked for with `load(item)` when it is needed. When screenshot `k` is on the clipboard,
     `k + 1` is fetched ahead, so the next write has its bytes at once. The tray keeps these two and no more. A page without
     the clipboard API gets no bytes at all, and after a write that the worker made nothing is fetched ahead.
   - **Failures**, in this order. (1) The reply says that the capture is gone (`goneReason`): the status says why, every chip is
-    off (`disabled`) and `state().gone` is true, for good. (2) The page has no clipboard API, or the browser refused the write:
+    off (`disabled`) and `state().gone` is true, for good. `end(code)` does the same for a reply that another button of the card
+    got (Open, Desktop app, Save) and returns true; for any other code it changes nothing and returns false. (2) The page has no clipboard API, or the browser refused the write:
     the tray sends `fallback(item)`; `{ copied: true }` → on the clipboard; anything else (also an error reply) → the chip fails
     with "This page blocks copying. Open the capture page and copy there." and the status has `kind: 'blocked'` (the card
     makes **Open** stand out). (3) Any other failure: the chip fails with the message of the reply (for `E_SESSION_TOO_LARGE`
@@ -1017,8 +1040,10 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
   - **Paste-to-advance.** The tray listens for trusted `paste`, `copy` and `cut` events on the window (capture phase). Of a paste
     it reads **`event.clipboardData.types` and nothing else** (never the items, the files or the data), and it never calls
     `preventDefault` or `stopPropagation`. An *image paste* has `'Files'` and no `'text/plain'`. Armed: paste-to-advance is on, a
-    chip `k` is on the clipboard, and nothing paused it. Armed and image paste: `k` is done ("pasted"). The last one: "All N
-    pasted." After screenshot 20 (the limit of one message): "20 pasted. Send your message, then click 21.", paused. Else, **250
+    chip `k` is on the clipboard, and nothing paused it. Armed and image paste: `k` is done ("pasted"). The last one: the
+    finished line (`finished()`), the same in the toast and the card: "All N screenshots pasted." when the tray saw a paste of
+    each one, "All N screenshots copied." when every chip is done but some pastes were not seen ("Pasted." / "Copied." for one
+    screenshot); "Screenshot N pasted." when not every chip is done. After screenshot 20 (the limit of one message): "20 pasted. Send your message, then click 21.", paused. Else, **250
     ms later and never inside the paste** (the page reads its paste first), the tray writes `k + 1` through the queue: "Screenshot
     4 is on the clipboard. Press Ctrl+V." A second image paste before that write ended is `k` again: "Screenshot 3 may be in
     twice. Remove one." (the next status keeps that warning). **Paused** ("Paused. Click a number to go on."; the chip on the
@@ -1026,13 +1051,16 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
     (the clipboard is not Spool's any more), `ready()` false at the time of the write. A refused write whose fallback also
     failed pauses with "Click 4 to copy the next one." A click on any chip arms it again from that chip. A paste inside a
     cross-origin frame is not seen: the user clicks the numbers.
+  - **Another tab or window.** When the tab is hidden (`visibilitychange`), or the window loses the focus and the document has
+    no focus a moment later (`blur`; a frame of the page that takes the focus keeps it, so that is not it), the tray lets go of
+    the clipboard: the chip on it becomes done ("copied"), a write that waits after a paste does not happen, paste-to-advance
+    pauses, and the status says "Click 4 to copy the next one." Another tab or window may have written the clipboard, so a
+    paste after the user comes back is not taken for Spool's screenshot. A write that lands while the tab is hidden is let go at
+    once.
   - **The guard.** `ready()` is asked in the same task before anything brings bytes into the page or writes the clipboard: a
-    click, the fetch ahead, a write after a paste, `copy(0, 'first')`. Not ready: no `load`, no write; a click gets the status
-    "Something on this page covers Spool. Click again in a moment.", a write after a paste pauses, and the first screenshot
-    turns into "Click 1 to start."
-  - `copy(0, 'first')`: the first screenshot without a click. Refused by the browser and by the worker: no failure is shown,
-    the status is "Click 1 to start." (`prompt()`). `adopt(index)`: another writer (the agent, at finish) put that screenshot on
-    the clipboard. `setExternal('pending' | 'failed' | 'idle', reason?)`: the state of that other copy; while it is pending the
+    click, the fetch ahead, a write after a paste. Not ready: no `load`, no write; a click gets the status "Something on this
+    page covers Spool. Click again in a moment.", and a write after a paste pauses.
+  - `adopt(index)`: another writer (the agent, at finish) put that screenshot on the clipboard. `setExternal('pending' | 'failed' | 'idle', reason?)`: the state of that other copy; while it is pending the
     chips are off, so the two writes cannot race. `stop()`: the card closes; no timer and no request stays.
 - Version 2 removed what only the synthetic paste used: `findPasteTarget`, `findComposer`, `pickComposer`, `takesPaste`,
   `isFrameOwner`, `planBatches`, `mapLimit`, `focusedElement`. No page script makes a `ClipboardEvent` or a `DataTransfer`.
@@ -1054,8 +1082,8 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
   `closeOnEscape` (the pointer over it or the focus inside it), or when a new capture or a new card starts in the tab.
   - Title: `'pending'` "Copying screenshot 1…"; `'copied'` "Screenshot 1 of N is on your clipboard"; `'failed'` "Not copied"
     with `detail` (or "Click 1 to try again.") in the note; `'skipped'` "N screenshots ready". After that the title follows the
-    tray: "Copying screenshot 3…", "Screenshot 3 of N is on your clipboard", "The full image is on your clipboard", "All N
-    screenshots are done", "This capture is gone".
+    tray: "Copying screenshot 3…", "Screenshot 3 of N is on your clipboard", "The full image is on your clipboard", the
+    finished line of the tray ("All N screenshots pasted." / "All N screenshots copied."), "This capture is gone".
   - Caption: "N AI screenshots · 1,152 × 60,000 px" with the save state.
   - A tinted block with the route: "Paste it, then click 2 for the next one. In another tab: press [Alt]+[Shift]+[V], then paste
     once per screenshot." (the key is `config.keys.insert`, one keycap for each key, with a "+" between them except for the
@@ -1067,12 +1095,16 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
     **no `ready`**: the toast has no guard against a cover, because it only offers the capture that this same page just made.
     `setCopy('copied')` → `tray.adopt(0)`: chip 1 is on the clipboard and screenshot 2 is fetched ahead. `'pending'` and
     `'failed'` go to `tray.setExternal`. Paste-to-advance runs here too, when the user pastes in the captured tab.
-  - The line of the tray (a failure, a pause, "Screenshot 3 may be in twice.") shows in the note; what is on the clipboard is in
-    the title. A status of kind `'blocked'` makes **Open** the main button.
+  - The line of the tray (a failure, a pause, "Screenshot 3 may be in twice.") shows in the note; what is on the clipboard and
+    the finished line are in the title. A status of kind `'blocked'` makes **Open** the main button.
   - Actions: **Save**, **Open** (`page/open-result`; the long toast stays), **Desktop app** (`page/open-window`; tooltip "A small
     window with the numbers, for apps outside the browser"), the link **Copy full image** (`tray.copy('full')`; left out when
     `fullBytes` is 0 or `ui.exceedsClipboard(...)`), and **Show in folder**. A request that the worker refuses shows its message
     in the note; a second press while one runs does nothing.
+- **A capture that is gone.** When Open, Desktop app, Save, a number or Copy full image gets `E_CAPTURE_EXPIRED`,
+  `E_CAPTURE_REPLACED` or `E_SESSION_NOT_FOUND`, the toast says it with `ui.goneReason(…, 'toast')` (never the worker's "Nothing
+  to paste yet"), the title is "This capture is gone", and the numbers, Copy full image, Save, Open and Desktop app turn off
+  (`tray.end(code)` on a long toast). **Show in folder** stays: the saved files are still there.
 - **Saving.** The save state comes from `summary.save`, and after a press on Save from the reply. "Saved" is said only for a
   save that wrote files (`location` not `'none'`, `files` > 0, no `error`): **never for zero files**.
   - Nothing saved and no problem: no save text (the caption ends with "· Not saved" only when `config.settings.autoSave` is on).
@@ -1091,8 +1123,11 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
 - **Show in folder** (a button on a short toast, a link on a long one) shows for a save in Downloads that wrote files, also after
   a press on Save. A trusted click sends `page/show-in-folder { sessionId }`. The toast stays; when the
   worker refuses, its message shows in the note. It does not show for a folder that the user picked: the browser has no call to reveal it.
-- The note shows, in this order: the line of the tray (or the failure of the first copy), the result of Save, the message of a
-  refused button, the first line of `summary.warnings`.
+- The note shows, in this order: the line of the tray (or the failure of the first copy, or the words for a capture that is
+  gone), the result of Save, the message of a refused button, the first line of `summary.warnings` that is not "The full image
+  is too large for most chats. Use the AI screenshots." (and, on a long toast, not "This capture has N screenshots. Most AI chats
+  take 20 in one message.", which the tray says itself), and the line about the full image after a press on **Copy full image**
+  only: copying the AI screenshots is the main way, so it is no standing warning.
 - The place of the save (`<place>`) shows in one format in the toast, the capture page and Settings:
   "Downloads › Spool" for a save in Downloads, the names of the folder and of the folders below it for a
   chosen folder ("Pictures › Screenshots"; "Screenshots" when the user picked a folder of that name).
@@ -1122,47 +1157,64 @@ The card of the last capture, in any tab ("shelf" is the name in the code only; 
     the age is "just now", "N min ago", "N h ago", left out when the time is not known);
   - the destination: "Into chat.example.com": `location.hostname`, for a `blob:` page the host of `new URL(location.href).origin`,
     and "Into this page (no web address)" when there is none (`file:`, an opaque origin, an address that cannot be read).
-    `location` cannot be replaced by markup.
+    `location` cannot be replaced by markup. While the focus of the page is in a frame (`ui.focusInFrame`), where a paste goes
+    to another document: "Into a frame on chat.example.com" ("Into a frame on this page (no web address)"). The line follows
+    the focus (`focusin` on the document, `focus` and `blur` of the window).
   A host name of more than 48 characters is cut at its **start** ("…attacker.example"): the end of a host name says whose it
   is, so the end stays in sight; the whole name is the tooltip.
 - **Body**: the chips (`ui.createTray` with `load` = `page/shelf-get { token, item }`, `fallback` =
   `page/shelf-clipboard-fallback { token, item }`, `ready` = the guard, `advance` = the switch), a status line (`role="status"`,
   polite) with a second, quiet line, **Copy full image** (`tray.copy('full')`), **Open** (`page/shelf-open { token, view: 'page'
   }`), **Desktop app** (`view: 'window'`), and for more than one screenshot the switch "Load the next one after each paste"
-  (`role="switch"`; it starts at `config.settings.pasteAdvance` and changes this card only: no setting is written).
-  A refusal of Open or Desktop app shows in the status line; a second press while one runs does nothing.
+  (`role="switch"`; it starts at `config.settings.pasteAdvance`, **off when the focus is in a frame** when the card opens,
+  and changes this card only: no setting is written).
+  A refusal of Open or Desktop app shows in the status line; a second press while one runs does nothing. A refusal that says
+  the capture is gone turns the numbers off as well (`tray.end`), with the words of `ui.goneReason(…, 'shelf')`; Open, Desktop
+  app and Copy full image are off from then on.
 - **The card writes nothing into the page.** There is no synthetic paste, no search for a message box, no frame check, no
   batches and no steps view: the user pastes with their own Ctrl+V, once for each screenshot, which works in every chat and in a
   frame. After each image paste that the card sees in this tab, it loads the next screenshot (paste-to-advance, see
   `createTray`). A paste inside a cross-origin frame is not seen: the user clicks the numbers.
 - **It stays** until the close button, Esc under the rule of `closeOnEscape` (the pointer over it or the focus inside it; in
   every other case the page gets Esc), a new capture or a new card in this tab, or the end of the page. Nothing closes it after a
-  copy or after the last paste. A capture that expired or was replaced keeps the card open with the reason and with every chip
-  and **Copy full image** off.
+  copy or after the last paste. A capture that expired, was replaced or is not known any more keeps the card open with the
+  reason and with every chip, **Copy full image**, **Open** and **Desktop app** off.
 - **One guard for the whole card** (clickjacking). A page can open its own element over the card, also one with
-  `pointer-events: none`, and draw a fake button there. `watchVisibility(card)` runs from the open to the close:
+  `pointer-events: none`, and draw a fake button there, or change the size of the card with a CSS `zoom` on an ancestor, which
+  IntersectionObserver v2 does not see. `watchVisibility(card, { area })` runs from the open to the close:
   `IntersectionObserver` v2 (`trackVisibility: true`, `delay: 100`) on the card (not on a button: a disabled button is drawn at
-  45% opacity, which counts as not visible), ready only 400 ms after the card became visible, and `raise()` at most once a second
-  while something covers it. A browser without v2 has the wait of 400 ms alone. **Every** action that brings bytes into the
-  page or writes the clipboard asks `guard.ready()` in the same task first: a click on a chip, Copy full image, the first
-  screenshot, each write after a paste, the fetch ahead. Not ready: no `page/shelf-get`, no write, and the status says
+  45% opacity, which counts as not visible), **and the size of the card** (`cardFits`): its `currentCSSZoom` is 1 (where the
+  browser has it; it leaves out the browser's own page zoom), the box of the host (`.root`, fixed, `inset: 0`) is the window
+  less at most 24 px of scroll bars, and the card is 360 × 360 CSS px (or `min(360, window − 32)` in a small window, not below
+  160) and wholly inside the window, each within 1 CSS px (pixel snapping; a zoom that moves a 360 px edge by less than 1 px
+  changes nothing a user sees). Ready only 400 ms after both became true. The size is checked in the task of every question,
+  and also on a `ResizeObserver` of the card's `device-pixel-content-box` (a zoom changes it, and the browser reports it before
+  it paints), a `resize` of the window and each answer of the IntersectionObserver: a card that comes back to its size waits
+  400 ms again. `raise()` at most once a second while something covers it. A browser without v2 has the size and the wait.
+  **Every** action that brings bytes into the page or writes the clipboard asks `guard.ready()` in the same task first: a click
+  on a chip, Copy full image, each write after a paste, the fetch ahead. Not ready: no `page/shelf-get`, no write, and the status says
   "Something on this page covers Spool. Click again in a moment." (the line goes when the card is ready again); a write after a
   paste pauses instead. **Open** and **Desktop app** bring nothing into the page and need no guard. The card names both ends
   instead of asking twice: a second prompt would show every time and turn into a reflex.
-- **The first screenshot.** When the guard becomes ready for the first time and the user has not used the card yet: if
-  `IntersectionObserver` v2 has **confirmed** that the card is visible (`guard.sure()`: an entry with `isVisible === true`, for
-  400 ms) and the document has the focus (`ui.pageFocused()`), the card puts screenshot 1 on the clipboard without a click
-  (`tray.copy(0, 'first')`): "Screenshot 1 is on the clipboard. Press Ctrl+V." and, for more than one screenshot, "Already pasted
-  1? Click 2." In every other case, and when the browser and the worker both refuse the write, chip 1 has the outline and the
-  status says "Click 1 to start." It is tried once. `COPY_FIRST_WITHOUT_CLICK` in `shelf.js` turns it off.
+- **Nothing before the user's action.** The card offers pixels of another site to the page it is in, so nothing goes on the
+  clipboard and no screenshot comes into the page until one trusted action on the card itself: a click on a number, or Enter or
+  Space on a focused number. That action is the user's consent to share this capture with this page; after it,
+  paste-to-advance works as described, and only after it can the worker's fallback write. When the guard becomes ready for the
+  first time the status says "Click 1 to start." with a quiet line ("Then each paste here loads the next one."; "Then paste it,
+  and click the next number." with the switch off; "Nothing is copied before you click." for one screenshot), and chip 1 has the
+  outline and stands out (`data-invite`). The card never takes the focus; Tab reaches its buttons (the close button, then the
+  numbers). A number pressed with the keyboard gives the focus back to the element that had it before it entered the card
+  (`focusin` `relatedTarget`, `ui.focusPage`) once its screenshot is on the clipboard, so that the paste goes there; a click with
+  the pointer never moves the focus.
 - **One size.** The card is 360 px high (at most the window less 32 px) and 360 px wide in **every** state: loading, nothing to
   paste, a refusal, a capture of 1 or of 60 screenshots, an expired capture. The chips scroll inside it (three rows show). A
   page can find the outline of the card with `document.elementsFromPoint()`, so an outline that followed the content would tell
   it whether a capture exists and how long it is. No state gives the card a class, an inline size or a rule of its own
   (`test/unit/shelf-edge-cases.test.js`).
 - `{ summary: null }` → "Nothing to paste yet. Press Alt+Shift+S to spool a page." and "Captures stay ready for 60 minutes."
-  An error reply shows its reason alone: `ui.goneReason` for a capture that is gone, else the message of the worker. The
-  texts show the real keys (`ui.withKeys`).
+  An error reply to `page/shelf-info` shows its reason alone: `ui.goneReason` for an expired or replaced capture, the message
+  of the worker for `E_SESSION_NOT_FOUND` (the card has shown no capture yet: "Nothing to paste yet…", "This capture has
+  expired here. Press Alt+Shift+V again.") and for any other code. The texts show the real keys (`ui.withKeys`).
 - **Copy full image** is left out for a capture that is too tall to copy as one image (`width × height × 4` over
   `limits.maxClipboardBitmapBytes`, 256 MiB). The browser would decode it in
   this tab, and a tab crashes far above the limit. Chips (a screenshot is small) still work.
@@ -1632,13 +1684,14 @@ needs this section and every user of the message.
    `page/shelf-info` and shows the last capture as a tray: where the pixels come from and into which page they go, one numbered
    button for each AI screenshot (`page/shelf-get { token, item }`), **Copy full image**, **Open** and **Desktop app**
    (`page/shelf-open`). It writes nothing into the page: the user pastes with their own Ctrl+V, once for each screenshot.
-   - The first screenshot goes on the clipboard without a click when the browser has confirmed that the card is visible and the
-     document has the focus; else the card says "Click 1 to start."
+   - Nothing goes on the clipboard and no screenshot comes into the page before the user's own action on the card (a click on a
+     number, or Enter or Space on a focused number): the card says "Click 1 to start." That action is the consent to share this
+     capture with this page.
    - **Paste-to-advance** (the setting `pasteAdvance`, and the switch on the card): after each trusted image paste in this tab
      (the card reads the types of the paste event and nothing else), the next screenshot goes on the clipboard 250 ms later.
      A paste of something else, a copy or a cut pauses it; after screenshot 20 it waits for the user to send the message.
-   - Every action that brings bytes into the page or writes the clipboard is acted on only while the card is visible and not
-     covered (5, one guard for the whole card).
+   - Every action that brings bytes into the page or writes the clipboard is acted on only while the card is visible, not
+     covered, and at its real size in the window (5, one guard for the whole card).
    - A newer capture than the one of the token, or a capture older than 60 minutes: the worker refuses, the card says why and
      turns its buttons off. `{ summary: null }` → "Nothing to paste yet. Press Alt+Shift+S to spool a page."
    - The card stays until the user closes it. Esc closes it only while the pointer is over it or the focus is inside it.
@@ -1656,15 +1709,14 @@ needs this section and every user of the message.
   the capture page and copy there." A card works when the answer is always `false`.
 - **One queue for each card** (`ui.createTray`, section 5). A newer request takes the place of an older one, so the clipboard
   always holds what the card shows as "on the clipboard", and that is one item at most.
-- **Without a click.** Two writes have no click of their own: the first screenshot of a card that the command opened (only
-  with a card that the browser confirmed as visible, and a focused document), and the next screenshot 250 ms after the user's
-  own Ctrl+V. Observed in headless Chromium 158.0.8127.18 (Playwright 1.65, Windows 11, on a local test page, not on a real
-  chat site): the write after Ctrl+V is accepted (the key press is the gesture; also in a build without `clipboardWrite`), and
-  the page still receives screenshot `k` for the paste that is in progress, also when it reads the pasted `File` 1.5 s later
-  (`e2e/shelf-composer.spec.js`). The first screenshot is accepted in a tab that never had a gesture **because of the
-  permission `clipboardWrite`**: without it the browser refuses that write, and it refuses the same write from a page's own
-  script. The design does not depend on either: a refused write goes to the worker, and then to "Click 1 to start." or "Click
-  4 to copy the next one."
+- **Without a click.** One write of a card has no click of its own: the next screenshot 250 ms after the user's own Ctrl+V,
+  and only after the user clicked a number of that card (or, in the toast, after the copy that the finish made). The card of
+  another tab never writes before that click (version 2.0 release candidates wrote screenshot 1 when the card opened; a page
+  with `clipboard-read` could then read it without any action of the user). Observed in headless Chromium 158.0.8127.18
+  (Playwright 1.65, Windows 11, on a local test page, not on a real chat site): the write after Ctrl+V is accepted (the key
+  press is the gesture; also in a build without `clipboardWrite`), and the page still receives screenshot `k` for the paste
+  that is in progress, also when it reads the pasted `File` 1.5 s later (`e2e/shelf-composer.spec.js`). The design does not
+  depend on it: a refused write goes to the worker, and then to "Click 4 to copy the next one."
 - **Spool never reads the clipboard.** Of a paste event the tray reads `clipboardData.types` only, to tell an image paste from
   a text paste. It never calls `preventDefault` on the user's paste and never makes a paste event.
 - **Limits.** An image over `MAX_TRANSFER_BYTES` (40 MiB) cannot travel in a runtime message (Chrome stops a
