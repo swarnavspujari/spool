@@ -619,7 +619,7 @@ test('done: with auto-save on and a folder that needs permission, nothing is wri
   }
 });
 
-test('save: "Save" from the page saves every file once; a second press writes nothing more', async ({
+test('save: "Save" from the page saves every file; a second press downloads them all again', async ({
   page,
   context,
   server,
@@ -645,7 +645,9 @@ test('save: "Save" from the page saves every file once; a second press writes no
 
   const second = await sendFromPage(serviceWorker, page, MSG.PAGE_SAVE, { sessionId });
   expect(second).toEqual(first);
-  expect((await savedDownloads(context)).length, 'saving everything twice writes once').toBe(count);
+  // Spool cannot see whether a file in Downloads is still there, so an explicit save never trusts
+  // an earlier one: the second press downloads every file again (Chrome names the copies " (1)").
+  expect((await savedDownloads(context)).length, 'the second save downloads every file again').toBe(count * 2);
   expect((await result.offscreenSummary()).save, 'the summary keeps the save').toEqual(first.save);
 });
 
