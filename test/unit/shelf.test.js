@@ -69,24 +69,22 @@ function setup({ info = summary(), replies = {}, config: cfg = config(), v2 = tr
 
 /**
  * Opens the card and waits for the answer about the last capture. Then the card becomes ready
- * (the browser says that it is visible, and 400 ms pass), which is when it tries the first
- * screenshot.
+ * (the browser says that it is visible, and 400 ms pass), which is when it asks for a click on 1.
  * @param {ReturnType<typeof setup>} t
- * @param {{ first?: 'auto' | 'ask' | 'wait' }} [options]  'auto' (default): as the page is.
- *   'ask': the document has no focus when the card becomes ready, so the card asks for a click on
- *   1 and nothing is copied yet. 'wait': the card is not ready yet (no time has passed).
+ * @param {{ first?: 'click' | 'ask' | 'wait' }} [options]  'click' (default): the user clicks 1
+ *   once the card asks for it (the consent of the user: screenshot 1 goes on the clipboard).
+ *   'ask': the card asks for a click on 1 and nothing is copied yet. 'wait': the card is not
+ *   ready yet (no time has passed).
  */
-async function open(t, { first = 'auto' } = {}) {
+async function open(t, { first = 'click' } = {}) {
   t.ns.shelf.start();
   await flush();
   await flush();
   if (first !== 'wait') {
-    if (first === 'ask') t.page.focused = false;
     t.observers.at(-1)?.report({ isIntersecting: true, isVisible: true });
     t.timers.advance(400);
     await flush();
     await flush();
-    t.page.focused = true;
   }
   const host = /** @type {FakeElement} */ (t.hosts().at(-1));
   assert.ok(host, 'a card host is on screen');
@@ -97,6 +95,11 @@ async function open(t, { first = 'auto' } = {}) {
       (e) => e.tagName === 'BUTTON' && (textOf(e).trim() === label || e.attributes.get('aria-label') === label),
       `button "${label}"`,
     );
+  if (first === 'click' && findAll(root, (e) => e.className === 'chip').length > 0) {
+    findAll(root, (e) => e.className === 'chip')[0]?.dispatch('click', { detail: 1 });
+    await flush();
+    await flush();
+  }
   return {
     host,
     root,
@@ -222,18 +225,49 @@ describe('shelf.js: opening', () => {
   });
 });
 
-describe('shelf.js: the first screenshot', () => {
-  it('goes on the clipboard without a click when the card is confirmed visible and the page has the focus', async () => {
+describe('shelf.js: nothing is copied before the user acts on the card (S2)', () => {
+  it('a card that is visible and focused asks for a click on 1, and has read and written nothing', async () => {
     const t = setup();
-    const card = await open(t);
-    assert.equal(t.clipboard.writes.length, 1);
-    assert.equal(t.clipboard.landed.length, 1);
+    const card = await open(t, { first: 'ask' });
+    assert.equal(t.clipboard.writes.length, 0, 'no write without the user');
+    assert.deepEqual(itemsAsked(t), [], 'and no screenshot came into the page');
+    assert.equal(sentOf(t, MSG.PAGE_SHELF_CLIPBOARD_FALLBACK).length, 0, 'and the worker was not asked to write');
+    assert.equal(card.status(), 'Click 1 to start.');
+    assert.equal(card.statusLevel(), 'info');
+    assert.equal(card.hint(), 'Then each paste here loads the next one.');
+    assert.equal(card.chip(1).dataset['next'], '', 'chip 1 has the outline');
+    assert.equal(card.chip(1).dataset['invite'], '', 'and stands out');
+    assert.deepEqual(card.states(), ['idle', 'idle', 'idle']);
+    // Time passes, the browser says it again, the document keeps the focus: still nothing.
+    t.observers.at(-1)?.report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(60_000);
+    await flush();
+    assert.equal(t.clipboard.writes.length, 0);
+    assert.deepEqual(itemsAsked(t), []);
+  });
+
+  it('a paste before the first click loads nothing: paste-to-advance needs the click', async () => {
+    const t = setup();
+    const card = await open(t, { first: 'ask' });
+    paste(t);
+    t.timers.advance(1000);
+    await flush();
+    assert.equal(t.clipboard.writes.length, 0);
+    assert.deepEqual(itemsAsked(t), []);
+    assert.equal(card.status(), 'Click 1 to start.');
+  });
+
+  it('the click on 1 is the consent: screenshot 1 goes on the clipboard, in the click, and 2 is fetched ahead', async () => {
+    const t = setup();
+    const card = await open(t, { first: 'ask' });
+    card.chip(1).dispatch('click', { detail: 1 });
+    assert.equal(t.clipboard.writes.length, 1, 'in the click');
+    await flush();
     assert.equal(card.status(), ON_CLIPBOARD_1);
     assert.equal(card.statusLevel(), 'ok');
-    assert.equal(card.hint(), 'Already pasted 1? Click 2.');
+    assert.equal(card.hint(), '');
     assert.deepEqual(card.states(), ['clip', 'idle', 'idle']);
-    assert.equal(card.chip(2).dataset['next'], '');
-    // Screenshot 1 was read, and screenshot 2 is fetched ahead: no more.
+    assert.equal(card.chip(1).dataset['invite'], undefined, 'the invitation ends with the click');
     assert.deepEqual(itemsAsked(t), [0, 1]);
     assert.deepEqual(sentOf(t, MSG.PAGE_SHELF_GET)[0], {
       v: PROTOCOL_VERSION,
@@ -250,52 +284,50 @@ describe('shelf.js: the first screenshot', () => {
     t.observers.at(-1)?.report({ isIntersecting: true, isVisible: true });
     t.timers.advance(399);
     await flush();
+    assert.equal(card.status(), '', 'no line yet');
+    card.chip(1).dispatch('click');
+    await flush();
     assert.equal(t.clipboard.writes.length, 0);
     assert.deepEqual(itemsAsked(t), []);
     t.timers.advance(1);
     await flush();
+    assert.equal(card.status(), 'Click 1 to start.');
+  });
+
+  it('a browser without IntersectionObserver v2 asks the same, after the wait', async () => {
+    const t = setup({ v2: false });
+    const card = await open(t, { first: 'ask' });
+    assert.equal(t.clipboard.writes.length, 0);
+    assert.equal(card.status(), 'Click 1 to start.');
+    card.chip(1).dispatch('click');
+    await flush();
     assert.equal(card.status(), ON_CLIPBOARD_1);
   });
 
-  it('a browser without IntersectionObserver v2 gets no write without a click: "Click 1 to start."', async () => {
-    const t = setup({ v2: false });
-    const card = await open(t);
-    assert.equal(t.clipboard.writes.length, 0);
-    assert.deepEqual(itemsAsked(t), [], 'and no bytes');
-    assert.equal(card.status(), 'Click 1 to start.');
-    assert.equal(card.statusLevel(), 'info');
-    assert.equal(card.chip(1).dataset['next'], '', 'chip 1 has the outline');
-    assert.deepEqual(card.states(), ['idle', 'idle', 'idle']);
-  });
-
-  it('an observer that does not say `isVisible` (no v2) is not a confirmation', async () => {
-    const t = setup();
-    const card = await open(t, { first: 'wait' });
-    t.observers.at(-1)?.report({ isIntersecting: true });
-    t.timers.advance(400);
-    await flush();
-    assert.equal(t.clipboard.writes.length, 0);
-    assert.equal(card.status(), 'Click 1 to start.');
-  });
-
-  it('a document without the focus: the card asks for a click', async () => {
-    const t = setup();
+  it('one screenshot: the quiet line says that nothing is copied before the click', async () => {
+    const t = setup({ info: summary({ tileCount: 1 }) });
     const card = await open(t, { first: 'ask' });
-    assert.equal(t.clipboard.writes.length, 0);
-    assert.deepEqual(itemsAsked(t), []);
     assert.equal(card.status(), 'Click 1 to start.');
+    assert.equal(card.hint(), 'Nothing is copied before you click.');
   });
 
-  it('refused by the browser: the worker is asked with the token, and then the card asks for a click', async () => {
+  it('with paste-to-advance off, the quiet line says to click the next number', async () => {
+    const t = setup({ config: config({ settings: { pasteAdvance: false } }) });
+    const card = await open(t, { first: 'ask' });
+    assert.equal(card.hint(), 'Then paste it, and click the next number.');
+  });
+
+  it('the worker is asked only after the click, with the token', async () => {
     const t = setup();
     t.clipboard.reject = true;
-    const card = await open(t);
+    const card = await open(t, { first: 'ask' });
+    assert.equal(sentOf(t, MSG.PAGE_SHELF_CLIPBOARD_FALLBACK).length, 0, 'not before the click');
+    card.chip(1).dispatch('click');
+    await flush();
+    await flush();
     assert.deepEqual(sentOf(t, MSG.PAGE_SHELF_CLIPBOARD_FALLBACK), [
       { v: PROTOCOL_VERSION, target: TARGET.SW, type: MSG.PAGE_SHELF_CLIPBOARD_FALLBACK, token: TOKEN, item: 0 },
     ]);
-    assert.equal(card.status(), 'Click 1 to start.');
-    assert.deepEqual(card.states(), ['idle', 'idle', 'idle'], 'no failure is shown: nothing failed for the user');
-    assert.equal(card.button('Open').className, 'btn');
   });
 
   it('the worker writes it when the page cannot', async () => {
@@ -306,29 +338,38 @@ describe('shelf.js: the first screenshot', () => {
     assert.deepEqual(card.states(), ['clip', 'idle', 'idle']);
   });
 
-  it('is tried once: a card that was covered and is ready again later does not write on top of a click', async () => {
-    const t = setup();
-    const card = await open(t, { first: 'ask' });
-    await card.chip(2).dispatch('click');
-    await flush();
-    t.observers.at(-1)?.report({ isIntersecting: true, isVisible: false });
-    t.observers.at(-1)?.report({ isIntersecting: true, isVisible: true });
-    t.timers.advance(400);
-    await flush();
-    assert.deepEqual(card.states(), ['idle', 'clip', 'idle']);
-    assert.equal(t.clipboard.writes.length, 1);
-  });
-
-  it('a click before the card is ready does not start a second copy by itself later', async () => {
+  it('a click on another number first starts there', async () => {
     const t = setup({ v2: false });
-    const card = await open(t, { first: 'wait' });
-    t.timers.advance(400); // ready (no v2: the wait alone), and the card asks for a click
-    await flush();
+    const card = await open(t, { first: 'ask' });
     card.chip(3).dispatch('click');
     await flush();
     assert.deepEqual(card.states(), ['idle', 'idle', 'clip']);
     assert.equal(card.status(), 'Screenshot 3 is on the clipboard. Press Ctrl+V.');
     assert.equal(card.hint(), '');
+  });
+
+  it('Enter on a focused number gives the focus back to the editor once its screenshot is on the clipboard', async () => {
+    const t = setup();
+    const card = await open(t, { first: 'ask' });
+    const editor = new FakeElement('div');
+    card.surface.dispatch('focusin', { relatedTarget: editor });
+    // Enter or Space on a button is a click with `detail` 0.
+    card.chip(1).dispatch('click', { detail: 0 });
+    assert.equal(editor.focusCalls, 0, 'not before the write landed');
+    await flush();
+    assert.equal(card.status(), ON_CLIPBOARD_1);
+    assert.equal(editor.focusCalls, 1);
+  });
+
+  it('a click with the pointer never moves the focus', async () => {
+    const t = setup();
+    const card = await open(t, { first: 'ask' });
+    const editor = new FakeElement('div');
+    card.surface.dispatch('focusin', { relatedTarget: editor });
+    card.chip(1).dispatch('click', { detail: 1 });
+    await flush();
+    assert.equal(card.status(), ON_CLIPBOARD_1);
+    assert.equal(editor.focusCalls, 0);
   });
 });
 
@@ -508,7 +549,7 @@ describe('shelf.js: paste-to-advance and its switch', () => {
     t.timers.advance(250);
     await flush();
     paste(t);
-    assert.equal(card.status(), 'All 3 pasted.');
+    assert.equal(card.status(), 'All 3 screenshots pasted.');
     assert.deepEqual(card.states(), ['done', 'done', 'done']);
     assert.equal(t.hosts().length, 1, 'the card does not close itself');
   });

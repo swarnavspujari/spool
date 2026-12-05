@@ -21,23 +21,28 @@
  *    capture expired, the service worker refuses, and the card says why and turns its buttons off.
  *  - It says where the pixels come from and into which page they go, in every state: "5 AI
  *    screenshots from github.com · 4 min ago" and "Into chat.example.com" (the host of the origin
- *    for a `blob:` page, "Into this page (no web address)" when the page has none).
+ *    for a `blob:` page, "Into this page (no web address)" when the page has none, "Into a frame
+ *    on chat.example.com" while the focus is in a frame, where a paste goes to another document).
+ *  - Consent: nothing goes on the clipboard and no screenshot comes into this page until the
+ *    user's own action on the card: a click on a number, or Enter or Space on a focused number.
+ *    The card opens with "Click 1 to start." and number 1 standing out. After that action, each
+ *    paste loads the next one. The worker's fallback write comes only after it too.
  *  - Clickjacking: a page can open an element over the card (even one that ignores the pointer)
- *    and draw its own button there. One guard watches the card from the open to the close
- *    (IntersectionObserver v2 on the card, 400 ms after it became visible). EVERYTHING that brings
- *    bytes into this page or writes the clipboard asks the guard first, in the same task: a click
- *    on a number, Copy full image, the first screenshot, each write after a paste, the fetch
- *    ahead. Not ready: no fetch and no write. "Open" and "Desktop app" bring nothing into the
- *    page and need no guard.
- *  - The first screenshot goes on the clipboard without a click only when the browser has
- *    confirmed that the card is visible (v2) and the document has the focus. In every other case
- *    the card says "Click 1 to start."
+ *    and draw its own button there, or change the size of the card with a CSS `zoom` on an
+ *    ancestor (IntersectionObserver v2 does not see a zoom). One guard watches the card from the
+ *    open to the close: IntersectionObserver v2 on the card, its real size wholly inside the
+ *    window, and 400 ms after both. EVERYTHING that brings bytes into this page or writes the
+ *    clipboard asks the guard first, in the same task: a click on a number, Copy full image, each
+ *    write after a paste, the fetch ahead. Not ready: no fetch and no write. "Open" and "Desktop
+ *    app" bring nothing into the page and need no guard.
  *  - The card has ONE size in every state (loading, nothing to paste, a capture of 2 or of 60
  *    screenshots, an expired capture). A page can find the outline of the card with hit tests, so
  *    an outline that followed the content would tell it whether a capture exists and how long it
  *    is. Many numbers scroll inside the card.
  *
- * The card never takes the focus from the page: a press on it does not move the focus. Esc closes
+ * The card never takes the focus from the page: a press on it does not move the focus. Tab reaches
+ * its buttons; a number pressed with Enter or Space gives the focus back to where it was before,
+ * once its screenshot is on the clipboard, so that the paste goes there. Esc closes
  * it only while the pointer is over it or the focus is inside it: in every other case the key is
  * the page's. It stays until the close button, that Esc, a new capture or a new card in this tab,
  * or the end of the page. Every listener acts only on trusted events.
@@ -89,23 +94,41 @@
   const VISIBILITY_DELAY_MS = 100;
   /** The card goes above what covers it at most this often. */
   const RAISE_EVERY_MS = 1000;
+  /** The width and the height of the card, in CSS px (BASE_CSS sets the width). */
+  const CARD_PX = 360;
+  /** The space between the card and the edges of the window (`right: 16px; bottom: 16px`). */
+  const CARD_MARGIN_PX = 16;
   /**
-   * The first screenshot goes on the clipboard when the card opens, without a click (only with a
-   * confirmed visible card and a focused document). False: the card always asks for a click on 1.
+   * How far the box of the card may be from its real size and place, in CSS px. Layout snaps
+   * edges to device pixels, which at a fractional scale moves an edge by less than one CSS px. A
+   * zoom that changes a 360 px card by less than 1 px (between 0.9972 and 1.0028) changes nothing
+   * that a user could see.
    */
-  const COPY_FIRST_WITHOUT_CLICK = true;
+  const FIT_TOLERANCE_PX = 1;
+  /**
+   * The most room that the browser's own scroll bars take from the window, in CSS px. A box of the
+   * host that is smaller than the window by more is not the window: the host was moved into an
+   * element of the page.
+   */
+  const SCROLLBAR_ROOM_PX = 24;
+  /** A window so small that the card would be smaller than this does not get a usable card. */
+  const MIN_CARD_PX = 160;
 
   const TEXT = Object.freeze({
     empty: 'Nothing to paste yet. Press Alt+Shift+S to spool a page.', // The keys: ui.withKeys.
     emptyKeep: 'Captures stay ready for 60 minutes.',
     unreachable: 'Could not reach the extension. Try again.',
     noAddress: 'Into this page (no web address)',
+    frameNoAddress: 'Into a frame on this page (no web address)',
     advance: 'Load the next one after each paste',
+    thenAdvance: 'Then each paste here loads the next one.',
+    thenClick: 'Then paste it, and click the next number.',
+    consent: 'Nothing is copied before you click.',
   });
 
   // The card has one height for every state: see "ONE size" in the file comment.
   const CSS = `
-.card { height: 360px; max-height: calc(100% - 32px); overflow-x: hidden; overflow-y: auto; }
+.card { height: ${CARD_PX}px; max-height: calc(100% - ${2 * CARD_MARGIN_PX}px); overflow-x: hidden; overflow-y: auto; }
 .main { display: flex; align-items: flex-start; gap: 12px; flex: none; }
 .thumb {
   position: relative; flex: none; border-radius: 6px; background: #FFFFFF; overflow: hidden;
@@ -266,16 +289,72 @@
   }
 
   /**
+   * True when the card is at its real size and wholly inside the window: what the user sees is
+   * the card as it was built. IntersectionObserver v2 does not see a CSS `zoom` of an ancestor:
+   * the host inherits it (`all: initial` cannot undo it), and a page can shrink the card to a few
+   * pixels (or blow it up past the edges of the window) while the browser still reports it as
+   * visible. So the card checks its own box:
+   *  - its effective CSS zoom (`currentCSSZoom`, without the browser's page zoom) is 1;
+   *  - the box of the host (fixed, `inset: 0`) is the window, less the browser's scroll bars:
+   *    the host was not moved into an element of the page;
+   *  - the card is 360 × 360 CSS px, or as large as the window lets it be (`max-width` and
+   *    `max-height` of the card), and wholly inside the window.
+   * Anything else counts as covered.
+   * @param {Element} card
+   * @param {Element} area  The box that fills the host (`.root`).
+   * @returns {boolean}
+   */
+  function cardFits(card, area) {
+    try {
+      const zoom = /** @type {{ currentCSSZoom?: unknown }} */ (card).currentCSSZoom;
+      if (typeof zoom === 'number' && Math.abs(zoom - 1) > 1e-6) return false;
+      const width = Number(globalThis.innerWidth);
+      const height = Number(globalThis.innerHeight);
+      const box = area.getBoundingClientRect();
+      const tol = FIT_TOLERANCE_PX;
+      const isWindow =
+        Math.abs(box.left) <= tol &&
+        Math.abs(box.top) <= tol &&
+        box.right <= width + tol &&
+        box.bottom <= height + tol &&
+        box.right >= width - SCROLLBAR_ROOM_PX &&
+        box.bottom >= height - SCROLLBAR_ROOM_PX;
+      if (!isWindow) return false;
+      const wantWidth = Math.min(CARD_PX, box.width - 2 * CARD_MARGIN_PX);
+      const wantHeight = Math.min(CARD_PX, box.height - 2 * CARD_MARGIN_PX);
+      if (wantWidth < MIN_CARD_PX || wantHeight < MIN_CARD_PX) return false;
+      const r = card.getBoundingClientRect();
+      return (
+        Math.abs(r.width - wantWidth) <= tol &&
+        Math.abs(r.height - wantHeight) <= tol &&
+        r.left >= box.left - tol &&
+        r.top >= box.top - tol &&
+        r.right <= box.right + tol &&
+        r.bottom <= box.bottom + tol
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Tells when it is safe to act on a click on the card. A page can open an element over the card
    * (also one with `pointer-events: none`, which a click goes through) and draw its own button
-   * there. So the card is "ready" only while the browser says that nothing covers it
-   * (IntersectionObserver v2: `isVisible`), and only 400 ms after it became visible. Without v2 the
-   * wait alone applies. `onChange` runs when the answer may have changed.
+   * there, or change the size of the card with a CSS `zoom` on an ancestor. So the card is "ready"
+   * only while the browser says that nothing covers it (IntersectionObserver v2: `isVisible`),
+   * while it is at its real size and wholly in the window (`cardFits`), and only 400 ms after both
+   * became true. Without v2 the size and the wait apply. `onChange` runs when the answer may have
+   * changed.
+   *
+   * The size is checked in the task of every question, and whenever it may change: a
+   * ResizeObserver on the device pixels of the card (a zoom changes them; the browser delivers it
+   * before the frame is painted, so a card that was drawn at another size for one frame starts the
+   * 400 ms again), a resize of the window, and each answer of the IntersectionObserver.
    * @param {Element} element  The card.
-   * @param {{ onChange: () => void, raise: () => void }} hooks  `raise` puts the card above
-   *   what covers it.
+   * @param {{ onChange: () => void, raise: () => void, area: Element }} hooks  `raise` puts the
+   *   card above what covers it. `area` is the box that fills the host.
    */
-  function watchVisibility(element, { onChange, raise }) {
+  function watchVisibility(element, { onChange, raise, area }) {
     let visible = true;
     /** The browser has said, with v2, that the card is visible (not only assumed). */
     let confirmed = false;
@@ -286,6 +365,14 @@
     let timer = null;
     /** @type {IntersectionObserver | null} */
     let observer = null;
+    /** @type {ResizeObserver | null} */
+    let sizes = null;
+    /** The card was at its real size when it was last checked. */
+    let fit = cardFits(element, area);
+    /** @param {Event} event */
+    const onResize = (event) => {
+      if (event.isTrusted === true) checkFit();
+    };
 
     function stopTimer() {
       if (timer !== null) clearTimeout(timer);
@@ -301,13 +388,51 @@
       }, DWELL_MS);
     }
 
+    /**
+     * Checks the size of the card now. A card that is back at its real size waits 400 ms again.
+     * @returns {boolean}
+     */
+    function checkFit() {
+      if (stopped) return false;
+      const now = cardFits(element, area);
+      if (now !== fit) {
+        fit = now;
+        if (now) restart();
+        else {
+          stopTimer();
+          onChange();
+        }
+      }
+      return now;
+    }
+
     restart();
+    try {
+      if (typeof ResizeObserver === 'function') {
+        sizes = new ResizeObserver(() => {
+          checkFit();
+        });
+        try {
+          sizes.observe(element, { box: 'device-pixel-content-box' });
+        } catch {
+          sizes.observe(element);
+        }
+      }
+    } catch {
+      sizes = null;
+    }
+    try {
+      globalThis.addEventListener('resize', onResize, true);
+    } catch {
+      // No window events: the check in each question remains.
+    }
     try {
       if (typeof IntersectionObserver === 'function') {
         observer = new IntersectionObserver(
           (entries) => {
             const entry = entries[entries.length - 1];
             if (!entry || stopped) return;
+            checkFit();
             // `isVisible` is missing without v2: then only the wait counts.
             const answer = /** @type {any} */ (entry).isVisible;
             const seen = entry.isIntersecting && answer !== false;
@@ -347,26 +472,25 @@
     }
 
     return {
-      /** True when a click may act now. */
+      /** True when a click may act now: visible, at its real size, and both for 400 ms. */
       ready() {
-        return !stopped && visible && clock() - since >= DWELL_MS;
+        return checkFit() && !stopped && visible && clock() - since >= DWELL_MS;
       },
-      /**
-       * True when the browser itself (v2) has said that the card is visible, for 400 ms: what a
-       * write without a click needs.
-       */
-      sure() {
-        return !stopped && visible && confirmed && clock() - since >= DWELL_MS;
+      /** True when the browser itself (v2) has said that the card is visible (not only assumed). */
+      confirmed() {
+        return confirmed;
       },
-      /** True when the browser says that something covers the card. */
+      /** True when the browser says that something covers the card, or it is not at its size. */
       covered() {
-        return !visible;
+        return !visible || !fit;
       },
       stop() {
         stopped = true;
         stopTimer();
         try {
           observer?.disconnect();
+          sizes?.disconnect();
+          globalThis.removeEventListener('resize', onResize, true);
         } catch {
           // Gone already.
         }
@@ -408,6 +532,8 @@
     let guard = null;
     /** @type {Tray | null} */
     let tray = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let blurTimer = null;
 
     /** @param {boolean} [immediately] */
     function close(immediately = false) {
@@ -415,6 +541,8 @@
       closed = true;
       guard?.stop();
       tray?.stop();
+      if (blurTimer !== null) clearTimeout(blurTimer);
+      blurTimer = null;
       if (current?.token === mark) current = null;
       if (immediately) {
         card.destroy();
@@ -443,16 +571,18 @@
     card.closeOnEscape(surface, () => close(false), true);
 
     /**
-     * The words of the card for an error reply: its own for a capture that is gone, else the
-     * message of the service worker with the real keys.
+     * The words of the card for an error reply. Before a capture was shown, "not found" is the
+     * worker's own message ("Nothing to paste yet.", "This capture has expired here."); an expired
+     * or replaced capture gets the card's words. Any other refusal: the message of the service
+     * worker with the real keys.
      * @param {{ code: string, message: string }} reply
+     * @param {boolean} shown  The card shows a capture: every "gone" code means that it ended.
      * @returns {string}
      */
-    function refusal(reply) {
-      return (
-        ui.goneReason(config, reply.code, reply.message, 'shelf') ||
-        ui.withKeys(config, reply.message || TEXT.unreachable)
-      );
+    function refusal(reply, shown) {
+      const notFound = config.err?.['SESSION_NOT_FOUND'] || 'E_SESSION_NOT_FOUND';
+      const gone = shown || reply.code !== notFound ? ui.goneReason(config, reply.code, 'shelf') : '';
+      return gone || ui.withKeys(config, reply.message || TEXT.unreachable);
     }
 
     /**
@@ -508,11 +638,22 @@
       const from = info.sourceHost ? `from ${shownHost(info.sourceHost)}` : 'from a local file';
       const source = ui.el('div', 'caption', `${count} ${from}${age ? ` · ${age}` : ''}`);
       const into = destinationHost();
-      const destination = ui.el(
-        'div',
-        'caption',
-        into ? `Into ${shownHost(into)}` : TEXT.noAddress,
-      );
+      const destination = ui.el('div', 'caption');
+      /**
+       * The focus is in a frame of this page (an <iframe> of another site, often): a paste goes
+       * there, not into the page whose host the line names. The tray cannot see a paste in a frame.
+       */
+      let intoFrame = ui.focusInFrame(card.host);
+      /** Writes the destination line for where the focus is now. */
+      function nameDestination() {
+        const text = into
+          ? `Into ${intoFrame ? 'a frame on ' : ''}${shownHost(into)}`
+          : intoFrame
+            ? TEXT.frameNoAddress
+            : TEXT.noAddress;
+        if (destination.textContent !== text) destination.textContent = text;
+      }
+      nameDestination();
       if (info.sourceHost) source.title = info.sourceHost;
       if (into) destination.title = into;
       const head = ui.el('div', 'head');
@@ -564,8 +705,10 @@
       if (!tooTall) row.append(fullButton);
       row.append(openButton, windowButton);
 
-      // The switch for paste-to-advance: this card only, the setting is not changed.
-      let advance = settings.pasteAdvance !== false;
+      // The switch for paste-to-advance: this card only, the setting is not changed. With the focus
+      // in a frame it starts off: the card would not see the pastes there, and the page around the
+      // frame is not where they go.
+      let advance = settings.pasteAdvance !== false && !intoFrame;
       const advanceSwitch = ui.el('button', 'switch');
       advanceSwitch.type = 'button';
       advanceSwitch.setAttribute('role', 'switch');
@@ -577,12 +720,26 @@
       // The guard watches the card for its whole life. Not a button: a disabled button is drawn at
       // 45% opacity, and the browser then says that it is not visible. What covers part of the
       // card, also what ignores the pointer, makes the answer "not visible".
-      const watch = watchVisibility(surface, { onChange: guardChanged, raise: () => card.raise() });
+      const watch = watchVisibility(surface, {
+        onChange: guardChanged,
+        raise: () => card.raise(),
+        area: root,
+      });
       guard = watch;
 
       let built = false;
       /** A covered card said so in the status line: it goes when the card is ready again. */
       let coveredShown = false;
+      /**
+       * A number was pressed with the keyboard (Enter or Space on a focused number): when its
+       * screenshot is on the clipboard, the focus goes back to where it was before it entered the
+       * card, so that the user's next key, the paste, goes there. A press with the pointer never
+       * moves the focus.
+       */
+      let keyed = false;
+      /** What had the focus in the page before it entered the card. @type {Element | null} */
+      let focusBefore = null;
+
       const numbers = ui.createTray({
         card,
         config,
@@ -591,6 +748,9 @@
         load: (item) => ui.send(config, 'PAGE_SHELF_GET', { token, item }),
         fallback: (item) => ui.send(config, 'PAGE_SHELF_CLIPBOARD_FALLBACK', { token, item }),
         ready: () => watch.ready(),
+        onPress: (keyboard) => {
+          keyed = keyboard;
+        },
         advance,
         onStatus,
         onChange: () => {
@@ -605,30 +765,36 @@
         say(s.text, s.level, s.hint ?? '');
         // The page blocks the clipboard: the capture page is the way, so Open stands out.
         openButton.className = s.kind === 'blocked' ? 'btn primary' : 'btn';
+        if (s.kind === 'clear') return;
+        if (keyed && s.kind === 'clip' && focusBefore) ui.focusPage(focusBefore);
+        keyed = false;
       }
 
       /** The buttons that follow the state of the tray. */
       function paint() {
         const s = numbers.state();
         fullButton.disabled = s.gone;
+        openButton.disabled = s.gone;
+        windowButton.disabled = s.gone;
         fullLabel.data =
           s.full === 'loading' ? 'Copying…' : s.full === 'clip' ? 'Full image copied' : 'Copy full image';
       }
 
-      /** The first screenshot was tried, or the user was told to click. */
+      /** The card has asked for the first click. */
       let firstDone = false;
 
       /**
-       * When the card opens: screenshot 1 goes on the clipboard without a click, when the browser
-       * has confirmed that the card is visible and the document has the focus. Else the card asks
-       * for a click on 1.
+       * When the card is ready the first time it asks for a click on 1: nothing goes on the
+       * clipboard and no screenshot comes into this page before the user's own action on the card
+       * (a click on a number, or Enter or Space on a focused number). That action is the consent
+       * to share this capture with this page. A page that can read the clipboard (it was granted
+       * `clipboard-read`) gets nothing from a card that the user only opened.
        */
       function first() {
         if (firstDone || closed || !watch.ready()) return;
         firstDone = true;
         if (numbers.state().touched) return;
-        if (COPY_FIRST_WITHOUT_CLICK && watch.sure() && ui.pageFocused()) numbers.copy(0, 'first');
-        else numbers.prompt();
+        numbers.prompt(many && advance ? TEXT.thenAdvance : many ? TEXT.thenClick : TEXT.consent);
       }
 
       /** The guard has a new answer. */
@@ -657,11 +823,39 @@
         void ui.send(config, 'PAGE_SHELF_OPEN', { token, view }).then((reply) => {
           opening = false;
           if (closed || reply.ok) return;
-          say(refusal(reply), 'error');
+          // The capture is gone: the numbers go off as well, and the tray says why.
+          if (numbers.end(reply.code)) return;
+          say(refusal(reply, true), 'error');
         });
       }
       card.listen(openButton, 'click', () => openCapture('page'));
       card.listen(windowButton, 'click', () => openCapture('window'));
+
+      // Where the focus is decides the destination line.
+      const refocus = () => {
+        if (closed) return;
+        intoFrame = ui.focusInFrame(card.host);
+        nameDestination();
+      };
+      card.listen(document, 'focusin', refocus, true);
+      card.listen(window, 'focus', refocus);
+      // The window blurs when a frame takes the focus; the frame is the active element after it.
+      card.listen(window, 'blur', () => {
+        if (blurTimer !== null) return;
+        blurTimer = setTimeout(() => {
+          blurTimer = null;
+          refocus();
+        }, 0);
+      });
+
+      // Keyboard: Tab reaches the numbers (the card never takes the focus by itself).
+      card.listen(surface, 'focusin', (e) => {
+        const from = e.relatedTarget;
+        if (from && typeof from === 'object' && from !== card.host && !surface.contains(/** @type {Node} */ (from))) {
+          focusBefore = /** @type {Element} */ (from);
+        }
+      });
+
 
       surface.append(main, numbers.element, says, row);
       if (many) surface.append(advanceSwitch);
@@ -674,7 +868,7 @@
     void ui.send(config, 'PAGE_SHELF_INFO', { token }).then((reply) => {
       if (closed) return;
       if (!reply.ok) {
-        showEmpty(refusal(reply), false);
+        showEmpty(refusal(reply, false), false);
         return;
       }
       const info = readSummary(reply.data['summary']);

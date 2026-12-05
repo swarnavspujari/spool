@@ -320,9 +320,20 @@ describe('toast.js: the title, the icon and the levels', () => {
     t.timers.advance(250);
     await flush();
     t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
-    assert.equal(toast.title(), 'All 2 screenshots are done');
-    assert.equal(textOf(toast.note()), 'All 2 pasted.');
-    assert.equal(toast.note().dataset['level'], 'info');
+    // One wording with the card: "pasted" where the toast saw every paste.
+    assert.equal(toast.title(), 'All 2 screenshots pasted.');
+    assert.equal(textOf(toast.note()), '', 'the title says it: the note does not repeat it');
+  });
+
+  it('when every screenshot is done but a paste was not seen, the title says "copied"', async () => {
+    const t = setup();
+    const toast = show(t, longSummary({ tileCount: 2 }));
+    await flush();
+    // Screenshot 1 (the copy of finish) was pasted in another tab; the user clicks 2 and pastes here.
+    toast.chips()[1]?.dispatch('click');
+    await flush();
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    assert.equal(toast.title(), 'All 2 screenshots copied.');
   });
 });
 
@@ -475,13 +486,16 @@ describe('toast.js: the parts of the card', () => {
     const t = setup();
     const toast = show(t, summary());
     assert.equal('open' in toast.root.dataset, true);
-    assert.equal(toast.root.style['--hide'], '6000ms');
+    // The length is set on the bar itself: no custom property, which a page could register.
+    const drain = (/** @type {any} */ x) => findOne(x.root, (e) => e.className === 'bar').children[0];
+    assert.equal(drain(toast).style.animationDuration, '6000ms');
+    assert.equal('--hide' in toast.root.style, false);
     const pending = show(t, summary(), 'pending');
     assert.equal('open' in pending.root.dataset, true);
-    assert.equal('--hide' in pending.root.style, false, 'no countdown while the copy is pending');
+    assert.equal('animationDuration' in drain(pending).style, false, 'no countdown while the copy is pending');
     const long = show(t, longSummary());
     assert.equal('open' in long.root.dataset, true);
-    assert.equal('--hide' in long.root.style, false, 'a long toast has no countdown');
+    assert.equal('animationDuration' in drain(long).style, false, 'a long toast has no countdown');
     assert.equal('timing' in long.root.dataset, false);
   });
 });

@@ -132,6 +132,7 @@ describe('ui.createTray: the chips', () => {
       loading: null,
       next: 0,
       done: 0,
+      pasted: 0,
       full: 'idle',
       gone: false,
       touched: false,
@@ -469,7 +470,7 @@ describe('ui.createTray: failures', () => {
     const reply = { [MSG.PAGE_GET_TILE]: refuse(ERR.CAPTURE_REPLACED, 'A newer capture replaced this one.') };
     const toast = setup({ replies: reply });
     await toast.click(1);
-    assert.equal(toast.lastStatus()?.text, 'A newer capture replaced this one.');
+    assert.equal(toast.lastStatus()?.text, 'A newer capture replaced this one. Press Alt+Shift+V to paste it.');
     assert.ok(toast.chips().every((c) => c.disabled));
     const shelf = setup({ replies: reply, place: 'shelf' });
     await shelf.click(1);
@@ -479,7 +480,7 @@ describe('ui.createTray: failures', () => {
     assert.equal(noKey.lastStatus()?.text, 'A newer capture replaced this one.');
   });
 
-  it('a capture that the worker does not know is gone too, with the message of the worker and the real keys', async () => {
+  it('a capture that the worker does not know any more has ended: the words of the card, with the keys', async () => {
     const t = setup({
       place: 'shelf',
       config: { shortcuts: { start: 'Alt+Shift+S', insert: 'Ctrl+Shift+9' } },
@@ -490,7 +491,7 @@ describe('ui.createTray: failures', () => {
     });
     await t.click(1);
     assert.equal(t.lastStatus()?.kind, 'gone');
-    assert.equal(t.lastStatus()?.text, 'This capture has expired here. Press Ctrl+Shift+9 again.');
+    assert.equal(t.lastStatus()?.text, 'This capture has ended. Capture again with Alt+Shift+S.');
     assert.ok(t.chips().every((c) => c.disabled));
   });
 
@@ -852,13 +853,13 @@ describe('ui.createTray: paste-to-advance', () => {
     const t = setup({ count: 3 });
     await t.click(3);
     t.paste();
-    assert.equal(t.lastStatus()?.text, 'All 3 pasted.');
+    assert.equal(t.lastStatus()?.text, 'Screenshot 3 pasted.', '1 and 2 were never copied: not "all"');
     t.timers.advance(1000);
     assert.equal(t.clipboard.writes.length, 1);
     assert.deepEqual(t.states(), ['idle', 'idle', 'done']);
     // One more paste of it changes nothing.
     t.paste();
-    assert.equal(t.lastStatus()?.text, 'All 3 pasted.');
+    assert.equal(t.lastStatus()?.text, 'Screenshot 3 pasted.');
     const one = setup({ count: 1 });
     await one.click(1);
     one.paste();
@@ -1066,55 +1067,201 @@ describe('ui.createTray: the guard of the card (`ready`)', () => {
     assert.deepEqual(t.states(), ['done', 'idle', 'idle', 'idle', 'idle']);
   });
 
-  it('the first screenshot without a click: on the clipboard, with a hint for a user who pasted it already', async () => {
+  it('nothing writes by itself before the first click: a paste, a timer and the API have no way in (S2)', async () => {
     const t = setup({ place: 'shelf' });
-    t.tray.copy(0, 'first');
-    assert.equal(t.clipboard.writes.length, 1);
+    t.paste();
+    t.timers.advance(5000);
     await flush();
-    assert.deepEqual(t.lastStatus(), {
-      kind: 'clip',
-      level: 'ok',
-      text: 'Screenshot 1 is on the clipboard. Press Ctrl+V.',
-      item: 0,
-      hint: 'Already pasted 1? Click 2.',
-    });
-    assert.equal(t.tray.state().touched, false, 'the user has not used the tray yet');
-    assert.equal(t.statuses.some((s) => s.kind === 'clear'), false);
-    const one = setup({ count: 1, place: 'shelf' });
-    one.tray.copy(0, 'first');
-    await flush();
-    assert.equal(one.lastStatus()?.hint, undefined, 'one screenshot has no "click 2"');
-  });
-
-  it('the first screenshot that the browser and the worker refuse asks for a click, and is no failure', async () => {
-    const t = setup({ place: 'shelf' });
-    t.clipboard.reject = true;
-    t.tray.copy(0, 'first');
-    await flush();
-    assert.equal(t.sentOf(MSG.PAGE_SHELF_CLIPBOARD_FALLBACK).length + t.sentOf(MSG.PAGE_CLIPBOARD_FALLBACK).length, 1);
-    assert.deepEqual(t.lastStatus(), { kind: 'start', level: 'info', text: 'Click 1 to start.' });
-    assert.equal(t.chip(1).dataset['state'], 'idle');
-    assert.equal(t.chip(1).dataset['next'], '');
-    // The click then fails for real when the page blocks the clipboard.
-    await t.click(1);
-    assert.equal(t.lastStatus()?.kind, 'blocked');
-  });
-
-  it('the first screenshot under a cover is not tried: the card asks for a click', async () => {
-    const t = setup({ ready: () => false });
-    t.tray.copy(0, 'first');
-    await flush();
-    assert.equal(t.sent.length, 0);
+    assert.equal(t.sent.length, 0, 'no bytes come into the page');
     assert.equal(t.clipboard.writes.length, 0);
-    assert.equal(t.lastStatus()?.text, 'Click 1 to start.');
+    // `copy` is the click of the user: there is no "first" write without one any more.
+    assert.equal(t.tray.copy.length, 1, 'copy takes the item only');
   });
 
-  it('prompt() names the next number', async () => {
+  it('prompt() names the next number, makes it stand out, and the click ends that', async () => {
     const t = setup();
-    t.tray.prompt();
-    assert.equal(t.lastStatus()?.text, 'Click 1 to start.');
+    t.tray.prompt('Then each paste here loads the next one.');
+    assert.deepEqual(t.lastStatus(), {
+      kind: 'start',
+      level: 'info',
+      text: 'Click 1 to start.',
+      hint: 'Then each paste here loads the next one.',
+    });
+    assert.equal(t.chip(1).dataset['invite'], '');
+    assert.equal(t.chip(2).dataset['invite'], undefined);
+    await t.click(1);
+    assert.equal(t.chip(1).dataset['invite'], undefined);
+    assert.equal(t.chip(2).dataset['invite'], undefined, 'the outline of the next one is enough after that');
+  });
+
+  it('tells the card whether a number was pressed with the keyboard, before it acts', async () => {
+    /** @type {boolean[]} */
+    const presses = [];
+    const t = setupCards({ files: ['src/page/ui-kit.js'] });
+    const card = t.ns.ui.createCardHost('');
+    const tray = t.ns.ui.createTray({
+      card,
+      config: { protocolVersion: PROTOCOL_VERSION, msg: MSG, err: ERR, target: TARGET },
+      count: 2,
+      place: 'shelf',
+      load: () => Promise.resolve({ ok: true, data: { pngBase64: pngOf(0) } }),
+      fallback: () => Promise.resolve({ ok: false, code: 'E_INTERNAL', message: 'x' }),
+      onPress: (/** @type {boolean} */ keyboard) => presses.push(keyboard),
+      onStatus: () => {},
+    });
+    const chips = findAll(/** @type {any} */ (tray.element), (e) => e.className === 'chip');
+    chips[0]?.dispatch('click', { detail: 0 });
+    chips[1]?.dispatch('click', { detail: 1 });
+    assert.deepEqual(presses, [true, false]);
   });
 });
+
+describe('ui.createTray: a late write of the worker (correctness 7)', () => {
+  it('a page write that follows a refused one lands after the worker has written the older item', async () => {
+    /** @type {(reply: unknown) => void} */
+    let answerWorker = () => {};
+    const t = setup({
+      replies: {
+        // The worker writes the clipboard itself, and answers when it has.
+        [MSG.PAGE_CLIPBOARD_FALLBACK]: (msg) =>
+          new Promise((resolve) => {
+            answerWorker = (reply) => {
+              t.clipboard.landed.push(/** @type {any} */ ({ byWorker: msg.item }));
+              resolve(reply);
+            };
+          }),
+      },
+    });
+    // Screenshot 1: the browser refuses the page (a moment without the focus), so the worker is
+    // asked to write it.
+    t.clipboard.reject = true;
+    t.chip(1).dispatch('click');
+    await flush();
+    await flush();
+    assert.equal(t.sentOf(MSG.PAGE_CLIPBOARD_FALLBACK).length, 1);
+    // The user clicks 2 while the worker is still at it: the page may write again.
+    t.clipboard.reject = false;
+    t.chip(2).dispatch('click');
+    await flush();
+    await flush();
+    assert.equal(t.clipboard.landed.length, 0, 'the write of 2 waits for the worker');
+    answerWorker({ ok: true, copied: true });
+    await flush();
+    await flush();
+    await flush();
+    assert.equal(t.clipboard.landed.length, 2);
+    assert.deepEqual(/** @type {any} */ (t.clipboard.landed[0]), { byWorker: 0 }, 'the worker wrote 1 first');
+    assert.equal(t.clipboard.landed[1]?.type, 'image/png', 'the page wrote 2 last');
+    assert.deepEqual(t.states(), ['idle', 'clip', 'idle', 'idle', 'idle'], 'and the tray says 2, which is true');
+  });
+
+  it('with no worker request under way, the page write is not delayed', async () => {
+    const t = setup();
+    t.chip(1).dispatch('click');
+    await flush();
+    assert.equal(t.clipboard.landed.length, 1);
+  });
+});
+
+describe('ui.createTray: another tab or window may change the clipboard (correctness 10)', () => {
+  it('a hidden tab lets go of the clipboard and pauses: a paste after the user comes back loads nothing', async () => {
+    const t = setup();
+    await t.click(2);
+    assert.deepEqual(t.states(), ['idle', 'clip', 'idle', 'idle', 'idle']);
+    t.page.visibility = 'hidden';
+    t.doc.dispatch('visibilitychange');
+    assert.deepEqual(t.states(), ['idle', 'done', 'idle', 'idle', 'idle'], 'screenshot 2 shows as copied');
+    assert.equal(t.names()[1], 'Screenshot 2 copied');
+    assert.deepEqual(t.lastStatus(), { kind: 'next', level: 'info', text: 'Click 1 to copy the next one.' });
+    // Another tab wrote the clipboard; the user comes back and pastes an image of their own.
+    t.page.visibility = 'visible';
+    t.doc.dispatch('visibilitychange');
+    t.paste();
+    t.timers.advance(1000);
+    await flush();
+    assert.equal(t.clipboard.writes.length, 1, 'nothing was written after the paste');
+    assert.equal(t.tray.state().clip, null);
+    // A click goes on as always.
+    await t.click(3);
+    t.paste();
+    t.timers.advance(250);
+    await flush();
+    assert.deepEqual(t.states(), ['idle', 'done', 'done', 'clip', 'idle']);
+  });
+
+  it('a hide while the next write waits after a paste: that write does not happen', async () => {
+    const t = setup();
+    await t.click(1);
+    t.paste();
+    t.page.visibility = 'hidden';
+    t.doc.dispatch('visibilitychange');
+    t.timers.advance(1000);
+    await flush();
+    assert.equal(t.clipboard.writes.length, 1);
+    assert.equal(t.tray.state().paused, true);
+  });
+
+  it('the focus leaving for another window lets go too; a frame of the page that takes the focus does not', async () => {
+    const t = setup();
+    await t.click(1);
+    // A frame of this page takes the focus: the window blurs, the document keeps the focus.
+    t.win.dispatch('blur');
+    t.timers.advance(0);
+    assert.equal(t.tray.state().clip, 0);
+    // Another window takes it.
+    t.page.focused = false;
+    t.win.dispatch('blur');
+    t.timers.advance(0);
+    assert.equal(t.tray.state().clip, null);
+    assert.equal(t.tray.state().paused, true);
+  });
+
+  it('a write that lands while the tab is hidden is let go at once', async () => {
+    /** @type {(reply: unknown) => void} */
+    let answer = () => {};
+    const t = setup({
+      replies: {
+        [MSG.PAGE_GET_TILE]: () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      },
+    });
+    t.chip(1).dispatch('click');
+    t.page.visibility = 'hidden';
+    t.doc.dispatch('visibilitychange');
+    answer({ ok: true, pngBase64: pngOf(0) });
+    await flush();
+    await flush();
+    assert.equal(t.tray.state().clip, null);
+    assert.equal(t.chip(1).dataset['state'], 'done');
+  });
+
+  it('a card that closes leaves no timer of its blur behind', () => {
+    const t = setup();
+    t.win.dispatch('blur');
+    t.tray.stop();
+    t.card.destroy();
+    t.timers.advance(10);
+    assert.equal(t.consoleErrors.length, 0);
+  });
+});
+
+describe('ui.createTray: the end of a capture that a button found (correctness 2, 11)', () => {
+  it('end() turns the numbers off for a "gone" code, and says why with the key', async () => {
+    const t = setup({ place: 'shelf' });
+    assert.equal(t.tray.end('E_INTERNAL'), false);
+    assert.ok(t.chips().every((c) => !c.disabled));
+    assert.equal(t.tray.end(ERR.SESSION_NOT_FOUND), true);
+    assert.ok(t.chips().every((c) => c.disabled));
+    assert.deepEqual(t.lastStatus(), {
+      kind: 'gone',
+      level: 'error',
+      text: 'This capture has ended. Capture again with Alt+Shift+S.',
+    });
+  });
+});
+
 
 describe('ui.createTray: the copy that finish made (the toast)', () => {
   it('while that copy is under way, chip 1 is loading and no chip takes a click', async () => {

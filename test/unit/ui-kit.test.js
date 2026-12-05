@@ -196,6 +196,16 @@ describe('ui-kit.js: card host', () => {
     card.destroy();
   });
 
+  it('writes every colour and curve into the sheet: a custom property that a page registers changes nothing', () => {
+    const t = setup({ files: [], popover: false });
+    const card = t.ui.createCardHost('.extra { color: var(--error); border-color: var(--accent); }');
+    const text = /** @type {any} */ (card.shadow).adoptedStyleSheets[0].text;
+    assert.equal(/var\(/.test(text), false, 'no var() is left for the browser to look up');
+    assert.match(text, /\.extra \{ color: #FF9C94; border-color: #FFB224; \}/);
+    assert.equal(/var\(/.test(t.ui.BASE_CSS), false);
+    card.destroy();
+  });
+
   it('shows the host as a manual popover, and inside an open modal dialog', () => {
     const t = setup();
     const dialog = new FakeElement('dialog');
@@ -777,28 +787,31 @@ describe('ui-kit.js: goneReason, the words for a capture that is gone', () => {
   it('expired: "This capture has expired. Capture again with Alt+Shift+S.", in both cards', () => {
     const { ui } = setup();
     const text = 'This capture has expired. Capture again with Alt+Shift+S.';
-    assert.equal(ui.goneReason(config(), ERR.CAPTURE_EXPIRED, 'whatever the worker says', 'toast'), text);
-    assert.equal(ui.goneReason(config(), ERR.CAPTURE_EXPIRED, '', 'shelf'), text);
+    assert.equal(ui.goneReason(config(), ERR.CAPTURE_EXPIRED, 'toast'), text);
+    assert.equal(ui.goneReason(config(), ERR.CAPTURE_EXPIRED, 'shelf'), text);
   });
 
-  it('replaced: "A newer capture replaced this one.", and the card of another tab adds its key', () => {
+  it('replaced: "A newer capture replaced this one.", with the key that pastes the newer one', () => {
     const { ui } = setup();
-    assert.equal(ui.goneReason(config(), ERR.CAPTURE_REPLACED, 'x', 'toast'), 'A newer capture replaced this one.');
     assert.equal(
-      ui.goneReason(config(), ERR.CAPTURE_REPLACED, 'x', 'shelf'),
+      ui.goneReason(config(), ERR.CAPTURE_REPLACED, 'toast'),
+      'A newer capture replaced this one. Press Alt+Shift+V to paste it.',
+    );
+    assert.equal(
+      ui.goneReason(config(), ERR.CAPTURE_REPLACED, 'shelf'),
       'A newer capture replaced this one. Press Alt+Shift+V again.',
     );
   });
 
-  it('not known to the worker: its message with the real keys, or words that claim no cause without one', () => {
+  it('not known to the worker any more, after the card showed it: it has ended, capture again (never "Nothing to paste yet")', () => {
     const { ui } = setup();
     const mine = config({ shortcuts: { start: 'Ctrl+Shift+1', insert: 'Ctrl+Shift+2' } });
     assert.equal(
-      ui.goneReason(mine, ERR.SESSION_NOT_FOUND, 'This capture has expired here. Press Alt+Shift+V again.', 'shelf'),
-      'This capture has expired here. Press Ctrl+Shift+2 again.',
+      ui.goneReason(mine, ERR.SESSION_NOT_FOUND, 'shelf'),
+      'This capture has ended. Capture again with Ctrl+Shift+1.',
     );
     assert.equal(
-      ui.goneReason(mine, ERR.SESSION_NOT_FOUND, '', 'toast'),
+      ui.goneReason(mine, ERR.SESSION_NOT_FOUND, 'toast'),
       'This capture has ended. Capture again with Ctrl+Shift+1.',
     );
   });
@@ -806,24 +819,24 @@ describe('ui-kit.js: goneReason, the words for a capture that is gone', () => {
   it('any other code is not "gone": an empty string', () => {
     const { ui } = setup();
     for (const code of [ERR.SESSION_TOO_LARGE, ERR.BAD_MESSAGE, ERR.INTERNAL, 'E_UNREACHABLE', '']) {
-      assert.equal(ui.goneReason(config(), code, 'a message', 'shelf'), '', code);
+      assert.equal(ui.goneReason(config(), code, 'shelf'), '', code);
     }
   });
 
   it('a config without the table of codes (an older worker) still knows the two new codes', () => {
     const { ui } = setup();
     const old = /** @type {any} */ ({ ...CONFIG, err: {} });
-    assert.equal(ui.goneReason(old, 'E_CAPTURE_REPLACED', '', 'toast'), 'A newer capture replaced this one.');
-    assert.ok(ui.goneReason(old, 'E_CAPTURE_EXPIRED', '', 'toast').startsWith('This capture has expired.'));
-    assert.ok(ui.goneReason(undefined, 'E_SESSION_NOT_FOUND', '', 'toast').startsWith('This capture has ended.'));
+    assert.ok(ui.goneReason(old, 'E_CAPTURE_REPLACED', 'toast').startsWith('A newer capture replaced this one.'));
+    assert.ok(ui.goneReason(old, 'E_CAPTURE_EXPIRED', 'toast').startsWith('This capture has expired.'));
+    assert.ok(ui.goneReason(undefined, 'E_SESSION_NOT_FOUND', 'toast').startsWith('This capture has ended.'));
   });
 
   it('the texts never use the words of version 1', () => {
     const { ui } = setup();
     const noKey = config({ shortcuts: { start: '', insert: '' } });
     const all = [
-      ui.goneReason(noKey, ERR.CAPTURE_EXPIRED, '', 'shelf'),
-      ui.goneReason(noKey, ERR.CAPTURE_REPLACED, '', 'shelf'),
+      ui.goneReason(noKey, ERR.CAPTURE_EXPIRED, 'shelf'),
+      ui.goneReason(noKey, ERR.CAPTURE_REPLACED, 'shelf'),
       ui.withKeys(noKey, 'A newer capture exists. Press Alt+Shift+V again.'),
       ui.withKeys(noKey, 'Nothing to paste yet. Press Alt+Shift+S to spool a page.'),
     ];

@@ -29,7 +29,15 @@
  * Rules: the toast never takes the focus. The thumbnail is drawn on a <canvas> from the bytes (no
  * <img>, no blob URL: the CSP of the page cannot block it). Every listener acts only on trusted
  * events. The text of the capture (folder, errors) is set with `textContent` only. The toast has
- * no guard against a cover: it only offers the capture that this same page just made.
+ * no guard against a cover and does not check its own size (a page can shrink it with a CSS
+ * `zoom`, see watchVisibility in shelf.js): it only offers the capture that this same page just
+ * made, and the page already shows that content. Its stylesheet shares the hardening of the card
+ * (BASE_CSS: no custom property at run time, `direction` and `zoom` reset on the host).
+ *
+ * A capture that a button finds gone (expired, replaced, not known any more) reads as ended, with
+ * the key that leads on, and turns off what needs it: the numbers, Copy full image, Save, Open and
+ * Desktop app. "The full image is too large for most chats" shows only after a press on Copy full
+ * image: copying the AI screenshots is the main way.
  */
 (() => {
   'use strict';
@@ -75,6 +83,13 @@
   const STACK_THUMB_WIDTH = 30;
   const STACK_THUMB_MAX_HEIGHT = 60;
   const MAX_TEXT_LENGTH = 200;
+  /**
+   * The warning of the worker that the full image is too large for most chats. Copying the AI
+   * screenshots is the main way, so the line shows only when the user asks for the full image.
+   */
+  const FULL_TOO_LARGE = /^The full image is too large/;
+  /** The warning about the number of images in one message: the tray of a long toast says it. */
+  const MANY_IMAGES = /^This capture has [\d,]+ screenshots\. Most AI chats take/;
 
   // A long toast with many numbers stays inside the window: the numbers scroll after five rows,
   // and the card scrolls when the window is lower than the card.
@@ -122,7 +137,7 @@
 .root[data-timing] .bar { display: block; }
 .bar span {
   display: block; height: 2px; background: var(--key); transform-origin: 0 50%;
-  animation: drain var(--hide, 6s) linear forwards; animation-play-state: running;
+  animation: drain 6s linear forwards; animation-play-state: running;
 }
 .root[data-paused] .bar span { animation-play-state: paused; }
 @keyframes drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
@@ -254,7 +269,18 @@
     const widthPx = safeCount(summary.widthPx);
     const heightPx = safeCount(summary.heightPx);
     const size = ui.sizeText(widthPx, heightPx);
-    const warning = Array.isArray(summary.warnings) ? safeText(summary.warnings[0], 140) : '';
+    const warnings = Array.isArray(summary.warnings)
+      ? summary.warnings.map((line) => safeText(line, 140)).filter((line) => line !== '')
+      : [];
+    /** The standing warning: the first that is not about the full image or the tray's limit. */
+    const warning =
+      warnings.find((line) => !FULL_TOO_LARGE.test(line) && !(long && MANY_IMAGES.test(line))) ?? '';
+    /** Shown after a press on "Copy full image" only. */
+    const fullWarning = warnings.find((line) => FULL_TOO_LARGE.test(line)) ?? '';
+    /** The user asked for the full image. */
+    let fullAsked = false;
+    /** The words for a capture that is gone (a short toast; a long one has them from the tray). */
+    let ended = '';
     // The full image can be copied when there is one and the browser can decode it in this tab.
     const canCopyFull =
       safeCount(summary.fullBytes) > 0 &&
@@ -377,8 +403,11 @@
         onStatus: (status) => {
           // A new line of the tray takes the place of what an earlier action left. What is on
           // the clipboard is in the title, so that line shows only when it carries a warning.
+          // The finished line is the title.
           const quiet =
-            status.kind === 'clear' || (status.kind === 'clip' && status.level !== 'error');
+            status.kind === 'clear' ||
+            (status.kind === 'clip' && status.level !== 'error') ||
+            (status.kind === 'pasted' && status.text !== '' && status.text === tray?.finished());
           trayStatus = quiet ? null : status;
           actionMessage = '';
           if (built) render();
@@ -431,7 +460,10 @@
 
     const bar = ui.el('div', 'bar');
     bar.setAttribute('aria-hidden', 'true');
-    bar.append(ui.el('span'));
+    // The length of the countdown is set on this element itself, not through a custom property:
+    // a page can register a custom property for the whole document and so change its value.
+    const drain = ui.el('span');
+    bar.append(drain);
     surface.append(bar);
     root.append(surface);
 
@@ -480,7 +512,7 @@
       if (started || closed) return;
       started = true;
       if (long) return; // It stays until the user closes it.
-      root.style.setProperty('--hide', `${remaining}ms`);
+      drain.style.animationDuration = `${remaining}ms`;
       root.dataset.timing = '';
       if (holds.size > 0) {
         paused = true;
@@ -516,6 +548,7 @@
     // ---- Texts -------------------------------------------------------------------------------
     /** The title of a short toast. */
     function shortTitle() {
+      if (ended) return 'This capture is gone';
       if (state === 'pending') return 'Copying…';
       if (state === 'copied') return 'Copied';
       if (state === 'failed') return 'Not copied';
@@ -537,7 +570,7 @@
         return `Screenshot ${ui.num(s.clip + 1)} of ${count} is on your clipboard`;
       }
       if (s.clip === 'full') return 'The full image is on your clipboard';
-      if (s.done === tiles) return `All ${count} screenshots are done`;
+      if (s.done === tiles) return t.finished();
       if (state === 'failed' && !s.touched) return 'Not copied';
       return `${count} screenshots ready`;
     }
@@ -573,7 +606,8 @@
     function render() {
       if (closed) return;
       const s = tray?.state() ?? null;
-      const failedNow = s ? s.gone || (state === 'failed' && !s.touched) : state === 'failed';
+      const gone = s ? s.gone : ended !== '';
+      const failedNow = s ? s.gone || (state === 'failed' && !s.touched) : state === 'failed' || gone;
       const busy = s ? s.loading !== null : state === 'pending';
       if (tray) renderHint(tray);
       titleText.data = tray ? longTitle(tray) : shortTitle();
@@ -603,42 +637,62 @@
       /** @type {string[]} */
       const lines = [];
       if (trayStatus) lines.push(trayStatus.text);
+      else if (ended) lines.push(ended);
       else if (state === 'failed' && !s?.touched) {
         lines.push(detail || (long ? 'Click 1 to try again.' : 'Use Open to copy it.'));
       }
       if (saveNote) lines.push(saveNote);
       if (actionMessage) lines.push(actionMessage);
       if (warning) lines.push(warning);
+      if (fullAsked && fullWarning && !gone) lines.push(fullWarning);
       const extra = lines.join(' ');
       note.style.display = extra ? 'block' : 'none';
       note.textContent = extra;
       const trouble =
         failedNow || saveFailed || actionMessage !== '' || trayStatus?.level === 'error';
-      const news = trayStatus !== null && saveNote === '' && warning === '';
+      const news =
+        trayStatus !== null && saveNote === '' && warning === '' && !(fullAsked && fullWarning);
       note.dataset.level = trouble ? 'error' : news ? 'info' : 'warn';
 
       // Buttons.
       const showSave = !save.saved || savedHere;
       saveButton.style.display = showSave ? 'inline-flex' : 'none';
       saveLabel.data = saving ? 'Saving…' : savedHere ? 'Saved' : 'Save';
-      saveButton.disabled = savedHere;
+      saveButton.disabled = savedHere || gone;
       const blocked = trayStatus?.kind === 'blocked';
       saveButton.className = problem && !blocked ? 'btn primary' : 'btn';
       // The page blocks the clipboard: the capture page is the way, so Open stands out.
       openButton.className = blocked ? 'btn primary' : 'btn';
+      openButton.disabled = gone;
       revealButton.style.display = save.inDownloads ? 'inline-flex' : 'none';
-      pasteHint.style.display = state === 'copied' ? 'flex' : 'none';
+      pasteHint.style.display = state === 'copied' && !gone ? 'flex' : 'none';
       if (fullButton && s) {
         fullButton.disabled = s.gone;
         fullLabel.data =
           s.full === 'loading' ? 'Copying…' : s.full === 'clip' ? 'Full image copied' : 'Copy full image';
       }
-      if (windowButton && s) windowButton.disabled = s.gone;
+      if (windowButton) windowButton.disabled = gone;
     }
 
     // ---- Actions -----------------------------------------------------------------------------
     /** True while a request of a button waits for its answer. */
     let acting = false;
+
+    /**
+     * A button got an error reply. When its code says that the capture is gone (expired,
+     * replaced, ended), the toast says so with the way forward and turns off what needs the
+     * capture: the numbers, Copy full image, Save, Open and Desktop app. "Show in folder" stays:
+     * the saved files are still there.
+     * @param {string} code
+     * @returns {boolean}  The capture is gone.
+     */
+    function endWith(code) {
+      if (tray) return tray.end(code);
+      const words = ui.goneReason(config, code, 'toast');
+      if (!words) return false;
+      ended = words;
+      return true;
+    }
 
     /**
      * Sends the request of a button and waits for the answer. The note says why when it did not
@@ -660,7 +714,8 @@
           else render();
           return;
         }
-        actionMessage = safeText(reply.message, 140);
+        if (endWith(reply.code)) actionMessage = '';
+        else actionMessage = safeText(reply.message, 140);
         render();
       });
     }
@@ -681,8 +736,12 @@
         saving = false;
         if (closed) return;
         if (!reply.ok) {
-          saveNote = safeText(reply.message, 140) || 'Not saved. Try again.';
-          saveFailed = true;
+          if (endWith(reply.code)) {
+            saveNote = '';
+          } else {
+            saveNote = safeText(reply.message, 140) || 'Not saved. Try again.';
+            saveFailed = true;
+          }
         } else {
           const result = readSave(reply.data['save']);
           if (result.saved) {
@@ -699,7 +758,7 @@
         }
         // The answer is new: a short toast gives the time to read it.
         remaining = AUTO_HIDE_MS;
-        if (started && !long) root.style.setProperty('--hide', `${remaining}ms`);
+        if (started && !long) drain.style.animationDuration = `${remaining}ms`;
         render();
         hold('save', false);
       });
@@ -721,7 +780,13 @@
     card.listen(openButton, 'click', () => act('PAGE_OPEN_RESULT', !long));
     card.listen(revealButton, 'click', reveal);
     if (windowButton) card.listen(windowButton, 'click', () => act('PAGE_OPEN_WINDOW', false));
-    if (fullButton) card.listen(fullButton, 'click', () => tray?.copy('full'));
+    if (fullButton) {
+      card.listen(fullButton, 'click', () => {
+        fullAsked = true;
+        tray?.copy('full');
+        render();
+      });
+    }
 
     // Hover, focus and a tab that is not shown hold the countdown. A press does not take the
     // focus from the page.

@@ -131,6 +131,8 @@ export interface TrayState {
   next: number;
   /** Chips that are done. */
   done: number;
+  /** Chips whose paste the tray saw. */
+  pasted: number;
   /** The state of the full image, for the button of the card. */
   full: 'idle' | 'loading' | 'clip' | 'failed';
   /** The capture expired or was replaced. */
@@ -156,6 +158,8 @@ export interface TrayOptions {
   fallback(item: TrayItem): Promise<Reply>;
   /** False while a click on the card must not be acted on. Missing: always ready. */
   ready?: () => boolean;
+  /** A number was pressed, before the tray acts on it. `keyboard`: with Enter or Space. */
+  onPress?: (keyboard: boolean) => void;
   /** Paste-to-advance at the start. */
   advance?: boolean;
   onStatus(status: TrayStatus): void;
@@ -167,14 +171,24 @@ export interface TrayOptions {
 export interface Tray {
   /** The chips (and the note about the limit of one message). */
   readonly element: HTMLElement;
-  /** Copies an item. 'click': in a trusted click. 'first': the first screenshot, without one. */
-  copy(item: TrayItem, how?: 'click' | 'first'): void;
+  /**
+   * Copies an item, for a trusted click of the user. Nothing of the tray writes by itself before
+   * the first such click (or before `adopt`).
+   */
+  copy(item: TrayItem): void;
   /** Another writer (the agent, at finish) put this screenshot on the clipboard. */
   adopt(index: number): void;
   /** The state of the copy that another writer makes of screenshot 1. */
   setExternal(state: 'pending' | 'failed' | 'idle', reason?: string): void;
-  /** Says which number to click first. */
-  prompt(): void;
+  /** Says which number to click first ("Click 1 to start."), and makes it stand out. */
+  prompt(hint?: string): void;
+  /**
+   * A button of the card got an error reply. When its code says that the capture is gone, the
+   * tray turns every number off and says why (true); else nothing changes (false).
+   */
+  end(code: string): boolean;
+  /** "All 5 screenshots pasted." / "All 5 screenshots copied." when every number is done, else ''. */
+  finished(): string;
   setAdvance(on: boolean): void;
   state(): TrayState;
   /** The card closes: no timer and no write stays. */
@@ -210,6 +224,10 @@ export interface UiKit {
   pageHidden(): boolean;
   /** True when the document has the focus. */
   pageFocused(): boolean;
+  /** True when the focus of the page is in a frame (also inside an open shadow root), not on `own`. */
+  focusInFrame(own: Element): boolean;
+  /** Gives the focus back to an element of the page, without scrolling. Never throws. */
+  focusPage(element: Element): void;
   drawPng(canvas: HTMLCanvasElement, base64: string): Promise<boolean>;
   /** True when width x height x 4 bytes is more than `maxBytes` (too large to copy). */
   exceedsClipboard(widthPx: number, heightPx: number, maxBytes: number): boolean;
@@ -225,15 +243,10 @@ export interface UiKit {
   /** Puts the real keys into a text that names the default keys. */
   withKeys(config: PageConfig | undefined, text: string): string;
   /**
-   * The words of a card for an error reply that says the capture is gone (expired, replaced, not
-   * known). '' for any other code.
+   * The words of a card that showed a capture, for an error reply that says the capture is gone
+   * (expired, replaced, not known any more), with the way forward. '' for any other code.
    */
-  goneReason(
-    config: PageConfig | undefined,
-    code: string,
-    message: string,
-    place: 'toast' | 'shelf',
-  ): string;
+  goneReason(config: PageConfig | undefined, code: string, place: 'toast' | 'shelf'): string;
   /** Closes every card, also the cards of an earlier injection. Never throws. */
   dismissCards(): void;
   createCardHost(css: string, options?: { onOrphan?: () => void; onDismiss?: () => void }): CardHost;
