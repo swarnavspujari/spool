@@ -381,6 +381,31 @@ function click(t, at, target = t.find('shield')) {
 // Input while the overlay is hidden for a capture
 // ---------------------------------------------------------------------------------------------
 
+describe('overlay: the host and the sheet', () => {
+  it('writes every colour and curve into the sheet: a custom property that a page registers changes nothing', () => {
+    const t = setup();
+    assert.equal(/var\(/.test(t.css), false, 'no var() is left for the browser to look up');
+    assert.equal(/--[a-z]/.test(t.css), false, 'no custom property is declared either');
+    assert.match(t.css, /background: #1C1D20; border: 1px solid #2A2C30;/);
+    assert.match(t.css, /transition: opacity 83ms cubic-bezier\(0, 0, 0, 1\);/);
+  });
+
+  it('resets direction and zoom on the host, and direction on the root', () => {
+    const t = setup();
+    const rule = (/** @type {string} */ selector) => {
+      const found = new RegExp(`${selector.replace(/[.\\[\]:]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(t.css);
+      assert.ok(found, `no rule for ${selector}`);
+      return found[1] ?? '';
+    };
+    const host = rule(':host');
+    assert.match(host, /all:\s*initial\s*!important/);
+    assert.match(host, /zoom:\s*1\s*!important/);
+    assert.match(host, /direction:\s*ltr\s*!important/);
+    assert.match(host, /unicode-bidi:\s*isolate\s*!important/);
+    assert.match(rule('.root'), /direction:\s*ltr;\s*unicode-bidi:\s*isolate;/);
+  });
+});
+
 describe('overlay: a click or the wheel while hidden for a capture', () => {
   it('has a layer that paints nothing and takes input only while hidden', () => {
     const t = setup();

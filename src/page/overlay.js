@@ -171,9 +171,46 @@
     "system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', " +
     "Roboto, 'Helvetica Neue', Arial, sans-serif";
 
+  /**
+   * The colours and curves of the overlay (the same values as TOKENS in ui-kit.js). The stylesheet
+   * names them as `var(--name)`, and `resolveTokens` writes the values in before the sheet is made:
+   * the overlay uses NO custom property at run time. A page can register a custom property for the
+   * whole document (`@property`, `CSS.registerProperty`), shadow trees included, with a syntax that
+   * makes a value of ours invalid, and the control bar would turn transparent or unreadable. A
+   * value that is written in cannot be changed that way.
+   */
+  const TOKENS = Object.freeze({
+    in: 'cubic-bezier(0, 0, 0, 1)',
+    out: 'cubic-bezier(1, 0, 1, 1)',
+    graphite: '#1C1D20',
+    line: '#2A2C30',
+    text: '#EDEEF0',
+    muted: '#A1A4AA',
+    key: '#6E7178',
+    accent: '#FFB224',
+    'accent-text': '#FFC453',
+    'on-accent': '#1B1C1E',
+    error: '#FF9C94',
+  });
+
+  /**
+   * Writes the value of every `var(--name)` of `TOKENS` into a stylesheet text.
+   * @param {string} css
+   * @returns {string}
+   */
+  function resolveTokens(css) {
+    return css.replace(/var\(--([a-z-]+)\)/g, (whole, /** @type {string} */ name) =>
+      Object.hasOwn(TOKENS, name) ? TOKENS[/** @type {keyof typeof TOKENS} */ (name)] : whole,
+    );
+  }
+
   // Motion: Fluent timing (83, 167, 250 ms), nothing longer. Enter decelerates, exit accelerates.
   // With reduced motion only opacity changes.
-  const CSS = `
+  //
+  // The host resets what an ancestor could pass into it. `all: initial` resets every property but
+  // `direction` and `unicode-bidi`, so these two are set as well. An inherited CSS `zoom` cannot be
+  // undone here: the zoom of the host multiplies the zoom of its ancestors.
+  const CSS = resolveTokens(`
 :host {
   all: initial !important;
   position: fixed !important;
@@ -181,21 +218,14 @@
   z-index: 2147483647 !important;
   display: block !important;
   pointer-events: none !important;
+  zoom: 1 !important;
+  direction: ltr !important;
+  unicode-bidi: isolate !important;
 }
 *, *::before, *::after { box-sizing: border-box; }
 
 .root {
-  --in: cubic-bezier(0, 0, 0, 1);
-  --out: cubic-bezier(1, 0, 1, 1);
-  --graphite: #1C1D20;
-  --line: #2A2C30;
-  --text: #EDEEF0;
-  --muted: #A1A4AA;
-  --key: #6E7178;
-  --accent: #FFB224;
-  --accent-text: #FFC453;
-  --on-accent: #1B1C1E;
-  --error: #FF9C94;
+  direction: ltr; unicode-bidi: isolate;
   position: absolute; inset: 0; display: none; overflow: hidden;
   pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none;
   font: 400 14px/20px ${FONT}; letter-spacing: normal; text-transform: none; color: var(--text);
@@ -445,7 +475,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   .fill, .tick, .knob::before { background: Highlight; box-shadow: none; }
   button:focus-visible, .done:focus { outline: 2px solid Highlight; box-shadow: none; }
 }
-`;
+`);
 
   /**
    * Mouse and pointer events that the page must not see while the overlay is up.
