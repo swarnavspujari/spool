@@ -45,8 +45,9 @@ copy keeps this URL.
    the API fails), makes a session ID (a random UUID), and builds the `PageConfig` (with
    `shortcuts: { start, insert }`). It injects into the top frame, isolated world:
    a. `func` that returns `true` when `globalThis.__spool.agent?.isActive()` is true. It then
-      leaves `config` unchanged, and SW stops here: the running session keeps its own config.
-      Otherwise it sets `globalThis.__spool.config = PageConfig` and returns `false`.
+      leaves `config` unchanged, and SW stops here: the running session keeps its own config (it
+      handles its own keys, so the button says nothing). Otherwise it sets
+      `globalThis.__spool.config = PageConfig` and returns `false`.
    b. `files: PATHS.pageScripts` (each file is an IIFE and is safe to inject twice),
    c. `func` that calls `globalThis.__spool.agent.start()`. It returns `false` when no agent
       is registered (SW shows the `!` badge). `start()` does nothing for a malformed config.
@@ -76,10 +77,11 @@ copy keeps this URL.
    Offscreen crops, checks the seam and the limits (section 4), stores the slice, and replies with
    `IntakeResult`. SW gives the agent only the part that it uses, `PageIntake`.
 8. Done → agent sends `page/finish`. SW needs the offscreen document and sends
-   `offscreen/finalize` with the save settings (section 7.9). The offscreen document finishes the
-   session, builds the tiles, the thumbnail and the full PNG, frees the slices, keeps the outputs as
-   the last capture and saves the files. SW replies `{ summary }` (a `FinishSummary`). **No result
-   tab opens.**
+   `offscreen/finalize` with `autoSave` and the save settings (section 7.9). The offscreen document
+   finishes the session, builds the tiles, the thumbnail and the full PNG, frees the slices and keeps
+   the outputs as the last capture. It writes files **only when `autoSave` is on** (off by default:
+   `summary.save` is then "Not saved", 7.3). SW replies `{ summary }` (a `FinishSummary`). **No
+   result tab opens.**
    - When SW replies with an error, the agent keeps the session open: it shows the message, and
      Done and Cancel stay available. The session is finished in the store, so Done can be tried
      again (`offscreen/finalize` builds again).
@@ -87,26 +89,40 @@ copy keeps this URL.
    - When the agent has stored no frame, Done sends nothing. The agent stays open and shows
      "Nothing was captured yet. Scroll once, or Cancel." (error level, so the finish button goes
      back to its label). Cancel closes it and sends `page/cancel`.
-9. The user can open the result page from the toast (`page/open-result`: SW checks that the last
-   capture is the capture of this session and this tab, then opens `result.html#<sessionId>`). The
-   result page reads the outputs of the last capture (`offscreen/last-info`, `offscreen/last-get`).
-   Reading does not drop them. When the offscreen store is empty **and** no last capture is kept,
-   the offscreen document sends `sw/offscreen-idle`; SW then pings the document and closes it if it
-   has 0 sessions and no last capture (`closeIfIdle`: ping and close run under the same lock that
-   creates the document).
+9. From the toast the user can open the capture page (`page/open-result`: a tab next to the
+   sender; `page/open-window`: a small window) and save (`page/save`). SW first checks that the last
+   capture is the capture of this session, tab and document (7.4). The capture page reads the
+   outputs of the last capture (`offscreen/last-info`, `offscreen/last-get`) and saves them
+   (`offscreen/last-save`). Reading does not drop them. When the offscreen store is empty **and**
+   no last capture is kept, the offscreen document sends `sw/offscreen-idle`; SW then pings the
+   document and closes it if it has 0 sessions and no last capture (`closeIfIdle`: ping and close
+   run under the same lock that creates the document).
 10. Cancel → agent sends `page/cancel`, restores the page. SW sends `offscreen/session-drop` with
-    the tab of the sender. The offscreen document drops the session only when it is unfinished
-    and belongs to that tab. When no session is left, SW calls `closeIfIdle`.
+    the tab and the document of the sender. The offscreen document drops the session only when it
+    is unfinished and belongs to that tab and document. When no session is left, SW calls
+    `closeIfIdle`.
 11. The page unloads (`pagehide`) → the agent restores the page and sends `page/cancel` on a
     best-effort basis. It does not send it while it finishes (the result page needs the session).
+    A page that the tab loads next is another document: it cannot use the session, the last
+    capture or a shelf token of the page before (`documentId`, section 3).
 12. A tab closes (`tabs.onRemoved`) → SW sends `offscreen/drop-tab`: the offscreen document drops
     the unfinished sessions of the tab and ends its shelf tokens. The handler does nothing when no
     offscreen document exists. It never creates one. There is no listener for a page load:
     Chrome has no filter for `tabs.onUpdated`, so it would wake the worker on every status change
-    of every tab. A page that unloads makes the agent send `page/cancel` (step 11), and the idle
-    timer of the session store drops a session whose page died without it.
-13. Command `insert-capture` → SW opens the shelf in the active tab (section 7.1, step 5): the same
-    injection as step 3, with `config.mode = 'shelf'` and a new `config.shelfToken`.
+    of every tab. A page that unloads makes the agent send `page/cancel` (step 11), the idle timer
+    of the session store drops a session whose page died without it, and the document binding
+    keeps the next page of the tab out.
+13. Command `insert-capture` → SW opens the shelf in the active tab (section 7.1, step 5, and 7.8):
+    a. `func` (`probeAgent`) that changes nothing and returns whether a capture agent is active.
+       Active → badge `!` with the title "Finish or cancel the capture in this tab first.", and
+       nothing else happens. The result names the `documentId` of the top frame; without one the
+       start fails (badge, `MSG_INJECT_FAILED`).
+    b. A new token (`crypto.randomUUID()`) is registered with `offscreen/shelf-grant` for the tab and
+       that document (only when an offscreen document exists). A failure stops the start (badge).
+    c. The config of step 3a with `config.mode = 'shelf'` and `config.shelfToken`. When its result
+       names another document (the tab went to another page meanwhile), the start fails (badge);
+       when an agent became active, the badge of step 13a.
+    d. Steps 3b and 3c.
 
 ## 3. Messages
 
@@ -121,25 +137,28 @@ Senders use `chrome.runtime.sendMessage`. Listeners use `sendResponse` and retur
 |---|---|---|---|
 | `page/session-open` | content → SW | `sessionId, title` | `{}` |
 | `page/capture-frame` | content → SW | `sessionId, meta: FrameMeta` | `{ intake: PageIntake }` |
+| `page/drop-frame` | content → SW | `sessionId, index` | `{ dropped: boolean }` |
 | `page/finish` | content → SW | `sessionId` | `{ summary: FinishSummary }` |
 | `page/cancel` | content → SW | `sessionId` | `{}` |
-| `page/get-clipboard`, `page/clipboard-fallback`, `page/get-tile`, `page/open-result`, `page/open-options`, `page/show-in-folder`, `page/shelf-info`, `page/shelf-get` | content → SW | section 7.4 | section 7.4 |
+| `page/get-clipboard`, `page/clipboard-fallback`, `page/get-tile`, `page/open-result`, `page/open-window`, `page/save`, `page/open-options`, `page/show-in-folder`, `page/shelf-info`, `page/shelf-get`, `page/shelf-open`, `page/shelf-clipboard-fallback` | content → SW | section 7.4 | section 7.4 |
 | `sw/offscreen-idle` | offscreen → SW | none | `{}` |
 | `sw/download` | offscreen → SW | `files: [{ path, url }]` | `{ saved, rejected, interrupted }` |
-| `offscreen/session-open` | worker → offscreen | `sessionId, tabId, title, host, tileTier, tileDetail` | `{}` |
-| `offscreen/add-frame` | worker → offscreen | `sessionId, tabId, dataUrl, meta` | `{ intake: IntakeResult }` |
-| `offscreen/session-drop` | worker → offscreen | `sessionId, tabId` | `{ remaining: number }` |
+| `offscreen/session-open` | worker → offscreen | `sessionId, tabId, title, host, tileTier, tileDetail, documentId` | `{}` |
+| `offscreen/add-frame` | worker → offscreen | `sessionId, tabId, dataUrl, meta, documentId` | `{ intake: IntakeResult }` |
+| `offscreen/drop-frame` | worker → offscreen | `sessionId, tabId, index, documentId` | `{ dropped: boolean }` |
+| `offscreen/session-drop` | worker → offscreen | `sessionId, tabId, documentId` | `{ remaining: number }` |
 | `offscreen/drop-tab` | worker → offscreen | `tabId` | `{ remaining: number }` |
 | `offscreen/ping` | worker → offscreen | none | `{ sessions: number, lastCapture: boolean }` |
-| `offscreen/finalize`, `offscreen/output-info`, `offscreen/get-output`, `offscreen/shelf-grant`, `offscreen/shelf-info`, `offscreen/shelf-get` | worker → offscreen | section 7.4 | section 7.4 |
-| `offscreen/last-info`, `offscreen/last-get` | result → offscreen | section 7.4 | section 7.4 |
-| `page/save`, `page/open-window`, `page/shelf-open`, `page/shelf-clipboard-fallback`, `page/drop-frame` | content → SW | section 8 | section 8 |
-| `offscreen/save-output`, `offscreen/drop-frame` | worker → offscreen | section 8 | section 8 |
-| `offscreen/last-save` | result → offscreen | section 8 | section 8 |
+| `offscreen/finalize`, `offscreen/output-info`, `offscreen/get-output`, `offscreen/save-output`, `offscreen/shelf-grant`, `offscreen/shelf-info`, `offscreen/shelf-get` | worker → offscreen | section 7.4 | section 7.4 |
+| `offscreen/last-info`, `offscreen/last-get`, `offscreen/last-save` | result → offscreen | section 7.4 | section 7.4 |
 
 Rules:
-- The SW derives `tabId` and `windowId` from `sender.tab`, never from message fields. A message
-  from a content script is valid only from the top frame of a tab (`frameId === 0`).
+- The SW derives `tabId` and `windowId` from `sender.tab`, and the document of the page from
+  `sender.documentId`, never from message fields. A message from a content script is valid only
+  from the top frame of a tab (`frameId === 0`). A page message that reaches a session, the last
+  capture or a shelf token needs a `documentId` (32 hexadecimal digits, `isDocumentId`); a sender
+  without one gets `E_FORBIDDEN_SENDER` (Chrome sets it since 106, the minimum is 120). Only
+  `page/open-options` needs none.
 - A message must have exactly the fields of its type. An extra field, a missing field or a bad
   value gives `E_BAD_MESSAGE`. `sessionId` is a lowercase UUID v4. `title` has at most 512
   characters. `dataUrl` is a PNG data URL. `meta` has exactly the keys `direction`,
@@ -149,24 +168,37 @@ Rules:
   letters, digits, `.`, `-`, `_`; an IPv6 address in brackets; punycode for other letters), at most 253
   characters, or an empty string for a page with no host (a local file). The worker reads it from
   `sender.url` (`sourceHostOf` in `src/lib/source-host.js`): no scheme, port, path, query or fragment, and
-  `page/session-open` has no such field, so the page cannot say where it is. `isSourceHost` in
+  `page/session-open` has no such field, so the page cannot say where it is. A `blob:` page has the host of
+  the URL inside it (the page that made it); an opaque inner origin has none. `isSourceHost` in
   `src/shared/protocol.js` checks it.
 - `meta` has no frame number and no pixel ratio: the offscreen document needs neither (it takes
   the scale from the bitmap and the viewport). The agent counts the frames that got an `ok` reply
   for itself, to know whether there is anything to finish. A frame that fails is not counted. This
   includes `E_TAB_NOT_VISIBLE`. A frame that the offscreen document reports as a duplicate
   (`index` −1) counts.
-- Offscreen checks `session.tabId === tabId` for every worker message that carries `tabId`.
-  Mismatch → `E_SESSION_NOT_FOUND`.
+- **Document binding.** Every worker → offscreen message that carries `tabId` for a page request
+  also carries `documentId` (all of them except `offscreen/drop-tab`). The offscreen document
+  stores it with the session (`offscreen/session-open`), with the last capture (the document that
+  opened the session that it came from) and with a shelf token (the document that got the config).
+  A request for a session or a capture of the same tab from another document gets
+  `E_SESSION_NOT_FOUND`, the same as another tab; a token of another document gets
+  `E_FORBIDDEN_SENDER`, the same as a token of another tab. So a navigation of the tab ends the
+  page's access without a `tabs.onUpdated` listener. The capture page (`offscreen/last-*`) reads by
+  session ID only and is not bound to a document.
+- Offscreen checks `session.tabId === tabId` (and the document) for every worker message that
+  carries `tabId`. Mismatch → `E_SESSION_NOT_FOUND`.
 - `offscreen/drop-tab` drops only **unfinished** sessions of that tab (finished sessions wait
   for their result page or for `SESSION_TTL_MS`).
 - `offscreen/session-drop` (cancel) drops only an **unfinished** session that belongs to the
-  given `tabId`. The SW takes the tab from `sender.tab`, so a page can cancel only its own
-  capture. In every other case (unknown id, other tab, other state) the offscreen document
-  changes nothing and replies `{ remaining }` without an error. So a cancel can be repeated, and it
-  tells the caller nothing about the state of a session. A finished session is freed by
-  `offscreen/finalize` itself (7.9), by `SESSION_TTL_MS`, or by the next capture: no message
-  releases it.
+  given `tabId` and document. The SW takes both from the sender, so a page can cancel only its own
+  capture. In every other case (unknown id, other tab or document, other state) the offscreen
+  document changes nothing and replies `{ remaining }` without an error. So a cancel can be
+  repeated, and it tells the caller nothing about the state of a session. A finished session is
+  freed by `offscreen/finalize` itself (7.9), by `SESSION_TTL_MS`, or by the next capture: no
+  message releases it.
+- `offscreen/drop-frame` takes out the slice that the last frame of an **unfinished** session of
+  this tab and document stored, once (section 4). In every other case it changes nothing and
+  replies `{ dropped: false }` without an error.
 - The offscreen document knows the worker only by the URL of its script (`PATHS.serviceWorker`),
   without a tab. A sender with no URL is `unknown`, also when it has no tab.
 - Errors shown to the user use the `message` text. Keep it short and plain.
@@ -174,22 +206,29 @@ Rules:
   `SpoolError` gives `{ ok: false, error }`. Any other error gives `E_INTERNAL` with the
   text "Something went wrong. Try again." The details go only to the console of the worker.
 
-SW handlers:
+SW handlers (every `page/*` handler takes the tab and the document from the sender, as above):
 
 | Message | What the SW does |
 |---|---|
-| `page/session-open` | Reads the tile tier from the settings (the default when the storage fails) and the host name from `sender.url`. Calls `ensureAndSend('offscreen/session-open', ...)`. Then shows the "capturing" state on the toolbar button of the tab: the badge `●` (amber) and a title (`src/sw/capturing.js`; best effort, never an error). |
+| `page/session-open` | Reads the tile tier and detail from the settings (the defaults when the storage fails) and the host name from `sender.url`. Calls `ensureAndSend('offscreen/session-open', ...)` with the `documentId` of the sender. Then shows the "capturing" state on the toolbar button of the tab: the badge `●` (amber) and a title (`src/sw/capturing.js`; best effort, never an error). |
 | `page/capture-frame` | Needs the offscreen document, else `E_SESSION_NOT_FOUND` with the text "This capture has ended. Start a new capture." Registers the temporary `tabs.onActivated` listener, checks the active tab, captures, checks the active tab again, removes the listener, sends `offscreen/add-frame`. Replies with `PageIntake` only. |
-| `page/finish` | Needs the offscreen document (same error). Sends `offscreen/finalize` with `sessionId`, the `tabId` of the sender and `saveTiles`, `saveFull`, `folderName` of the settings (the defaults when the storage fails). Replies `{ summary }`: `parseSummary` in `src/sw/summary.js` checks it and copies only the known fields (`E_INTERNAL` when it does not fit). Clears the badge of the tab. For a capture that goes to Downloads with no folder chosen, one of the first three, it sets `summary.save.askFolder`, and for one of the first three captures of more than one tile it sets `summary.teach` (7.10). Opens no tab. |
-| `page/get-clipboard`, `page/get-tile` | Need the offscreen document. Send `offscreen/get-output` with the `tabId` of the sender (`item` `'full'` or the tile index). Reply `{ pngBase64 }`. |
-| `page/clipboard-fallback` | Reads the output that `item` names (a tile index or `'full'`, like `page/get-tile` and `page/get-clipboard`), then writes the clipboard in the worker (`src/sw/clipboard.js`, feature-detected). Replies `{ copied }`. An image over the message limit or no full image: `{ copied: false }`. |
-| `page/open-result` | Sends `offscreen/output-info` (same tab rule), then opens the result tab next to the sender tab. |
-| `page/open-options` | Opens `options.html#<section>` next to the sender tab. `section` is `save`, `setup` or `reconnect` (7.4). Needs no offscreen document. |
-| `page/show-in-folder` | "Show in folder" of the toast. Sends `offscreen/output-info` (same tab rule), and needs a save in Downloads (`save.location` `downloads`): the browser can reveal a file that it downloaded and has no call for a folder that the user picked, so the toast shows the button for Downloads only. Reads the download ID that `sw/download` kept for the last save (the first complete file: the full image when there is one), asks `chrome.downloads.search({ id, state: 'complete', exists: true, limit: 1 })` whether that file is still there, and calls `chrome.downloads.show(id)`. It never looks for a file by the name of a folder. Needs no permission that the extension does not have. `E_INTERNAL` "Spool cannot show these files. Open your Downloads folder." for a save elsewhere, `E_SESSION_NOT_FOUND` "Spool cannot find the saved files. Open your Downloads folder." when no ID was kept (the browser restarted) or the file is gone. |
-| `page/shelf-info`, `page/shelf-get` | Send `offscreen/shelf-info` or `offscreen/shelf-get` with the token and the `tabId` of the sender. Without an offscreen document: `{ summary: null }` and `E_SESSION_NOT_FOUND`. `page/shelf-info` checks the whole summary and replies only the `ShelfSummary` (7.4): the shelf runs in any tab. |
+| `page/drop-frame` | Sends `offscreen/drop-frame` and replies `{ dropped }` (`true` only when the reply says exactly `true`). No offscreen document: `{ dropped: false }`, and it creates none. |
+| `page/finish` | Needs the offscreen document (same error). Sends `offscreen/finalize` with `sessionId`, the tab and the document of the sender, and `autoSave`, `saveTiles`, `saveFull`, `folderName` of the settings (the defaults when the storage fails). Replies `{ summary }`: `parseSummary` in `src/sw/summary.js` checks it and copies only the known fields (`E_INTERNAL` when it does not fit). Clears the badge of the tab. It asks no first-save question and marks no teaching toast (version 2; `src/sw/first-save.js` stays only for the options page until the final cleanup). Opens no tab. |
+| `page/get-clipboard`, `page/get-tile` | Need the offscreen document. Send `offscreen/get-output` (`item` `'full'` or the tile index). Reply `{ pngBase64 }`. |
+| `page/clipboard-fallback`, `page/shelf-clipboard-fallback` | Read the output that `item` names (a tile index or `'full'`; by session, or by token like `page/shelf-get`), then write the clipboard in the worker (`src/sw/clipboard.js`). Reply `{ copied }`. An output over the message limit, no full image, or a write that fails: `{ copied: false }`. A capture that is gone passes its error on (the page says why). |
+| `page/open-result`, `page/open-window` | Send `offscreen/output-info` (the capture of this session, tab and document), then open `result.html#` + `resultHash(sessionId)` in a tab next to the sender, or `resultHash(sessionId, { window: true })` with `chrome.windows.create({ type: 'popup', width: 420, height: 560, focused: true })` (no permission needed). A tab or window that cannot open: `E_INTERNAL` "Could not open the capture page. Try again." |
+| `page/save` | Needs the offscreen document. Sends `offscreen/save-output` with the save settings. When the reply has `needsPermission` or `folderMissing`, opens `result.html#` + `resultHash(sessionId, { save: true })` next to the sender and replies `{ save, opened: true }`; else `{ save, opened: false }`. A tab that cannot open: `{ save, opened: false }`. `save` goes through `parseSave`. |
+| `page/shelf-open` | Resolves the token with `offscreen/shelf-info` (the full summary stays in the worker), then opens the capture page of that capture as a tab (`view` `'page'`) or the small window (`'window'`). Replies `{}`: the page never learns the session ID. No offscreen document or no capture: `E_SESSION_NOT_FOUND` "Nothing to paste yet. Press Alt+Shift+S to spool a page." |
+| `page/open-options` | Opens `options.html#<section>` next to the sender tab. `section` is `save`, `setup` or `reconnect` (7.4). Needs no offscreen document and no `documentId`. |
+| `page/show-in-folder` | "Show in folder" of the toast. Sends `offscreen/output-info` (same rule), and needs a save in Downloads (`save.location` `downloads`): the browser can reveal a file that it downloaded and has no call for a folder that the user picked, so the toast shows the button for Downloads only. Reads the download ID that `sw/download` kept for the last save (the first complete file: the full image when there is one), asks `chrome.downloads.search({ id, state: 'complete', exists: true, limit: 1 })` whether that file is still there, and calls `chrome.downloads.show(id)`. It never looks for a file by the name of a folder. Needs no permission that the extension does not have. `E_INTERNAL` "Spool cannot show these files. Open your Downloads folder." for a save elsewhere, `E_SESSION_NOT_FOUND` "Spool cannot find the saved files. Open your Downloads folder." when no ID was kept (the browser restarted) or the file is gone. |
+| `page/shelf-info`, `page/shelf-get` | Send `offscreen/shelf-info` or `offscreen/shelf-get` with the token. Without an offscreen document: `{ summary: null }` and `E_SESSION_NOT_FOUND` "Nothing to paste yet. Press Alt+Shift+S to spool a page.". `page/shelf-info` checks the whole summary and replies only the `ShelfSummary` (7.4): the shelf runs in any tab. |
 | `sw/download` | Refuses a `blob:` URL of another extension ID. Starts the files with `src/sw/downloads.js` (section 7.9). |
-| `page/cancel` | Clears the badge of the tab. Sends `offscreen/session-drop` with `sessionId` and the `tabId` of the sender. Does nothing, and replies `{}`, when no offscreen document exists, when no such session exists, or when the session is finished or belongs to another tab. It never creates the offscreen document. When no session remains, it calls `closeIfIdle`. |
+| `page/cancel` | Clears the badge of the tab. Sends `offscreen/session-drop` with `sessionId`, the tab and the document of the sender. Does nothing, and replies `{}`, when no offscreen document exists, when no such session exists, or when the session is finished or belongs to another tab or document. It never creates the offscreen document. When no session remains, it calls `closeIfIdle`. |
 | `sw/offscreen-idle` | Calls `closeIfIdle`. |
+
+Not done in the worker, on purpose: the `copyOnDone` setting. Finish and a click on a numbered button
+both read with `page/get-tile`, and the worker cannot see a click, so that rule stays in the page
+script.
 
 Tab switch during a capture (`captureOwnTab` in `src/sw/handlers.js`):
 - `captureVisibleTab(windowId)` captures the tab that is visible at that moment, not the tab of
@@ -246,10 +285,10 @@ Error codes (`ERR` in `src/shared/protocol.js`):
 | `E_FORBIDDEN_SENDER` | The sender is not allowed to send this type. |
 | `E_TAB_NOT_VISIBLE` | The tab is not the active tab of its window. The agent pauses Auto. |
 | `E_CAPTURE_FAILED` | `captureVisibleTab` failed (after the retries of the two transient errors), the image could not be read, the page zoom changed, or the page moved too far (the frame does not touch the captured rows). |
-| `E_SESSION_NOT_FOUND` | No such session, no offscreen document, a session of another tab, or a session in the wrong state. |
+| `E_SESSION_NOT_FOUND` | No such session, no offscreen document, a session of another tab or document, a session in the wrong state, or an unknown shelf token. |
 | `E_SESSION_TOO_LARGE` | A limit of the store would be passed: the PNG data of the session (`SESSION_MAX_BYTES`), the PNG data of all sessions (`TOTAL_MAX_BYTES`), or the height of the image (`MAX_TOTAL_HEIGHT_PX`). |
-| `E_CAPTURE_REPLACED` | Version 2 (section 8): the outputs that were asked for are gone because a newer capture took their place. |
-| `E_CAPTURE_EXPIRED` | Version 2 (section 8): the outputs that were asked for are gone because their time (`LAST_CAPTURE_TTL_MS`) passed. |
+| `E_CAPTURE_REPLACED` | The outputs that were asked for existed and are gone because a newer capture took their place (`set` of a new last capture, or the next finalize started). Session: "A newer capture replaced this one."; shelf token: "A newer capture exists. Press Alt+Shift+V again." |
+| `E_CAPTURE_EXPIRED` | The outputs existed and are gone because `LAST_CAPTURE_TTL_MS` passed or a new frame needed the memory; or a shelf token ran out of time. Session: "This capture has expired. Capture again."; shelf token: "This capture has expired here. Press Alt+Shift+V again." |
 | `E_INTERNAL` | Any other failure, for example the result tab cannot open. |
 
 ## 4. Pure library APIs (`src/lib`)
@@ -401,8 +440,14 @@ Any other capture, also one scaled tile, gives `<base>.png` and
 
 ### Offscreen store (`src/offscreen/session-store.js`)
 `createSessionStore({ imageOps, now, setTimer, clearTimer, onEmpty, maxBytes, totalMaxBytes, maxHeightPx, ttlMs, idleMs })`
-→ `{ open, addFrame, finish, drop, release, dropTab, ping, manifest, getSlice, takeForAssembly,
-stateOf }`. `offscreen.js` and `handlers.js` connect the messages of section 3 to these methods.
+→ `{ open, addFrame, finish, drop, dropFrame, release, dropTab, ping, takeForAssembly, stateOf,
+documentOf }`. `offscreen.js` and `handlers.js` connect the messages of section 3 to these methods.
+**Document binding**: `open`, `addFrame`, `finish`, `drop`, `dropFrame`, `takeForAssembly` and
+`stateOf` take an optional `documentId` as their last parameter. `open` stores it with the session;
+a later call that passes another one is treated like a call of another tab
+(`E_SESSION_NOT_FOUND`, `null`, or "nothing changes"). A session with no document, or a call with
+none (finalize, the unit tests of other modules), is not checked. `documentOf(sessionId)` gives the
+stored document (the last capture takes it at `set`, 7.6).
 Two more options, `heldBytes()` and `releaseHeld()`, let the bytes of the last capture count in
 `totalMaxBytes`: before the store refuses a frame for the total limit it calls `releaseHeld()` once. The store has no browser dependency: image
 work goes through `imageOps`, time through `now`, `setTimer` and `clearTimer`. Defaults:
@@ -427,7 +472,7 @@ free a session that nobody claims.
   every decoded frame, also when the frame fails. A failure inside `imageOps` becomes
   `E_CAPTURE_FAILED` "Could not read the captured image. Try again." (the original error stays
   in `cause`).
-- **`addFrame(sessionId, tabId, dataUrl, meta)`** → `IntakeResult`.
+- **`addFrame(sessionId, tabId, dataUrl, meta, documentId?)`** → `IntakeResult`.
   - Frames of one session run one at a time, in call order. A frame is checked against every
     earlier frame, also when the caller does not wait for replies.
   - The crop is `cropRectPx(meta.rect, meta.viewport, bitmap size)`. The first frame fixes the
@@ -476,16 +521,25 @@ free a session that nobody claims.
   `minOverlapRows`). So the union of the slices is one stretch. (Before the jump limit, a frame
   that overlapped nothing was stored and the manifest warned "Parts 1 and 2 may have a gap.")
   `planAssembly` still supports gaps: it is a library, and it fills them with white.
-- **`takeForAssembly(sessionId, tabId)`** (finalize, section 7.9) needs a finished session of this
-  tab and returns `{ manifest, tileTier, blobs: Map<index, Blob> }`; the session stays until
-  `release`. **`stateOf(sessionId, tabId)`** is `'open'`, `'finished'` or `null`.
+- **`takeForAssembly(sessionId, tabId, documentId?)`** (finalize, section 7.9) needs a finished
+  session of this tab and returns `{ manifest, tileTier, tileDetail, blobs: Map<index, Blob> }`; the
+  session stays until `release`. **`stateOf(sessionId, tabId, documentId?)`** is `'open'`,
+  `'finished'` or `null`.
+- **`dropFrame(sessionId, tabId, index, documentId?)`** → `Promise<{ dropped }>` (`page/drop-frame`).
+  It runs after the frames in progress of the session and takes out the slice with this `index`
+  only when the session is **unfinished**, belongs to the tab (and document) and that slice is the
+  one that the last frame stored (a duplicate stores none). It frees the bytes (`storedBytes`), and
+  a slice can be dropped once: the slice before it does not become droppable. A session left with
+  no slice takes the width and the zoom of its next frame again. `index` numbers are never used
+  twice. Every other case changes nothing and gives `{ dropped: false }`, no error.
 - **`takeForAssembly(sessionId, tabId)` needs a finished session** (there is no other way to read
   a manifest: no message asks for it). An unknown or unfinished session gives
   `E_SESSION_NOT_FOUND`. A finished session with no slice gives `E_CAPTURE_FAILED` "Nothing was
   captured." The manifest lists the slices sorted by `yPx`, with `yPx` normalized so that the first
   slice is 0. `SliceInfo.index` is the insertion number.
-- **Other methods.** `open(sessionId, tabId, title, tileTier)`: the same id and tab again keeps
-  the session; the same id on another tab fails with `E_SESSION_NOT_FOUND`. `finish` waits for
+- **Other methods.** `open(sessionId, tabId, title, tileTier, sourceHost?, tileDetail?, documentId?)`:
+  the same id, tab and document again keeps the session; the same id on another tab or document
+  fails with `E_SESSION_NOT_FOUND`. `finish` waits for
   the frames in progress; frames after it fail with `E_SESSION_NOT_FOUND`; a second call does
   nothing. `drop(sessionId, tabId)` (cancel) removes an **unfinished** session of that tab.
   `release(sessionId)` (the result page has read the session) removes a **finished** session of
@@ -1244,39 +1298,59 @@ message at 64 MiB, and base64 adds a third). A separate limit guards the page: `
 replies `{ copied: false }`, and the toast says so. The same limit applies to every `pngBase64`.
 
 ### 7.3 Saving
-- A folder is chosen (handle and `subPath` in IndexedDB, 7.5) and `folderPermission(handle)` is `granted`
-  → write in `<handle>/<subPath...>`. `ensureSubPath` makes each folder of the sub path that is missing, so
-  a deleted `Screenshots` is made again at the next save. `SaveInfo.label` is `<handle.name>/<subPath...>`,
-  for example `Pictures/Screenshots` (the toast and Options show "Pictures › Screenshots"). A handle that
-  was stored without a sub path (version 1.0.0) has `[]`: the files go into the picked folder itself.
-  Never call `requestPermission` outside an extension-page click.
-- Else `chrome.downloads` with the same layout under `Downloads/<Settings.folderName>/` (default
-  `Downloads/Spool/`). The files go through `sw/download` (7.9).
+`createSaver({ folderStore, requestDownloads, makeUrl, revokeUrl }).save(request)` in
+`src/offscreen/save.js` never rejects and returns `{ save: SaveInfo, warnings: [] }` (version 2 adds
+no warning lines: the save reports in `save` only). The rules (section 8.3):
+- **Auto-save off** (`request.autoSave === false`, set only by finalize): nothing is written, and the
+  folder store and `sw/download` are not even asked. `save` is
+  `{ location: 'none', label: 'Not saved', files: 0, needsPermission: false }`. A save that the user
+  asked for (`offscreen/save-output`, `offscreen/last-save`) has no `autoSave` field.
+- **No folder chosen** (or the folder store cannot be read) → `chrome.downloads` with the layout below
+  under `Downloads/<Settings.folderName>/` (default `Downloads/Spool/`), through `sw/download` (7.9).
+- **A folder is chosen** (handle and `subPath` in IndexedDB, 7.5): never Downloads.
+  - `folderPermission(handle)` is not `granted` → nothing is written: `location: 'none'`, `files: 0`,
+    `needsPermission: true`, `folderLabel`.
+  - Granted, but `folderExists(handle)` is false, or `ensureSubPath`/the first write throws
+    `NotFoundError` → `folderMissing: true`, `needsPermission: false`, `folderLabel`. A
+    `NotAllowedError` or `SecurityError` → `needsPermission: true`.
+  - Granted → write in `<handle>/<subPath...>`. `ensureSubPath` makes each folder of the sub path that
+    is missing, so a deleted `Screenshots` is made again at the next save. `SaveInfo.label` is
+    `<handle.name>/<subPath...>`, for example `Pictures/Screenshots` (shown as "Pictures ›
+    Screenshots"). A handle that was stored without a sub path (version 1.0.0) has `[]`: the files go
+    into the picked folder itself.
+  - A write that stops part-way keeps the files that it wrote: `location: 'folder'`, `files` (written),
+    `failed` (planned − written), `error: 'Some files could not be saved.'`. Another failure before
+    the first file: `location: 'none'`, `error: 'Could not write to the chosen folder.'`,
+    `folderLabel`. No copy goes to Downloads in any of these cases.
+  - `folderLabel` is the label of the chosen folder that could not be used.
+  Never call `requestPermission` outside an extension-page click: the capture page asks in a click and
+  then sends `offscreen/last-save`.
+- **One item**: `request.only` (`'full'` or a tile index) writes that file alone, with the name that it
+  has in a full save (`saveTiles` and `saveFull` do not apply). For a `fitsOneImage` capture, `0` and
+  `'full'` are the same flat file. An item that does not exist writes nothing ("Not saved").
 - Layout (`captureFiles()` in `src/lib/names.js`), with `base = captureBaseName(date, title)` =
   `Spool <YYYY-MM-DD HH.mm.ss> <title>` (local time, the title is sanitized and cut at 48
   characters, left out when empty). The time is the **start** of the capture
-  (`FinishSummary.createdAt`) for Done and for **Save all** on the result page: both write the
-  same names, so a second save does not make a second set under other names:
+  (`FinishSummary.createdAt`) for every save of the capture, so they all use the same names:
   - Full image (`saveFull`): flat as `<base>.png`.
   - Tiles (`saveTiles`) of a capture that is not `fitsOneImage`: `Spool for AI/<base>/screenshot-NN-of-MM.png`.
   - One tile that is the image 1:1 (`fitsOneImage`): one flat file `<base>.png`, the full image
     when `saveFull`, else the tile when only `saveTiles` is on. Never both. Both off: no file
-    (`save.location` `none`). One tile that is **scaled** (an image wider than the long edge of the
-    tier) is not the image: it is a tile in the folder, next to the flat full image.
-- A name that exists is not replaced: the folder writer adds ` (2)`, ` (3)` … to `<base>`;
-  `chrome.downloads` uses `conflictAction: 'uniquify'`.
+    (`save.location` `none`). One tile that is **scaled** is not the image: it is a tile in the
+    folder, next to the flat full image.
+- A name that exists is not replaced: the folder writer adds ` (2)`, ` (3)` … to `<base>` (best
+  effort: a file that appears between the check and the write is not seen); `chrome.downloads` uses
+  `conflictAction: 'uniquify'`. Saving every file of a capture twice writes once (7.9).
+- `src/offscreen/folder-writer.js`: `getFileHandle(name, { create: true })` makes an **empty** file
+  under the final name before `createWritable`. When `createWritable`, `write` or `close` fails, the
+  writer aborts the writable and removes that file again (`removeEntry`, best effort), so a failed
+  write leaves no empty file. The data itself stays in the temporary file of the writable until
+  `close()`.
 - If Chrome refuses the first download (`chrome.downloads.download` rejects, for example "Invalid
   filename"), the pipeline tries the whole set once more with `base` without the title.
-- If the folder is chosen but not granted, the files go to Downloads and `save.needsPermission` is
-  `true`. The same when the picked folder is gone (`NotFoundError` while the sub path is made or a file is
-  written). `save.folderLabel` then holds the label of the folder, for the toast ("Reconnect Pictures ›
-  Screenshots?"). If a write in the granted folder fails for another reason, the files go to Downloads
-  too, and `warnings` gets "Could not write to the chosen folder. Saved to Downloads instead." When
-  some files were written before the failure (a write stops at the first failure and keeps what it
-  wrote), the warning says so: "Writing to Pictures › Screenshots stopped after 2 of 4 files. They stay
-  there. All files went to Downloads instead." It leaves out the last sentence when Downloads failed too.
 - If only some of the downloads complete, `save.location` is `downloads`, `save.files` is the number that
   completed, `save.failed` the number that did not, and `save.error` is "Some files could not be saved.".
+  None complete: `location: 'none'`, `error: 'Could not save the files.'`.
 - Blob URL vs. data URL (checked in Chromium 158, headless, with the production manifest and CSP):
   `chrome.downloads.download` works with a `blob:chrome-extension://<id>/<uuid>` URL that the
   offscreen document made and the service worker uses (50 KB, 5 MB and 60 MB files: complete in
@@ -1291,14 +1365,16 @@ replies `{ copied: false }`, and the toast says so. The same limit applies to ev
 ### 7.4 Types and messages
 `FinishSummary` and `SaveInfo` are in `src/shared/types.js`. In short:
 `FinishSummary = { sessionId, title, sourceHost, createdAt, widthPx, heightPx, tileCount, tileTier,
-fitsOneImage (`fitsOneImage(planTiles(...), widthPx)`: one tile that is the image 1:1), fullBytes, thumbnailPngBase64, thumbnailWidthPx, thumbnailHeightPx, save, warnings }`
-(`sourceHost`: the host name of the captured page, `''` for a local file; `parseSummary` shows `''` for a value that fails `isSourceHost`
-instead of failing the capture; the worker may also set `teach: true`, 7.10);
-`SaveInfo = { location: 'folder' | 'downloads' | 'none', label, files, needsPermission, error?, failed?,
-folderLabel? }`: `failed` is the number of files that did not save (with `error`, when some did);
-`folderLabel` is the label of the chosen folder that could not be used (with `needsPermission`).
-`SaveInfo` may also have `askFolder` (the worker sets it in the reply of `page/finish` for a capture that
-asks "Save to Pictures › Screenshots?", 7.10). `ShelfSummary = { tileCount, widthPx, heightPx, createdAt, sourceHost,
+tileDetail?, tiles?, fitsOneImage, fullBytes, thumbnailPngBase64, thumbnailWidthPx, thumbnailHeightPx,
+save, warnings }` (`sourceHost`: the host name of the captured page, `''` for a local file;
+`parseSummary` shows `''` for a value that fails `isSourceHost` instead of failing the capture;
+`tiles` and `tileDetail` are for the capture page: `parseSummary` does not pass them to a page);
+`SaveInfo = { location: 'folder' | 'downloads' | 'none', label, files, needsPermission, folderMissing?,
+error?, failed?, folderLabel? }`: `failed` is the number of files that did not save (with `error`,
+when some did); `folderLabel` is the label of the chosen folder that could not be used (with
+`needsPermission`, `folderMissing` or a write error). `parseSave` (`src/sw/summary.js`) checks and
+copies these fields, `folderMissing` included. The worker sets neither `askFolder` nor `teach` any
+more (deprecated, section 8.3). `ShelfSummary = { tileCount, widthPx, heightPx, createdAt, sourceHost,
 saveLabel, thumbnailPngBase64, thumbnailWidthPx, thumbnailHeightPx }`: the part of a summary that the shelf gets
 (`toShelfSummary` in `src/sw/summary.js`). The shelf runs in any tab, so it gets no title, no session ID, no
 warnings and none of the other details of the save. It gets the host name of the captured page (so the user sees where the
@@ -1309,52 +1385,68 @@ root. `PageConfig` (`src/shared/types.js`) has `keys` (`{ start, insert, paste }
 for the system with `src/lib/keys.js`) and `limits` (`{ maxImagesPerMessage, maxClipboardBitmapBytes }`) next to `shortcuts`; a
 config without them gets the built-in values.
 The thumbnail is the top of the image, at most 320 × 480 px (`THUMBNAIL_MAX_*`). `label` is the name
-of the chosen folder, `Downloads/<folderName>`, or `Not saved`.
-Tile `i` of the capture is `planTiles(widthPx, heightPx, tileTier)[i]` (`src/lib/tiles.js`): the
-summary has no tile list. `item` is a tile index (whole number ≥ 0) or the string `'full'`.
+of the chosen folder, `Downloads/<folderName>`, or `Not saved`. `item` is a tile index (whole number
+≥ 0) or the string `'full'`; a save item may also be `'all'`.
 
 Page → SW (content script, top frame only). The keys of `MSG` (also in `config.msg`) are
 `PAGE_FINISH`, `PAGE_GET_CLIPBOARD`, `PAGE_CLIPBOARD_FALLBACK`, `PAGE_GET_TILE`, `PAGE_OPEN_RESULT`,
-`PAGE_OPEN_OPTIONS`, `PAGE_SHOW_IN_FOLDER`, `PAGE_SHELF_INFO`, `PAGE_SHELF_GET`.
+`PAGE_OPEN_WINDOW`, `PAGE_SAVE`, `PAGE_OPEN_OPTIONS`, `PAGE_SHOW_IN_FOLDER`, `PAGE_SHELF_INFO`,
+`PAGE_SHELF_GET`, `PAGE_SHELF_OPEN`, `PAGE_SHELF_CLIPBOARD_FALLBACK`, `PAGE_DROP_FRAME`. "The page of
+the session" is the tab **and the document** (`sender.documentId`) that opened the session; "the
+page of the token" is the tab and the document that got the config with the token.
 
 | Type | Fields | Reply data | Who may ask |
 |---|---|---|---|
-| `page/finish` | `sessionId` | `{ summary: FinishSummary }` | the tab of the session |
-| `page/get-clipboard` | `sessionId` | `{ pngBase64 }` (the full image) | the tab of the session |
-| `page/clipboard-fallback` | `sessionId, item` | `{ copied: boolean }` | the tab of the session |
-| `page/get-tile` | `sessionId, index` | `{ pngBase64 }` | the tab of the session |
-| `page/open-result` | `sessionId` | `{}` (opens `result.html#<sessionId>` next to the tab) | the tab of the session |
+| `page/finish` | `sessionId` | `{ summary: FinishSummary }` | the page of the session |
+| `page/get-clipboard` | `sessionId` | `{ pngBase64 }` (the full image: "Copy full image") | the page of the session |
+| `page/clipboard-fallback` | `sessionId, item` | `{ copied: boolean }` (the worker writes that output) | the page of the session |
+| `page/get-tile` | `sessionId, index` | `{ pngBase64 }` | the page of the session |
+| `page/open-result` | `sessionId` | `{}` (opens `result.html#<sessionId>` next to the tab) | the page of the session |
+| `page/open-window` | `sessionId` | `{}` (opens `result.html#<sessionId>&window` in a small window) | the page of the session |
+| `page/save` | `sessionId` | `{ save: SaveInfo, opened: boolean }` (`opened`: the capture page opened with `&save`, 7.9) | the page of the session |
+| `page/drop-frame` | `sessionId, index` | `{ dropped: boolean }` | the page of the session |
 | `page/open-options` | `section` (`'save' \| 'setup' \| 'reconnect'`, `OPTIONS_SECTIONS`) | `{}` (opens `options.html#<section>` next to the tab) | any tab |
-| `page/show-in-folder` | `sessionId` | `{}` (reveals the first file of the last save in the file manager; a save in Downloads only) | the tab of the session |
-| `page/shelf-info` | `token` | `{ summary: ShelfSummary \| null }` | the tab of the token |
-| `page/shelf-get` | `token, item` | `{ pngBase64 }` | the tab of the token |
+| `page/show-in-folder` | `sessionId` | `{}` (reveals the first file of the last save in the file manager; a save in Downloads only) | the page of the session |
+| `page/shelf-info` | `token` | `{ summary: ShelfSummary \| null }` | the page of the token |
+| `page/shelf-get` | `token, item` | `{ pngBase64 }` | the page of the token |
+| `page/shelf-clipboard-fallback` | `token, item` | `{ copied: boolean }` | the page of the token |
+| `page/shelf-open` | `token, view` (`'page' \| 'window'`) | `{}` (the session ID stays in the worker) | the page of the token |
 
 The page `options.html#welcome` is not a section: only the worker opens it, on install (7.10).
+The worker does not enforce `copyOnDone`: Finish and a click on a number both use `page/get-tile`,
+and the worker cannot see a click (section 3).
 
-Error codes of these messages: `E_SESSION_NOT_FOUND` (no last capture of this session and tab; no
-offscreen document; an unknown or expired token; a shelf token whose capture was replaced: "A newer
-capture exists. Press Alt+Shift+V again."; a shelf token whose capture ended: "This capture has ended.
-Press Alt+Shift+V again."), `E_FORBIDDEN_SENDER` (a token of another tab),
-`E_BAD_MESSAGE` (a tile index that does not exist: "Unknown part."), `E_SESSION_TOO_LARGE` (the
-image is over `MAX_TRANSFER_BYTES`), `E_INTERNAL` (the images could not be built: "Could not build
-the images. Try again.").
+Error codes of these messages: `E_SESSION_NOT_FOUND` (no last capture of this session and page; no
+offscreen document; a capture of another tab or document, also one that ended; an unknown token;
+"Nothing to paste yet. Press Alt+Shift+S to spool a page." when no capture exists),
+`E_CAPTURE_REPLACED` (a newer capture took the place of the one of this session or token),
+`E_CAPTURE_EXPIRED` (it ended after `LAST_CAPTURE_TTL_MS` or under memory pressure, or the token ran
+out of time), `E_FORBIDDEN_SENDER` (a token of another tab or document; a sender without a
+`documentId`), `E_BAD_MESSAGE` (a tile index that does not exist: "Unknown part."),
+`E_SESSION_TOO_LARGE` (the image is over `MAX_TRANSFER_BYTES`), `E_INTERNAL` (the images could not be
+built: "Could not build the images. Try again."; the capture page could not open).
 
-Result page → offscreen. The result page reads the last capture by its session ID (the URL
-hash). Opening the page does not drop the capture.
+Result page → offscreen. The result page reads and saves the last capture by its session ID (the URL
+hash). Opening the page does not drop the capture. It is not bound to a document. A capture that is
+gone gives `E_CAPTURE_REPLACED` or `E_CAPTURE_EXPIRED` here too.
 
 | Type | Fields | Reply data |
 |---|---|---|
-| `offscreen/last-info` | `sessionId` | `{ summary: FinishSummary }`, or `E_SESSION_NOT_FOUND` |
+| `offscreen/last-info` | `sessionId` | `{ summary: FinishSummary }` |
 | `offscreen/last-get` | `sessionId, item` | `{ pngBase64 }` |
+| `offscreen/last-save` | `sessionId, item` (`'all' \| 'full' \|` tile index), `saveTiles, saveFull, folderName` | `{ save: SaveInfo }` (7.9) |
 
-Other messages (the pages never send them): worker → offscreen: `offscreen/session-open`
-`{ sessionId, tabId, title, host, tileTier, tileDetail }` → `{}`; `offscreen/finalize`
-`{ sessionId, tabId, autoSave, saveTiles, saveFull, folderName }` → `{ summary }`; `offscreen/output-info`
-`{ sessionId, tabId }` → `{ summary }`; `offscreen/get-output` `{ sessionId, tabId, item }` →
-`{ pngBase64 }`; `offscreen/shelf-grant` `{ token, tabId }` → `{ hasCapture }`;
-`offscreen/shelf-info` `{ token, tabId }` → `{ summary | null }`; `offscreen/shelf-get`
-`{ token, tabId, item }` → `{ pngBase64 }`. Offscreen → worker: `sw/download`
-`{ files: [{ path, url }] }` → `{ saved, rejected, interrupted }`. `offscreen/ping` now replies
+Other messages (the pages never send them): worker → offscreen, each with the `documentId` of the
+page: `offscreen/session-open` `{ sessionId, tabId, title, host, tileTier, tileDetail, documentId }` →
+`{}`; `offscreen/finalize` `{ sessionId, tabId, autoSave, saveTiles, saveFull, folderName, documentId }`
+→ `{ summary }`; `offscreen/output-info` `{ sessionId, tabId, documentId }` → `{ summary }`;
+`offscreen/get-output` `{ sessionId, tabId, item, documentId }` → `{ pngBase64 }`;
+`offscreen/save-output` `{ sessionId, tabId, saveTiles, saveFull, folderName, documentId }` →
+`{ save }`; `offscreen/drop-frame` `{ sessionId, tabId, index, documentId }` → `{ dropped }`;
+`offscreen/shelf-grant` `{ token, tabId, documentId }` → `{ hasCapture }`; `offscreen/shelf-info`
+`{ token, tabId, documentId }` → `{ summary | null }`; `offscreen/shelf-get`
+`{ token, tabId, item, documentId }` → `{ pngBase64 }`. Offscreen → worker: `sw/download`
+`{ files: [{ path, url }] }` → `{ saved, rejected, interrupted }`. `offscreen/ping` replies
 `{ sessions, lastCapture }`; the worker closes the document only when `sessions` is 0 and
 `lastCapture` is `false`. A finished session lives only for the time of `offscreen/finalize`
 (7.9). The messages `offscreen/get-manifest`, `offscreen/get-slice`, `offscreen/session-finish`,
@@ -1394,65 +1486,102 @@ in this file only, and `showDirectoryPicker` and `requestPermission` in `src/ui/
 
 ### 7.6 Lifetime
 The offscreen document keeps one **last capture** (outputs, not slices: the tiles, the full image,
-the thumbnail, the summary) until the next capture finishes (`offscreen/finalize` drops it first),
-`LAST_CAPTURE_TTL_MS` (60 min) passes, or a new frame needs its memory: the bytes of the last
+the thumbnail, the summary) until the next capture starts to finalize (`offscreen/finalize` drops it
+first), `LAST_CAPTURE_TTL_MS` (60 min) passes, or a new frame needs its memory: the bytes of the last
 capture count in `TOTAL_MAX_BYTES`, and the store drops the capture before it refuses a frame for
-the total limit. The slices of a session are freed as soon as the outputs are built. The result page
-reads these outputs; opening it no longer drops them. While the last capture exists, the worker
-does not close the offscreen document. The outputs are `Blob`s that the browser owns, like the
-slices (see "Memory" in section 4).
+the total limit. Reading does not extend the time. A capture that the user did not save is safe for
+that long and no longer: nothing is written to disk to keep it. The slices of a session are freed as
+soon as the outputs are built. While the last capture exists, the worker does not close the
+offscreen document. The outputs are `Blob`s that the browser owns, like the slices (see "Memory" in
+section 4).
+
+`createLastCapture({ setTimer, clearTimer, ttlMs, onChange, documentOf })`
+(`src/offscreen/last-capture.js`) → `{ set, clear, setSummary, reasonOf, has, latest, require, bytes }`:
+- An entry is `{ sessionId, tabId, documentId?, summary, tiles, full }`. `set` without a `documentId`
+  takes `documentOf(sessionId, tabId)` (the offscreen document passes the session store's, so the
+  capture belongs to the document that opened the session).
+- **Why it ended** is remembered for the last `MAX_ENDED` (4) captures, ids only (with their tab and
+  document): `'replaced'` when `set` replaces it or `clear('replaced')` ends it (the offscreen
+  document gives finalize a `clear` that says `'replaced'`), `'expired'` for the timer or
+  `clear('expired')` (memory pressure). `clear()` without a reason forgets the capture.
+- `require(sessionId, tabId?, documentId?)` gives the current capture of this session (and tab and
+  document, when given and recorded). A capture of this session that ended gives
+  `E_CAPTURE_REPLACED` "A newer capture replaced this one." or `E_CAPTURE_EXPIRED` "This capture has
+  expired. Capture again.", but only to its own tab and document (or the capture page); any other
+  case gives `E_SESSION_NOT_FOUND` "This capture has ended. Start a new capture."
 
 ### 7.7 Permissions
-Add `clipboardWrite` (worker fallback) and the command `insert-capture` (Alt+Shift+V; `MacCtrl+Shift+V` on a Mac). Nothing
-else. The keys of a Mac are Control+Shift+S and Control+Shift+V (`suggested_key.mac`): Option+Shift+letter types a character in a text
+`clipboardWrite` (the worker fallback, `src/sw/clipboard.js`) and the command `insert-capture` (Alt+Shift+V; `MacCtrl+Shift+V` on a
+Mac; description "Paste the last capture, one screenshot at a time"). Nothing else. The worker fallback is real: on Windows 11 with
+the unpacked extension, `navigator.clipboard.write` and `ClipboardItem` exist in the extension service worker, and a PNG write from
+the worker reaches the system clipboard also with every browser window minimized and another application in front (checked
+2026-12-05 in Chrome for Testing 158.0.8127.18 and in Google Chrome 158.0.8127.108; not checked: Chrome 120, Edge, Brave, macOS,
+Linux). The keys of a Mac are Control+Shift+S and Control+Shift+V (`suggested_key.mac`): Option+Shift+letter types a character in a text
 field on a Mac, and Chrome handles a chord with Command or Control before the page, so a Mac key with Control is the safe choice;
 Command+Shift+S is "Save As" and Command+Shift+V pastes text only (the bug that this key set is not allowed to repeat). Spool binds no Ctrl+V
 and no Ctrl+Shift+V (plain paste drops an image). A key written in the manifest cannot follow a remap, so the title of the toolbar
-button names no key. `test/unit/keys.test.js` checks the manifest keys. The File System Access API needs no manifest permission.
+button names no key. `test/unit/keys.test.js` checks the manifest keys. The File System Access API and `chrome.windows.create`
+need no manifest permission.
 
 ### 7.8 Shelf tokens
-- The SW makes a token with `crypto.randomUUID()` for each `insert-capture`, after it has seen that
-  no agent is active in the tab, and registers it with `offscreen/shelf-grant` (only when an
-  offscreen document exists: without one there is no last capture, and the SW does not create it).
-- A token belongs to one tab, and to one capture: `offscreen/shelf-grant` stores the session ID of the
-  last capture at that moment (null when there is none). `offscreen/shelf-info` and
-  `offscreen/shelf-get` serve only that capture. When the last capture is another one now (a newer
-  capture), the reply is `E_SESSION_NOT_FOUND` with "A newer capture exists. Press Alt+Shift+V again."
-  When there is no capture any more, "This capture has ended. Press Alt+Shift+V again." A token that
-  was granted with no capture gets `{ summary: null }` and "Nothing to insert yet. ..." while there is
-  still none, and "A newer capture exists. ..." after one appears. A new token for the same tab ends
-  the old one. It ends after
-  `SHELF_TOKEN_TTL_MS` (60 min, the lifetime of the capture), when the tab closes (`tabs.onRemoved` sends `offscreen/drop-tab`),
-  and when the offscreen document closes. At most `MAX_SHELF_TOKENS` (8) tokens live at once, and
-  the oldest goes first. A page load in the tab does not end a token: the worker has no
-  `tabs.onUpdated` listener (section 2, step 12). The shelf card and the page script that holds the token are gone
-  with the page, and the token cannot be used from another tab or for another capture, so a token
-  that is left over stays unused until one of the endings above.
-- The SW reads the tab from `sender.tab`, never from a field. The offscreen document checks the
-  tab: a token of another tab → `E_FORBIDDEN_SENDER`; an unknown or expired token →
-  `E_SESSION_NOT_FOUND` ("This capture has expired here. Press Alt+Shift+V again."). When no offscreen
-  document exists, `page/shelf-info` replies `{ summary: null }` and `page/shelf-get` fails with
-  `E_SESSION_NOT_FOUND`.
+- The SW makes a token with `crypto.randomUUID()` for each `insert-capture`, after a probe of the tab
+  (section 2, step 13) has seen that no capture agent is active, and registers it with
+  `offscreen/shelf-grant` **before** it installs the config that holds it (only when an offscreen
+  document exists: without one there is no last capture, and the SW does not create it). Alt+Shift+V
+  in a tab where a capture runs shows the `!` badge with "Finish or cancel the capture in this tab
+  first." and makes no token.
+- A token belongs to one tab, to one document (the `documentId` of the probe; the config must land in
+  the same document, else the start fails) and to one capture: `offscreen/shelf-grant` stores the
+  session ID of the last capture at that moment (null when there is none). `offscreen/shelf-info` and
+  `offscreen/shelf-get` serve only that capture. When the last capture is another one now, or none
+  while the next capture is being built, the reply is `E_CAPTURE_REPLACED` "A newer capture exists.
+  Press Alt+Shift+V again." When the capture ended (time, memory), `E_CAPTURE_EXPIRED` "This capture
+  has expired here. Press Alt+Shift+V again." A token that was granted with no capture gets
+  `{ summary: null }` and "Nothing to paste yet. ..." while there is still none, and
+  `E_CAPTURE_REPLACED` after one appears. A new token for the same tab ends the old one. It ends
+  after `SHELF_TOKEN_TTL_MS` (60 min, the lifetime of the capture; then `E_CAPTURE_EXPIRED`, remembered
+  for at most `MAX_SHELF_TOKENS` tokens), when the tab closes (`tabs.onRemoved` sends
+  `offscreen/drop-tab`), and when the offscreen document closes. At most `MAX_SHELF_TOKENS` (8) tokens
+  live at once, and the oldest goes first. A page load in the tab ends the token's use: the next page
+  is another document.
+- The SW reads the tab from `sender.tab` and the document from `sender.documentId`, never from a field.
+  The offscreen document checks both: a token of another tab or document → `E_FORBIDDEN_SENDER`; an
+  unknown token → `E_SESSION_NOT_FOUND` ("This capture has expired here. Press Alt+Shift+V again.").
+  When no offscreen document exists, `page/shelf-info` replies `{ summary: null }` and
+  `page/shelf-get` fails with `E_SESSION_NOT_FOUND`.
 - A shelf never gets data of another capture than the one that was the last capture when its token was
   granted. To use a newer capture, the user opens the shelf again.
 
 ### 7.9 Finalize and save (offscreen document)
-`offscreen/finalize { sessionId, tabId, autoSave, saveTiles, saveFull, folderName }` (`autoSave`: section 8):
-1. The session must exist and belong to `tabId` (`E_SESSION_NOT_FOUND` otherwise; a session of
-   another tab looks like an unknown one). The same session and tab, finalized before, returns its
-   summary again (a second Done, or a retry after a lost reply, does not build twice). Two calls
-   at the same time share one build.
-2. One finalize runs at a time. The old last capture is dropped. The session is finished (frames in
-   progress end first) and read with `takeForAssembly`.
-3. `planAssembly`, `planTiles`; `src/render` builds each tile with at most 2 decoded bitmaps, then
-   the thumbnail, then the full PNG in chunks of at most 512 rows (`png-stream.js`). One tile that
-   is not scaled (`fitsOneImage`) is the same `Blob` as the full image. One tile that is scaled is
-   built on its own, and `fitsOneImage` is false.
-4. The session is released (its slices are freed) and the outputs become the last capture.
-5. The files are saved (7.3) and `summary.save` is set. A save failure never fails the finalize:
-   it sets `save.error` (and `location` `none`).
+`offscreen/finalize { sessionId, tabId, autoSave, saveTiles, saveFull, folderName, documentId }`:
+1. The session must exist and belong to `tabId` and the document (`E_SESSION_NOT_FOUND` otherwise; a
+   session of another tab or document looks like an unknown one: the handler checks the document of
+   the session, or of the capture that it became, before it calls the finalizer). The same session
+   and tab, finalized before, returns its summary again (a second Done, or a retry after a lost
+   reply, does not build twice). Two calls at the same time share one build.
+2. One finalize runs at a time. The old last capture is dropped (reason `'replaced'`, 7.6). The
+   session is finished (frames in progress end first) and read with `takeForAssembly`.
+3. `planAssembly`, `planCaptureTiles`; `src/render` builds each tile with at most 2 decoded bitmaps,
+   then the thumbnail, then the full PNG in chunks of at most 512 rows (`png-stream.js`). One tile
+   that is not scaled (`fitsOneImage`) is the same `Blob` as the full image. One tile that is scaled
+   is built on its own, and `fitsOneImage` is false.
+4. The session is released (its slices are freed) and the outputs become the last capture, bound to
+   the document of the session.
+5. The saver runs with `autoSave` (7.3): with auto-save off it writes nothing and `summary.save` is
+   "Not saved". A save failure never fails the finalize: it sets `save.error`.
 6. Failure in step 3: `E_INTERNAL`. The session stays finished until `SESSION_TTL_MS`, so Done can
    be tried again.
+
+Saves that the user asks for: `offscreen/save-output { sessionId, tabId, saveTiles, saveFull,
+folderName, documentId }` (worker, for `page/save`; always every file) and `offscreen/last-save
+{ sessionId, item, saveTiles, saveFull, folderName }` (capture page) run the saver on the last capture
+(`last.require`: the page of the session for the worker, the session ID for the capture page). Every
+file (`'all'`): when `summary.save` already says that every file was written (`location` not `none`,
+no `error`), that `SaveInfo` comes back and nothing is written; else the saver runs, and the result
+replaces `summary.save` (`last.setSummary`, only while that capture is still the last one). One save
+of every file runs at a time for a capture: a second request joins the running one. One item
+(`'full'`, a tile index): the saver writes that file (`only`), the reply is its `SaveInfo`, and the
+summary does not change.
 
 `sw/download { files }` (offscreen → SW): each file is `{ path, url }`. `path` is relative to
 Downloads: 1 to 4 clean segments (`isDownloadPath`), the first one is `folderName`. `url` is
@@ -1471,30 +1600,20 @@ the counts only.
   this tab. Press Esc to cancel." The worker sets it after `page/session-open` worked, and clears it (empty
   badge, the title of the manifest) when `page/finish` worked and on `page/cancel`. Chrome clears a
   tab-specific badge when the tab navigates or closes. The state is only UI: a failing call is
-  ignored, and it never fails a message. It is separate from the `!` badge of a failed start.
+  ignored, and it never fails a message. It is separate from the `!` badge of a failed start, which is
+  also shown, for 4 s, when Alt+Shift+V is pressed in a tab where a capture runs ("Finish or cancel the
+  capture in this tab first.").
 - **Welcome page on install** (`src/sw/welcome.js`). The worker registers `chrome.runtime.onInstalled` at the top
   level. For the reason `install` (and no other: not `update`, `chrome_update` or `shared_module_update`; a
   reload of the extension is an `update`) it opens `options.html#welcome` in a new tab. It needs no
   permission and never throws (a tab that cannot open gives `false`). This is the one tab that Spool opens by
   itself; the result tab still never opens by default.
-- **Save question** (`src/sw/first-save.js`). A capture that Spool saves to Downloads because no folder is
-  chosen (`save.location === 'downloads'`, files saved, `needsPermission` false, no `save.error`, no warning in
-  the summary) gets `summary.save.askFolder = true` in the reply of `page/finish`, on the first
-  `MAX_SAVE_ASKS` (3) such captures. The worker keeps the number of asks in `chrome.storage.local`
-  (`saveFolderAsks`) and adds one before it answers; a flag `firstSavePrompted === true` of version 1.0.0
-  counts as one. Two captures that finish together take the asks one after the other. A storage that fails
-  counts as "do not ask". Why three: the toast can be missed (the user closes the tab at once), and a question
-  that is spent when it is handed out is gone for good. The toast shows "Save to Pictures › Screenshots?"
-  with **Set up** and **Not now** (section 5); **Not now** stores nothing. The user ends the question with
-  **Keep using Downloads** (welcome page) or **Use Downloads instead** (settings), which set the count to its
-  limit. After the third ask only the link **Change** of the caption remains. The question is not asked for a
-  capture that has `needsPermission` (that has its own block), for a folder that failed, or when nothing was
-  saved. No image data goes into `chrome.storage`.
-- **Teaching toast** (`src/sw/teach.js`). The toast of a long capture teaches the key that pastes the full image and the shelf key,
-  and a toast that hides after 6 s teaches nothing to a person who looks at the page. For the first `MAX_STICKY_LONG_TOASTS` (3)
-  captures of more than one tile the worker sets `summary.teach = true` in the reply of `page/finish`, and the toast stays until the
-  user closes it. The count is one number in `chrome.storage.local` (`longToastsShown`), taken one capture after the other; a storage
-  that fails gives a toast that hides by itself. After the third, a long toast has its normal 6 s.
+- **No save question, no teaching toast** (version 2). `page/finish` no longer sets
+  `summary.save.askFolder` or `summary.teach`: nothing is saved by default, and the toast of a long
+  capture stays until the user closes it. `src/sw/teach.js` is gone. `src/sw/first-save.js` (the count
+  `saveFolderAsks` in `chrome.storage.local`) stays only because the options page still imports
+  `silenceSaveQuestion`; the worker does not call it, and the last cleanup removes it. No image data goes
+  into `chrome.storage`.
 - **Shortcut keys.** The worker reads `chrome.commands.getAll()` for each start and puts
   `shortcuts: { start, insert }` into the `PageConfig` as the browser spells them, and `keys` written for the system. Windows and
   Linux give words joined by "+", a Mac gives glyphs with no "+" ("⌃⇧V"); `shortcutParts` in `src/lib/keys.js` reads both on every system and
