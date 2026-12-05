@@ -14,7 +14,7 @@
 
 import { findServiceWorker, startCapture, workerCounts, workerEvents } from './fixtures.js';
 import { decodePng } from '../test/helpers/png-decode.js';
-import { PollAbort, base64ToBytes, pollUntil } from './util.js';
+import { PollAbort, base64ToBytes, delay, pollUntil } from './util.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
 /** @typedef {import('@playwright/test').BrowserContext} BrowserContext */
@@ -466,14 +466,15 @@ export function waitForText(page, text, timeoutMs = 20_000) {
 }
 
 /**
- * Presses a button of the toast or the shelf with the mouse (a trusted click in the middle of its
- * box). The card moves in for 250 ms, so the box is read again until it stands still.
+ * The middle of a button of the toast or the shelf, in viewport CSS px. The card moves in for
+ * 250 ms, so the box is read again until it stands still.
  * @param {Page} page
  * @param {string | RegExp} name  The accessible name of the button.
- * @param {{ even?: 'disabled' }} [options]  `even: 'disabled'`: click it although it is off (a
- *   test that proves that the click does nothing). Else the click waits until the button is on.
+ * @param {{ even?: 'disabled' }} [options]  `even: 'disabled'`: also a button that is off. Else
+ *   this waits until the button is on.
+ * @returns {Promise<{ x: number, y: number }>}
  */
-export async function pressCardButton(page, name, options = {}) {
+async function cardButtonCentre(page, name, options = {}) {
   const node = await waitForAx(page, 'button', name);
   /** @type {number[] | null} */
   let last = null;
@@ -482,8 +483,8 @@ export async function pressCardButton(page, name, options = {}) {
       const fresh = (await axNodes(page)).find(
         (n) => n.role === 'button' && nameMatches(n.name, name) && n.backendNodeId !== undefined,
       );
-      // The insert button of the shelf is off while the card is new (clickjacking guard): a click
-      // on it would do nothing.
+      // A disabled button (a capture that is gone, a Save that is under way) would take the click
+      // and do nothing.
       if (fresh?.disabled && options.even !== 'disabled') {
         last = null;
         return null;
@@ -502,14 +503,41 @@ export async function pressCardButton(page, name, options = {}) {
   );
   const xs = [box[0], box[2], box[4], box[6]].map(Number);
   const ys = [box[1], box[3], box[5], box[7]].map(Number);
-  const x = xs.reduce((a, b) => a + b, 0) / 4;
-  const y = ys.reduce((a, b) => a + b, 0) / 4;
+  return { x: xs.reduce((a, b) => a + b, 0) / 4, y: ys.reduce((a, b) => a + b, 0) / 4 };
+}
+
+/**
+ * Presses a button of the toast or the shelf with the mouse (a trusted click in the middle of its
+ * box).
+ * @param {Page} page
+ * @param {string | RegExp} name  The accessible name of the button.
+ * @param {{ even?: 'disabled' }} [options]  `even: 'disabled'`: click it although it is off (a
+ *   test that proves that the click does nothing). Else the click waits until the button is on.
+ */
+export async function pressCardButton(page, name, options = {}) {
+  const { x, y } = await cardButtonCentre(page, name, options);
   await page.mouse.click(x, y);
 }
 
 /**
- * After Done the toast takes the place of the overlay (in the same task), so the page has one host
- * until the toast closes. Esc closes the toast; this presses it until the host is gone.
+ * Moves the pointer over a button of the toast or the shelf, without a click. A card that stays
+ * (the toast of a long capture, the shelf) takes Esc only while the pointer is over it.
+ * @param {Page} page
+ * @param {string | RegExp} name  The accessible name of the button.
+ */
+export async function hoverCardButton(page, name) {
+  const { x, y } = await cardButtonCentre(page, name, { even: 'disabled' });
+  await page.mouse.move(x, y, { steps: 3 });
+}
+
+/** The accessible name of the close button of the toast and of the shelf card. */
+export const CLOSE_CARD = 'Close (Esc)';
+
+/**
+ * After Finish the toast takes the place of the overlay (in the same task), so the page has one
+ * host until the toast closes. The toast of a capture that is one screenshot closes with Esc. The
+ * toast of a longer capture stays: it takes Esc only while the pointer is over it or the focus is
+ * inside (a chat stops its answer with Esc), so this clicks its close button, as a user does.
  * @param {Page} page
  */
 export async function dismissToast(page) {
@@ -518,6 +546,12 @@ export async function dismissToast(page) {
     async () => {
       if ((await overlayHostCount(page)) === 0) return true;
       await page.keyboard.press('Escape');
+      await delay(150);
+      if ((await overlayHostCount(page)) === 0) return true;
+      const nodes = await axNodes(page);
+      if (nodes.some((n) => n.role === 'button' && n.name === CLOSE_CARD)) {
+        await pressCardButton(page, CLOSE_CARD).catch(() => undefined);
+      }
       return false;
     },
     { timeoutMs: 30_000, intervalMs: 300, message: 'the toast did not close' },
