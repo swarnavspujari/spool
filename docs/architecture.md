@@ -1005,7 +1005,8 @@ There is no build step for the extension. These parts support it:
   - `verify` checks the lock file, builds the zip twice and compares the two, installs the tools
     with `npm ci --ignore-scripts`, checks the npm signatures, and runs `npm run check`.
   - `e2e` is a matrix with one job for each Playwright project: `scale-1`, `scale-1.25`,
-    `scale-1.5`, `scale-2` and `perf`.
+    `scale-1.5`, `scale-2` and `perf`. `scale-1` runs every spec and is split into five jobs with
+    Playwright's `--shard`, so that each job ends well inside the global timeout.
   - `gate`, named **CI result**, passes only when every job passed. It is the one check that a
     ruleset requires.
 - The platform workflow (`.github/workflows/platforms.yml`) runs the unit tests and the package

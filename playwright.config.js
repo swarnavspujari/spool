@@ -14,7 +14,8 @@
  * - The core scenarios (tag @core) run at four device scale factors. All other specs run at 1.
  *   The scale is the custom option `scale` (a real device scale factor of the browser, not
  *   Playwright's emulation: see e2e/fixtures.js).
- * - CI runs one project per job (`--project scale-1.5`). The workflow sets
+ * - CI runs one project per job (`--project scale-1.5`), and splits the large project scale-1 over
+ *   several jobs with `--shard` (see .github/workflows/ci.yml). The workflow sets
  *   SPOOL_E2E_EXPECTED_PROJECTS to the project names that it runs. When this file defines other
  *   projects, the run stops at once, so that a new device scale cannot be left out of CI.
  * - CI retries a failed test once. A test that passes only on the retry is "flaky": it is not a
@@ -90,7 +91,8 @@ export default defineConfig(/** @type {import('@playwright/test').PlaywrightTest
   retries: isCI ? 1 : 0,
   forbidOnly: isCI,
   // CI: stop the run with a report before the step timeout of the workflow (6 min) kills it
-  // without one. One project takes about 2 min in CI.
+  // without one. One job (a project, or a shard of scale-1) takes about 2 min in CI. A job that
+  // comes near this limit needs another shard, not a higher limit: a hang must still end the run.
   globalTimeout: isCI ? 5 * 60_000 : 0,
   timeout: 120_000,
   expect: { timeout: 10_000 },
