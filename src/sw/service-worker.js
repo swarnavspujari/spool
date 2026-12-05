@@ -11,7 +11,6 @@ import { createHandlers, dropTabSessions } from './handlers.js';
 import { createRouter } from './router.js';
 import { startCapture, startFromCommand } from './start.js';
 import { onInstalled } from './welcome.js';
-import { settingsMigrated } from '../shared/settings.js';
 
 const router = createRouter(createHandlers(), {
   runtimeId: chrome.runtime.id,
@@ -29,12 +28,9 @@ chrome.commands.onCommand.addListener((command, tab) => {
 
 chrome.runtime.onMessage.addListener(router);
 
-// The welcome page opens on install only (not on an update or a reload). An update moves the old
-// default values of version 1 once (migrateSettings); the worker also runs it before it first reads
-// the settings, so a worker that stopped part-way finishes it at its next start.
+// The welcome page opens on install only (not on an update or a reload).
 chrome.runtime.onInstalled.addListener((details) => {
   void onInstalled(details);
-  if (details.reason === 'update') void settingsMigrated();
 });
 
 // A closed tab ends the page agent: drop the unfinished sessions of that tab. dropTabSessions()

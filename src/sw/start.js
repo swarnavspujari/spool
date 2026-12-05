@@ -18,7 +18,7 @@ import {
   RESTRICTED_SCHEMES,
 } from '../shared/constants.js';
 import { ERR, MSG, PROTOCOL_VERSION, TARGET, isDocumentId } from '../shared/protocol.js';
-import { loadSettings, normalizeSettings, settingsMigrated } from '../shared/settings.js';
+import { loadSettings, normalizeSettings } from '../shared/settings.js';
 import { offscreenExists, sendToOffscreen } from './offscreen-client.js';
 
 /** @typedef {import('../shared/types.js').PageConfig} PageConfig */
@@ -191,7 +191,7 @@ export function createStarter(deps = {}) {
   const cancel = deps.cancel ?? ((handle) => clearTimeout(/** @type {any} */ (handle)));
   const newSessionId = deps.newSessionId ?? (() => crypto.randomUUID());
   const newToken = deps.newToken ?? (() => crypto.randomUUID());
-  const readSettings = deps.readSettings ?? (() => settingsMigrated().then(() => loadSettings()));
+  const readSettings = deps.readSettings ?? (() => loadSettings());
   const platform = deps.platform ?? systemPlatform();
   const readShortcutKeys = deps.readShortcutKeys ?? (() => readShortcuts(platform));
   const registerShelfToken =

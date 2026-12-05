@@ -730,10 +730,11 @@ URL needs the bytes in a message and a copy in the worker.
 ### 7.4 First run
 
 `runtime.onInstalled` with the reason `install` opens `options.html#welcome`. An update, a reload or
-a browser update opens nothing. An update to version 2 moves the stored values that are the old
-defaults of version 1 (overlap 80, maximum length 40,000) to the new defaults, once; any other stored
-value stays. The mark is written in the same storage call as the values, and the worker also runs
-the migration before it first reads the settings, so a stop part-way is finished at the next start.
+a browser update opens nothing. In settings that version 1 wrote (they have none of the keys that
+version 2 added), the old defaults (overlap 80, maximum length 40,000) read as the new defaults; any
+other stored value stays. This happens at every read and writes nothing, so a device still on
+version 1 that saves through sync later is read right again, and an 80 chosen in version 2 (stored
+with the new keys) stays.
 The Settings page saves only the values that changed in its form and follows the storage while it
 is open, so a switch turned on the capture page meanwhile is not undone. The Welcome page shows three steps (start with the key and choose
 the area, press the finish button, paste), then "For the rest, press Alt+Shift+V there, click 1, then

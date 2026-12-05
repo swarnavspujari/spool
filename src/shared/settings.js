@@ -40,22 +40,32 @@ export const SETTINGS_LIMITS = Object.freeze({
 export const SETTINGS_STORAGE_KEY = 'settings';
 
 /**
- * The key of the migration mark in chrome.storage.sync: the settings version that the stored
- * values were moved to. Missing: an install of version 1 that was never migrated (or a new one).
- */
-export const SETTINGS_VERSION_KEY = 'settingsVersion';
-/** The settings version of this release. */
-export const SETTINGS_VERSION = 2;
-
-/**
- * The defaults of version 1 that version 2 changed, with their new value. A stored value that is
- * still the old default was not chosen by the user (version 1 stored every value at each save),
- * so it moves to the new default; any other value is the user's choice and stays.
+ * The defaults of version 1 that version 2 changed, with their new value. In settings that
+ * version 1 wrote, a value that is still the old default was not chosen by the user (version 1
+ * stored every value at each save), so it reads as the new default; any other value is the user's
+ * choice and stays.
  */
 const OLD_DEFAULTS = Object.freeze([
   Object.freeze({ key: 'overlapCss', was: 80, now: DEFAULT_SETTINGS.overlapCss }),
   Object.freeze({ key: 'maxHeightCss', was: 40_000, now: DEFAULT_SETTINGS.maxHeightCss }),
 ]);
+
+/**
+ * The keys that version 2 added. Version 1 drops unknown keys and writes the whole object at each
+ * save, so settings that it wrote have none of them; version 2 writes the whole object too, so
+ * settings that it wrote have all of them. The keys travel inside the one stored value: a device
+ * that is still on version 1 and saves its settings through sync takes them away again.
+ */
+const VERSION_2_KEYS = Object.freeze(['autoStart', 'tileDetail', 'pasteAdvance', 'copyOnFocus', 'autoSave']);
+
+/**
+ * True for stored settings that version 1 wrote: an object with none of the keys of version 2.
+ * @param {Record<string, unknown>} r
+ * @returns {boolean}
+ */
+function writtenByVersion1(r) {
+  return !VERSION_2_KEYS.some((key) => Object.hasOwn(r, key));
+}
 
 /**
  * @param {unknown} v
@@ -80,13 +90,21 @@ function bool(v, fallback) {
  * Returns complete, valid settings from any input. Unknown keys are dropped; bad values fall back
  * to defaults; numbers are rounded and clamped. A stored value from version 1 has no `autoSave`,
  * `autoStart`, `tileDetail`, `pasteAdvance` or `copyOnFocus`: each gets its default, so an
- * existing install stops saving by itself (`autoSave: false`). `saveTiles` and `saveFull` are
- * never both false (see below).
+ * existing install stops saving by itself (`autoSave: false`). In such a value, `overlapCss` 80
+ * and `maxHeightCss` 40,000 (the old defaults) read as the new defaults. This happens at every
+ * read and nothing is written: the values that version 2 stores have its keys, so a value chosen
+ * in version 2 (also 80) is kept, and settings that a device still on version 1 writes later
+ * through sync read right again. `saveTiles` and `saveFull` are never both false (see below).
  * @param {unknown} raw
  * @returns {Settings}
  */
 export function normalizeSettings(raw) {
-  const r = typeof raw === 'object' && raw !== null ? /** @type {Record<string, unknown>} */ (raw) : {};
+  /** @type {Record<string, unknown>} */
+  let r = typeof raw === 'object' && raw !== null ? /** @type {Record<string, unknown>} */ (raw) : {};
+  if (writtenByVersion1(r)) {
+    r = { ...r };
+    for (const { key, was, now } of OLD_DEFAULTS) if (r[key] === was) r[key] = now;
+  }
   const d = DEFAULT_SETTINGS;
   const tier = typeof r.tileTier === 'string' && Object.hasOwn(TILE_TIERS, r.tileTier) ? r.tileTier : d.tileTier;
   const detail =
@@ -110,58 +128,6 @@ export function normalizeSettings(raw) {
     saveFull,
     folderName: sanitizePathSegment(r.folderName, 40, d.folderName),
   };
-}
-
-/**
- * The one-time migration of the stored settings to version 2: `overlapCss` 80 becomes 160 and
- * `maxHeightCss` 40,000 becomes 100,000 (the old defaults); every other value stays as it is
- * stored. Runs once: the mark `SETTINGS_VERSION_KEY` is written in the same `set` call as the
- * values, so both are stored or neither is. A worker that stops before that call runs it again
- * at its next start; one that stops after it finds the mark and does nothing, so a value that the
- * user set to 80 later is never moved.
- * @param {chrome.storage.StorageArea} [area]
- * @returns {Promise<boolean>}  True when a value was moved.
- */
-export async function migrateSettings(area = chrome.storage.sync) {
-  const mark = (await area.get(SETTINGS_VERSION_KEY))?.[SETTINGS_VERSION_KEY];
-  if (typeof mark === 'number' && mark >= SETTINGS_VERSION) return false;
-  const stored = (await area.get(SETTINGS_STORAGE_KEY))?.[SETTINGS_STORAGE_KEY];
-  /** @type {Record<string, unknown>} */
-  const items = { [SETTINGS_VERSION_KEY]: SETTINGS_VERSION };
-  let moved = false;
-  if (typeof stored === 'object' && stored !== null && !Array.isArray(stored)) {
-    /** @type {Record<string, unknown>} */
-    const next = { ...stored };
-    for (const { key, was, now } of OLD_DEFAULTS) {
-      if (next[key] === was) {
-        next[key] = now;
-        moved = true;
-      }
-    }
-    if (moved) items[SETTINGS_STORAGE_KEY] = next;
-  }
-  await area.set(items);
-  return moved;
-}
-
-/** @type {Promise<void> | null} */
-let migration = null;
-
-/**
- * Starts `migrateSettings` once in this context and gives every caller the same promise. The
- * service worker starts it on an update (`runtime.onInstalled`) and waits for it before it first
- * reads the settings. Never rejects: a migration that fails is tried again at the next start of
- * the worker.
- * @returns {Promise<void>}
- */
-export function settingsMigrated() {
-  migration ??= migrateSettings().then(
-    () => undefined,
-    (e) => {
-      console.error('Spool: could not migrate the settings.', e);
-    },
-  );
-  return migration;
 }
 
 /**

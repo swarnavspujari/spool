@@ -2145,15 +2145,22 @@ line when it rewrites that section.
 `settleMs`, `hideOverlays`, `tileTier` and `folderName` are unchanged. A value that version 1 stored
 has none of the new keys, so each gets its default: an existing install stops saving by itself.
 
-**One-time migration** (`migrateSettings`). Version 1 stored every value at each save, so an install
-that ever saved Settings has the old defaults stored: Auto would stop at 40,000 px. A stored
-`overlapCss` of exactly 80 becomes 160 and a stored `maxHeightCss` of exactly 40,000 becomes 100,000;
-every other stored value is the user's choice and stays, and the other keys are not touched. It runs
-once: the mark `settingsVersion: 2` (in `chrome.storage.sync`) goes into the same `set` call as the
-values, so both are stored or neither is. The worker starts it on `runtime.onInstalled` with the reason
-`update`, and waits for it (`settingsMigrated`, one promise for the life of the worker) before it first
-reads the settings; a worker that stopped before the write runs it again at its next start, and one
-that stopped after it finds the mark. A new install only gets the mark.
+**The old defaults of version 1** (`normalizeSettings`). Version 1 stored every value at each save, so
+an install that ever saved Settings has the old defaults stored: Auto would stop at 40,000 px. In a
+stored value that version 1 wrote, an `overlapCss` of exactly 80 reads as 160 and a `maxHeightCss` of
+exactly 40,000 reads as 100,000; every other value is the user's choice and stays. Version 1 drops
+unknown keys and writes the whole object, so what it wrote has none of the keys that version 2 added
+(`autoStart`, `tileDetail`, `pasteAdvance`, `copyOnFocus`, `autoSave`); version 2 also writes the
+whole object, so what it wrote has all of them. This happens at every read (`loadSettings`, and the
+new value of `storage.onChanged` on the capture page and in Settings) and writes nothing: there is no
+migration step and no mark. The first save in version 2 stores the values as they read. A value
+chosen in version 2, 80 included, is stored with the new keys and stays. A device still on version 1
+that saves its Settings later through sync writes a value without the new keys, and its 80 and 40,000
+read as the new defaults again (a mark beside the settings could not tell that write apart, which
+2.0.0 did). The one case that reads wrong: an 80 or 40,000 chosen in version 2 reads as the new
+default after a device on version 1 saves, because that write carries nothing that says the value was
+chosen. The mark `settingsVersion` that 2.0.0 wrote stays in `chrome.storage.sync`, unread; it keeps
+a device still on 2.0.0 from running its migration again over a value chosen in version 2.
 
 ### 8.2 Messages (`src/shared/protocol.js`)
 
