@@ -107,6 +107,8 @@ describe('release-notes.mjs', () => {
       const text = readFileSync(out, 'utf8');
       assert.match(text, new RegExp(`spool-${version.replace(/\./g, '\\.')}\\.zip`));
       assert.match(text, /^Hello\./);
+      assert.match(text, /Download `spool\.zip` \(or `spool-[\d.]+\.zip`; both are the same file\)/);
+      assert.match(text, /`spool\.zip` is the same file as `spool-[\d.]+\.zip`/);
       assert.match(text, /Permissions:/);
       assert.doesNotMatch(text, /\{\{/);
       const bad = run('9.9.9');
