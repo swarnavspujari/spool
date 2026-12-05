@@ -11,7 +11,6 @@ import { shortcutParts } from '../lib/keys.js';
 import { downloadsPlace } from '../lib/labels.js';
 import { TILE_DETAILS, TILE_TIERS } from '../shared/constants.js';
 import { DEFAULT_SETTINGS, SETTINGS_LIMITS, normalizeSettings } from '../shared/settings.js';
-import { PICTURES_PLACE } from './setup-model.js';
 
 /** @typedef {import('../shared/types.js').Settings} Settings */
 
@@ -69,12 +68,13 @@ export const FOLDER_NAME_MAX_LENGTH = 40;
 
 /**
  * Form sections, in display order. The page adds the "Shortcut" section itself: the browser
- * owns that key, so it is not a setting of Spool.
+ * owns that key, so it is not a setting of Spool. The "Saving" section also holds the folder
+ * block, which is not a setting (the handle lives in IndexedDB, see src/ui/folder-store.js).
  */
 export const GROUPS = Object.freeze([
   Object.freeze({ id: 'capture', title: 'Capture' }),
-  Object.freeze({ id: 'output', title: 'Output' }),
-  Object.freeze({ id: 'location', title: 'Save location' }),
+  Object.freeze({ id: 'screenshots', title: 'Screenshots' }),
+  Object.freeze({ id: 'saving', title: 'Saving' }),
 ]);
 
 /**
@@ -180,14 +180,14 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
         group: 'capture',
         label: 'Maximum length',
         unit: 'px',
-        help: 'A safety stop for endless feeds. Counted in page pixels.',
+        help: 'Auto stops here. Counted in page pixels.',
       },
       [20_000, 40_000, 100_000],
     ),
     booleanField('hideOverlays', {
       group: 'capture',
-      label: 'Hide sticky and fixed bars',
-      help: 'Keeps headers and footers from repeating down the image.',
+      label: 'Hide bars and buttons that float over the page',
+      help: 'Keeps headers, composers and floating buttons from repeating down the image.',
     }),
     booleanField('autoStart', {
       group: 'capture',
@@ -197,7 +197,7 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
     Object.freeze({
       type: 'choice',
       key: 'tileTier',
-      group: 'output',
+      group: 'screenshots',
       label: 'AI screenshot size',
       help: 'How Spool cuts the tall image for your AI.',
       options: Object.freeze(
@@ -216,7 +216,7 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
     Object.freeze({
       type: 'choice',
       key: 'tileDetail',
-      group: 'output',
+      group: 'screenshots',
       label: 'AI screenshot detail',
       help: 'Compact makes about half as many screenshots on a scaled display.',
       options: Object.freeze(
@@ -233,41 +233,39 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
       defaultValue: DEFAULT_SETTINGS.tileDetail,
     }),
     booleanField('copyOnDone', {
-      group: 'output',
-      label: 'Copy the full image when you finish',
-      help:
-        'Some systems keep a history of what you copy (Windows, and a Mac with Universal ' +
-        'Clipboard). Turn this off to copy only when you ask.',
+      group: 'screenshots',
+      label: 'Copy screenshot 1 when you finish',
+      help: 'It is ready to paste at once. Turn this off to copy only when you click a number.',
     }),
     booleanField('pasteAdvance', {
-      group: 'output',
-      label: 'Load the next screenshot after each paste',
-      help: 'In a chat tab, press Paste once for each screenshot.',
+      group: 'screenshots',
+      label: 'Copy the next screenshot after each paste',
+      help: 'In a chat tab, you paste once for each screenshot.',
     }),
     booleanField('copyOnFocus', {
-      group: 'output',
+      group: 'screenshots',
       label: 'Copy the next screenshot when you come back',
       help: 'In the small capture window, for desktop apps.',
     }),
-    booleanField('saveTiles', {
-      group: 'output',
-      label: 'Save AI screenshots',
-      help: 'One PNG each. Save all includes them.',
-    }),
-    booleanField('saveFull', {
-      group: 'output',
-      label: 'Save full image',
-      help: 'One tall PNG for people and for your records.',
-    }),
     booleanField('autoSave', {
-      group: 'location',
+      group: 'saving',
       label: 'Save every capture',
       help: 'Off: nothing is written to disk until you press Save.',
+    }),
+    booleanField('saveTiles', {
+      group: 'saving',
+      label: 'A save includes the AI screenshots',
+      help: 'One PNG for each screenshot.',
+    }),
+    booleanField('saveFull', {
+      group: 'saving',
+      label: 'A save includes the full image',
+      help: 'One tall PNG for people and for your records.',
     }),
     Object.freeze({
       type: 'text',
       key: 'folderName',
-      group: 'location',
+      group: 'saving',
       label: 'Downloads folder name',
       noun: 'folder name',
       help:
@@ -402,8 +400,10 @@ export function settingsToForm(settings) {
 }
 
 /**
- * Converts form values to complete, valid settings. A number that is empty or not a plain
- * decimal becomes the default. A number outside the limits is moved to the nearest limit.
+ * Converts form values to complete, valid settings. Every key of `Settings` must have a field in
+ * the form: `options.js` saves `formToSettings(readForm())`, so a key that the form leaves out
+ * would go back to its default on every save (it would undo, for one, the copy-on-focus switch of
+ * the capture page). A number that is empty or not a plain decimal becomes the default. A number outside the limits is moved to the nearest limit.
  * Unknown keys are ignored.
  * @param {FormRecord | null | undefined} record
  * @returns {Settings}
@@ -522,96 +522,164 @@ export function describeAdjustments(adjustments) {
   return parts.join(' ');
 }
 
+// ---------------------------------------------------------------------------------------------
+// The two "A save includes" boxes
+// ---------------------------------------------------------------------------------------------
+
 /**
- * Warnings about a combination of settings that is valid but not useful.
- * @param {unknown} settings
- * @returns {string[]}
+ * A save always includes something, so the two "A save includes" boxes are never both off.
+ * `normalizeSettings` enforces it on the stored values; this keeps the form honest while the
+ * user edits: unticking the last box that is on ticks the other one.
+ * @param {FormRecord} record  The form as it is now.
+ * @param {'saveTiles' | 'saveFull'} changed  The box that the user just changed.
+ * @returns {FormRecord}  The same record, or a copy with the other box ticked.
  */
-export function settingsWarnings(settings) {
-  const s = normalizeSettings(settings);
-  /** @type {string[]} */
-  const out = [];
-  if (!s.saveTiles && !s.saveFull) {
-    out.push('Save all will have nothing to save. Turn on AI screenshots, the full image, or both.');
-  }
-  return out;
+export function keepOneSaveChoice(record, changed) {
+  const other = changed === 'saveTiles' ? 'saveFull' : 'saveTiles';
+  if (parseBooleanInput(record[changed]) !== false) return record;
+  if (parseBooleanInput(record[other]) !== false) return record;
+  return { ...record, [other]: true };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Save folder (the "Save location" group)
+// Save folder (the "Saving" group)
 // ---------------------------------------------------------------------------------------------
 
 /** @typedef {'granted' | 'prompt' | 'denied'} FolderPermission */
+/** @typedef {'none' | 'granted' | 'prompt' | 'denied' | 'missing'} FolderState */
 
 /**
  * What the page shows about the chosen save folder.
  * @typedef {Object} SaveFolderView
  * @property {string} title        The place ("Pictures › Screenshots"), or the Downloads place
  *                                 when no folder is chosen.
- * @property {'none' | FolderPermission} state
- * @property {string} help         One line under the title.
- * @property {string} note         The line about the permission lifetime. Empty when it does not
- *                                 apply.
- * @property {{ id: 'pictures' | 'other' | 'reconnect', label: string } | null} primary
- *   The button that fixes the state (amber). `pictures` and `other` open the picker.
+ * @property {FolderState} state
+ * @property {string} help         What follows the title ("ready").
+ * @property {string} text         The line that the page shows: the title and the help joined with
+ *                                 " · " ("Pictures › Screenshots · ready"). With no folder it is
+ *                                 the help alone: "Save writes to Downloads › Spool."
+ * @property {string} note         A second line about the permission. Empty when it does not apply.
+ * @property {{ id: 'pictures' | 'other' | 'allow', label: string } | null} primary
+ *   The button that fixes the state (amber). `pictures` and `other` open the picker, `allow` asks
+ *   Chrome for access to the chosen folder.
  * @property {boolean} showChange  "Change folder" (the user picks another folder).
- * @property {boolean} showOther   "Choose another folder" (no folder is chosen yet).
  * @property {boolean} showClear   "Use Downloads instead" (a folder is chosen).
  */
 
 /**
- * Chrome ends the permission of a folder when the last page of the extension closes, unless
- * the user chooses "Allow on every visit" in the prompt (docs/browser-behavior.md).
+ * The state of the save folder: from the permission and whether the folder is still there.
+ * `exists` only matters when the permission is `granted` (a folder cannot be looked at without
+ * access, and a folder that Chrome refuses is not a folder that is gone).
+ * @param {{ hasFolder: boolean, permission: FolderPermission, exists?: boolean }} input
+ * @returns {FolderState}
  */
-const PERMISSION_NOTE =
-  'Your browser may forget this folder when you close this tab or restart. ' +
-  'When you reconnect, choose “Allow on every visit” to stop that.';
+export function classifyFolder({ hasFolder, permission, exists = true }) {
+  if (!hasFolder) return 'none';
+  if (permission === 'granted') return exists ? 'granted' : 'missing';
+  return permission;
+}
+
+/** Said under a folder that Chrome has not allowed yet. The words are final (docs/contracts.md 6.3). */
+const ALLOW_NOTE =
+  "If Chrome offers 'Allow on every visit', choose it. Then saving never asks again.";
 
 /**
  * Text and buttons for the save folder, from what the page knows: the place of the chosen
- * folder (null when none), its permission state, whether it was made below a picked folder, and
- * the name of the Downloads folder.
+ * folder (null when none), its permission, whether it is still there, and the name of the
+ * Downloads folder. No state claims more than the browser has said.
  * @param {{ label: string | null, permission: FolderPermission, folderName: string,
- *   subPath?: readonly string[] }} input
+ *   subPath?: readonly string[], exists?: boolean }} input
  *   `label`: the place of the target ("Pictures › Screenshots"), made with `targetPlace`.
  * @returns {SaveFolderView}
  */
-export function describeSaveFolder({ label, permission, folderName, subPath = [] }) {
+export function describeSaveFolder({ label, permission, folderName, subPath = [], exists = true }) {
   const downloads = downloadsPlace(folderName);
-  if (label === null) {
+  const state = classifyFolder({ hasFolder: label !== null, permission, exists });
+  if (state === 'none') {
     return {
       title: downloads,
-      state: 'none',
-      help: 'Default until you pick.',
+      state,
+      help: `Save writes to ${downloads}.`,
+      text: `Save writes to ${downloads}.`,
       note: '',
-      primary: { id: 'pictures', label: `Save to ${PICTURES_PLACE}` },
+      primary: { id: 'pictures', label: 'Choose a folder' },
       showChange: false,
-      showOther: true,
       showClear: false,
     };
   }
-  const place = label === '' ? 'Chosen folder' : label;
-  if (permission === 'denied') {
+  const place = label === null || label === '' ? 'Chosen folder' : label;
+  // Pick again the way the folder was picked: below Pictures, or exactly as it is.
+  const again = { id: subPath.length > 0 ? 'pictures' : 'other', label: 'Choose a folder' };
+  if (state === 'granted') {
     return {
-      title: 'Folder not found',
-      state: 'denied',
-      help: `Saving to ${downloads} until you pick again.`,
+      title: place,
+      state,
+      help: 'ready',
+      text: `${place} · ready`,
       note: '',
-      primary: { id: subPath.length > 0 ? 'pictures' : 'other', label: 'Pick again' },
-      showChange: false,
-      showOther: false,
+      primary: null,
+      showChange: true,
       showClear: true,
     };
   }
-  const granted = permission === 'granted';
+  if (state === 'prompt') {
+    return {
+      title: place,
+      state,
+      help: "Chrome asks again after you close Spool's tabs or restart the browser.",
+      text: `${place} · Chrome asks again after you close Spool's tabs or restart the browser.`,
+      note: ALLOW_NOTE,
+      primary: { id: 'allow', label: 'Allow now' },
+      showChange: true,
+      showClear: true,
+    };
+  }
+  if (state === 'denied') {
+    return {
+      title: place,
+      state,
+      help: 'Chrome is blocking this folder. Choose it again.',
+      text: `${place} · Chrome is blocking this folder. Choose it again.`,
+      note: '',
+      primary: /** @type {SaveFolderView['primary']} */ (again),
+      showChange: false,
+      showClear: true,
+    };
+  }
   return {
     title: place,
-    state: permission,
-    help: granted ? 'Connected.' : `Needs one click. Saving to ${downloads} until then.`,
-    note: PERMISSION_NOTE,
-    primary: granted ? null : { id: 'reconnect', label: 'Reconnect' },
-    showChange: true,
-    showOther: false,
+    state,
+    help: 'This folder is missing. Choose another.',
+    text: `${place} · This folder is missing. Choose another.`,
+    note: '',
+    primary: /** @type {SaveFolderView['primary']} */ (again),
+    showChange: false,
     showClear: true,
   };
+}
+
+/**
+ * The line that the status bar shows after a folder was chosen.
+ * @param {string} place  "Pictures › Screenshots".
+ * @returns {string}
+ */
+export function describeFolderChosen(place) {
+  return `Saves go to ${place}. Chrome may ask once more when you save.`;
+}
+
+/**
+ * What the status bar says after "Allow now".
+ * @param {{ state: FolderPermission | 'missing' | 'failed', prompted: boolean }} access
+ * @param {string} place
+ * @returns {{ text: string, level: 'ok' | 'warn' | 'error' }}
+ */
+export function describeAllowResult({ state, prompted }, place) {
+  if (state === 'granted') return { text: `Chrome allows saving to ${place} for now.`, level: 'ok' };
+  if (state === 'missing') return { text: 'This folder is missing. Choose another.', level: 'error' };
+  if (state === 'failed') return { text: 'Spool could not use that folder. Try again.', level: 'error' };
+  if (!prompted) return { text: "Chrome didn't show the prompt. Click again.", level: 'warn' };
+  if (state === 'denied') {
+    return { text: 'Chrome is blocking this folder. Choose it again.', level: 'error' };
+  }
+  return { text: `Not allowed. Spool will not save to ${place} until you allow it.`, level: 'warn' };
 }

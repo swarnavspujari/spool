@@ -1,39 +1,36 @@
 // @ts-check
 /**
- * Options page. Builds the form from the field metadata, loads and saves the settings, and
- * shows the two shortcuts (start a capture, insert the last capture). The rules are in
+ * Options page. Builds the form from the field metadata, loads and saves the settings, shows the
+ * two shortcuts (start a capture, paste the last capture) and the folder block. The rules are in
  * form-model.js and src/shared/settings.js.
- * The address picks the view: #welcome (opened once on install) and #setup (the toast) show the
- * welcome page, #reconnect shows the settings with the reconnect card, #save scrolls to the Save
- * location group. The words of the welcome page and the card are in setup-model.js, their DOM in
- * setup-ui.js, and the folder actions in save-actions.js.
+ * The address picks the view (`describeRoute` in setup-model.js): #welcome (opened once on
+ * install) shows the welcome page; every other address shows the settings, and #save, #setup and
+ * #reconnect scroll to the folder block of the Saving group. The words of the welcome page are in
+ * setup-model.js, their DOM in setup-ui.js, and the folder actions in save-actions.js.
  * The page builds all DOM with createElement and textContent.
  */
 
 import { platformKind, shortcutParts } from '../lib/keys.js';
 import { downloadsPlace, targetPlace } from '../lib/labels.js';
-import { COMMANDS, WELCOME_HASH } from '../shared/constants.js';
+import { COMMANDS } from '../shared/constants.js';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../shared/settings.js';
-import { folderExists, folderPermission, getSaveTarget } from '../ui/folder-store.js';
+import { folderState, getSaveTarget } from '../ui/folder-store.js';
 import {
   FIELDS,
   GROUPS,
   describeAdjustments,
+  describeAllowResult,
+  describeFolderChosen,
   describeSaveFolder,
   fieldHint,
   findAdjustments,
   formToSettings,
+  keepOneSaveChoice,
   numberOptions,
   settingsToForm,
-  settingsWarnings,
 } from './form-model.js';
-import {
-  chooseFolder,
-  readReconnects,
-  reconnectFolder,
-  useDownloads,
-  writeReconnects,
-} from './save-actions.js';
+import { allowFolder, chooseFolder, useDownloads } from './save-actions.js';
+import { describeRoute } from './setup-model.js';
 import { createSetupUi } from './setup-ui.js';
 
 /** @typedef {import('./form-model.js').FieldMeta} FieldMeta */
@@ -287,8 +284,8 @@ function createFolderNameRow(field) {
   });
   const sync = () => {
     path.textContent = downloadsPlace(input.value.trim() || field.defaultValue);
-    // The help of the chosen folder names this folder too.
-    if (folderUi['title']) renderSaveFolder();
+    // With no folder chosen, the folder block names this folder too.
+    if (folderUi['text']) renderSaveFolder();
   };
   input.addEventListener('input', sync);
   controls.set(field.key, {
@@ -318,15 +315,16 @@ function createFolderNameRow(field) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Save folder (not a setting of chrome.storage: the handle lives in IndexedDB, see folder-store.js)
+// Folder block (not a setting of chrome.storage: the handle lives in IndexedDB, see folder-store.js)
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The chosen folder and its permission state, as the page last read them.
+ * The chosen folder and its state, as the page last read them. `permission` is what Chrome says
+ * now; `exists` is false only when Chrome says `granted` and the folder is gone.
  * @type {{ target: import('../ui/folder-store.js').SaveTarget | null,
- *   permission: 'granted' | 'prompt' | 'denied' }}
+ *   permission: 'granted' | 'prompt' | 'denied', exists: boolean }}
  */
-const saveFolder = { target: null, permission: 'prompt' };
+const saveFolder = { target: null, permission: 'prompt', exists: true };
 
 /** Elements of the folder row. Set by createFolderRow(). @type {Record<string, HTMLElement>} */
 const folderUi = {};
@@ -345,7 +343,7 @@ function currentPlace() {
   return target === null ? null : targetPlace(String(target.handle.name ?? ''), target.subPath);
 }
 
-/** A browser that has no folder picker cannot choose a folder: the buttons stay out. */
+/** A browser that has no folder picker cannot choose a folder: the picker buttons stay out. */
 function canPickFolder() {
   return typeof (/** @type {any} */ (globalThis).showDirectoryPicker) === 'function';
 }
@@ -355,49 +353,49 @@ function renderSaveFolder() {
   const view = describeSaveFolder({
     label: currentPlace(),
     permission: saveFolder.permission,
+    exists: saveFolder.exists,
     folderName: currentFolderName(),
     subPath: saveFolder.target?.subPath ?? [],
   });
-  const { title, help, note, primary, change, other, clear } = folderUi;
-  if (!title || !help || !note || !primary || !change || !other || !clear) return;
-  title.textContent = view.title;
-  title.dataset['state'] = view.state;
-  help.textContent = view.help;
+  const { text, note, primary, change, clear } = folderUi;
+  if (!text || !note || !primary || !change || !clear) return;
+  text.textContent = view.text;
+  text.dataset['state'] = view.state;
   note.textContent = view.note;
   note.hidden = view.note === '';
-  primary.hidden = view.primary === null || !canPickFolder();
+  // "Allow now" asks Chrome for access; the other main buttons open the folder picker.
+  primary.hidden = view.primary === null || (view.primary.id !== 'allow' && !canPickFolder());
   if (view.primary) {
     primary.textContent = view.primary.label;
     primary.dataset['action'] = view.primary.id;
   }
   change.hidden = !view.showChange || !canPickFolder();
-  other.hidden = !view.showOther || !canPickFolder();
   clear.hidden = !view.showClear;
 }
 
-/**
- * The permission of a folder, as the page shows it. A folder that is gone counts as 'denied'
- * ("Folder not found"), also when the browser still reports 'granted' for its path.
- * @param {FileSystemDirectoryHandle} handle
- * @returns {Promise<'granted' | 'prompt' | 'denied'>}
- */
-async function readPermission(handle) {
-  const permission = await folderPermission(handle);
-  return permission === 'granted' && !(await folderExists(handle)) ? 'denied' : permission;
+/** Reads the permission and the existence of the stored folder from the browser. */
+async function readFolderState() {
+  const target = saveFolder.target;
+  if (target === null) {
+    saveFolder.permission = 'prompt';
+    saveFolder.exists = true;
+    return;
+  }
+  const state = await folderState(target.handle);
+  saveFolder.permission = state === 'missing' ? 'granted' : state;
+  saveFolder.exists = state !== 'missing';
 }
 
-/** Reads the folder and its permission again (the user can change them in another tab). */
+/** Reads the folder and its state again (the user can change them in another tab). */
 async function refreshSaveFolder() {
-  const target = await getSaveTarget();
-  saveFolder.target = target;
-  saveFolder.permission = target ? await readPermission(target.handle) : 'prompt';
+  saveFolder.target = await getSaveTarget();
+  await readFolderState();
   renderSaveFolder();
-  setupUi.refreshCard();
 }
 
 /** @param {boolean} value */
 function setFolderBusy(value) {
-  for (const key of ['primary', 'change', 'other', 'clear']) {
+  for (const key of ['primary', 'change', 'clear']) {
     const button = folderUi[key];
     if (button instanceof HTMLButtonElement) button.disabled = value;
   }
@@ -416,10 +414,8 @@ async function pickFolder(kind) {
     const outcome = await picking;
     if (outcome.status === 'saved') {
       saveFolder.target = { handle: outcome.handle, subPath: outcome.subPath };
-      saveFolder.permission = await readPermission(outcome.handle);
-      await writeReconnects(0);
+      await readFolderState();
       renderSaveFolder();
-      setupUi.refreshCard();
     }
     return outcome;
   } finally {
@@ -428,19 +424,18 @@ async function pickFolder(kind) {
 }
 
 /**
- * Asks for access to the stored folder again. The permission prompt needs the click that called
- * this: `reconnectFolder` asks in its first statement.
- * @returns {Promise<import('./save-actions.js').ReconnectOutcome>}
+ * Asks Chrome for access to the stored folder. The prompt needs the click that called this:
+ * `allowFolder` asks in its first statement.
+ * @returns {Promise<import('./save-actions.js').AllowOutcome | null>}
  */
-async function reconnect() {
+async function allow() {
   const target = saveFolder.target;
-  if (target === null) return 'failed';
-  const asking = reconnectFolder(target);
+  if (target === null) return null;
+  const asking = allowFolder(target);
   setFolderBusy(true);
   try {
     const outcome = await asking;
-    saveFolder.permission = await readPermission(target.handle);
-    if (outcome === 'granted') await writeReconnects((await readReconnects()) + 1);
+    await readFolderState();
     renderSaveFolder();
     return outcome;
   } finally {
@@ -448,15 +443,14 @@ async function reconnect() {
   }
 }
 
-/** Forgets the folder: Spool saves to Downloads, and the question on the toast ends. */
+/** Forgets the folder: Save writes to Downloads. */
 async function dropFolder() {
   setFolderBusy(true);
   try {
     await useDownloads();
     saveFolder.target = null;
-    saveFolder.permission = 'prompt';
+    await readFolderState();
     renderSaveFolder();
-    setupUi.refreshCard();
   } finally {
     setFolderBusy(false);
   }
@@ -465,29 +459,24 @@ async function dropFolder() {
 /** Status text for what a pick gave. @param {import('./save-actions.js').PickOutcome} outcome */
 function reportPick(outcome) {
   if (outcome.status === 'saved') {
-    setStatus(`Save folder set to ${currentPlace() || 'the chosen folder'}.`, 'ok');
+    setStatus(describeFolderChosen(currentPlace() || 'the folder you chose'), 'ok');
   } else if (outcome.status === 'blocked') {
-    setStatus('Your browser blocks that folder. Choose Pictures or a folder inside it.', 'error');
+    setStatus('Chrome blocks that folder. Choose Pictures or a folder inside it.', 'error');
   } else if (outcome.status === 'failed') {
     setStatus('Spool could not use that folder. Try again.', 'error');
   } else if (outcome.status === 'no-picker') {
-    setStatus("This browser can't pick folders. Spool saves to Downloads.", 'warn');
+    setStatus("This browser can't pick folders. Save writes to Downloads.", 'warn');
   }
 }
 
-/** Click on the main button of the row: pick Pictures, reconnect, or pick again. */
+/** Click on the main button of the row: choose a folder, or allow the chosen one. */
 async function onPrimary() {
   const action = folderUi['primary']?.dataset['action'];
-  if (action === 'reconnect') {
-    const outcome = await reconnect();
-    if (outcome === 'granted') {
-      setStatus('Reconnected. Spool can save to the folder.', 'ok');
-    } else if (outcome === 'missing') {
-      setStatus('That folder is gone. Pick it again.', 'error');
-      await setupUi.showCard();
-    } else {
-      setStatus('Not reconnected yet. Spool saves to Downloads until you allow it.', 'warn');
-    }
+  if (action === 'allow') {
+    const outcome = await allow();
+    if (outcome === null) return;
+    const result = describeAllowResult(outcome, currentPlace() || 'the folder');
+    setStatus(result.text, result.level);
     return;
   }
   reportPick(await pickFolder(action === 'other' ? 'other' : 'pictures'));
@@ -495,8 +484,7 @@ async function onPrimary() {
 
 /** @returns {HTMLElement} The row with the chosen folder and its buttons. */
 function createFolderRow() {
-  const title = el('span', { id: 'folder-name', class: 'row-title-text' });
-  const help = el('div', { id: 'folder-help', class: 'row-help' });
+  const text = el('span', { id: 'folder-name', class: 'row-title-text' });
   const note = el('div', { id: 'folder-note', class: 'row-help' });
   const primary = el('button', {
     type: 'button',
@@ -508,39 +496,27 @@ function createFolderRow() {
     { type: 'button', id: 'change-folder', class: 'sp-btn' },
     'Change folder',
   );
-  const other = el(
-    'button',
-    { type: 'button', id: 'other-folder', class: 'sp-btn' },
-    'Choose another folder',
-  );
   const clear = el(
     'button',
     { type: 'button', id: 'clear-folder', class: 'sp-btn' },
     'Use Downloads instead',
   );
-  Object.assign(folderUi, { title, help, note, primary, change, other, clear });
-  primary.setAttribute('aria-describedby', 'folder-name folder-help');
+  Object.assign(folderUi, { text, note, primary, change, clear });
+  primary.setAttribute('aria-describedby', 'folder-name folder-note');
   change.setAttribute('aria-describedby', 'folder-name');
   primary.addEventListener('click', () => void onPrimary());
   change.addEventListener('click', () => void pickFolder('other').then(reportPick));
-  other.addEventListener('click', () => void pickFolder('other').then(reportPick));
   clear.addEventListener('click', () => {
     dropFolder().then(
-      () => setStatus('Spool saves to Downloads.', 'ok'),
+      () => setStatus('Save writes to Downloads.', 'ok'),
       () => setStatus('Spool could not clear the folder. Try again.', 'error'),
     );
   });
   return el(
     'div',
-    { class: 'row' },
-    el(
-      'div',
-      { class: 'row-text' },
-      el('div', { class: 'row-title' }, icon('folder'), title),
-      help,
-      note,
-    ),
-    el('div', { class: 'row-control row-buttons' }, primary, change, other, clear),
+    { class: 'row', id: 'folder-block' },
+    el('div', { class: 'row-text' }, el('div', { class: 'row-title' }, icon('folder'), text), note),
+    el('div', { class: 'row-control row-buttons' }, primary, change, clear),
   );
 }
 
@@ -564,7 +540,7 @@ function createField(field) {
 function renderFields() {
   for (const group of GROUPS) {
     const rows = el('div', { class: 'group-rows' });
-    if (group.id === 'location') rows.append(createFolderRow());
+    if (group.id === 'saving') rows.append(createFolderRow());
     for (const field of FIELDS) {
       if (field.group === group.id) rows.append(createField(field));
     }
@@ -573,8 +549,8 @@ function renderFields() {
         'section',
         {
           class: 'group',
-          // The page agent opens options.html#save (the Save location group).
-          id: group.id === 'location' ? 'save' : `group-${group.id}-section`,
+          // The page agent opens options.html#save (the Saving group, with the folder block).
+          id: group.id === 'saving' ? 'save' : `group-${group.id}-section`,
           'aria-labelledby': `group-${group.id}`,
         },
         el('h2', { id: `group-${group.id}`, class: 'group-title' }, group.title),
@@ -655,6 +631,20 @@ function setBusy(value) {
 // Actions
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * The two "A save includes" boxes are never both off: unticking the last one ticks the other.
+ * @param {Event} event
+ */
+function onSaveChoiceChange(event) {
+  const id = event.target instanceof HTMLElement ? event.target.id : '';
+  const changed = id === 'field-saveTiles' ? 'saveTiles' : id === 'field-saveFull' ? 'saveFull' : null;
+  if (changed === null) return;
+  const entered = readForm();
+  const kept = keepOneSaveChoice(entered, changed);
+  if (kept === entered) return;
+  writeForm(kept);
+}
+
 /** @param {SubmitEvent} event */
 async function onSubmit(event) {
   event.preventDefault();
@@ -667,10 +657,8 @@ async function onSubmit(event) {
     const parts = ['Settings saved.'];
     const changes = describeAdjustments(findAdjustments(entered, saved));
     if (changes) parts.push(changes);
-    const warnings = settingsWarnings(saved);
-    parts.push(...warnings);
-    if (!changes && warnings.length === 0) parts.push(TEXT.idle);
-    setStatus(parts.join(' '), changes || warnings.length > 0 ? 'warn' : 'ok');
+    if (!changes) parts.push(TEXT.idle);
+    setStatus(parts.join(' '), changes ? 'warn' : 'ok');
   } catch {
     setStatus('Spool could not save the settings. Try again.', 'error');
   } finally {
@@ -754,50 +742,54 @@ const TARGET_MS = 1600;
 const welcomeView = byId('welcome', HTMLElement);
 const settingsView = byId('settings-view', HTMLElement);
 
-/** The welcome page and the reconnect card. They use the same actions as the Save location row. */
+/** The welcome page. Its one link opens the folder block of the settings. */
 const setupUi = createSetupUi({
-  target: () => saveFolder.target,
-  permission: () => saveFolder.permission,
-  folderName: currentFolderName,
-  pick: pickFolder,
-  reconnect,
-  useDownloads: async () => {
-    await dropFolder();
-  },
-  reconnects: () => readReconnects(),
-  openSettings: () => {
-    location.hash = '';
+  open: (hash) => {
+    location.hash = hash;
   },
 });
 
-/** options.html#save: scroll to the Save location group and show it for a moment. */
+/**
+ * The folder block: scroll to the Saving group, show it for a moment, and put the focus on the
+ * button that fixes the state (when there is one), so the keyboard lands where the action is.
+ */
 function showTarget() {
   const section = document.getElementById('save');
   if (!section) return;
   section.scrollIntoView({ block: 'center' });
   section.classList.add('is-target');
   setTimeout(() => section.classList.remove('is-target'), TARGET_MS);
+  for (const key of ['primary', 'change']) {
+    const button = folderUi[key];
+    if (button instanceof HTMLButtonElement && !button.hidden && !button.disabled) {
+      button.focus({ preventScroll: true });
+      break;
+    }
+  }
 }
 
 /**
- * Shows the page that the address asks for. `#welcome` (opens once on install) and `#setup` (the
- * toast: "Set up") show the welcome page. `#reconnect` (the toast: "Reconnect") shows the settings
- * with the reconnect card on top. `#save` scrolls to the Save location group.
+ * Shows the page that the address asks for (`describeRoute`). `#welcome` (opens once on install)
+ * shows the welcome page. Every other address shows the settings; `#save`, `#setup` and
+ * `#reconnect` scroll to the folder block.
  */
 async function route() {
-  const hash = location.hash;
-  const welcome = hash === `#${WELCOME_HASH}` || hash === '#setup';
+  const { view, target } = describeRoute(location.hash);
+  const welcome = view === 'welcome';
   welcomeView.hidden = !welcome;
   settingsView.hidden = welcome;
-  document.body.dataset['view'] = welcome ? 'welcome' : 'settings';
+  document.body.dataset['view'] = view;
   document.title = welcome ? 'Welcome to Spool' : 'Spool settings';
   if (welcome) {
-    await setupUi.showWelcome(hash === '#setup' ? 'setup' : 'welcome');
+    await setupUi.showWelcome();
     return;
   }
   setupUi.hideWelcome();
-  if (hash === '#reconnect') await setupUi.showCard();
-  else if (hash === '#save') showTarget();
+  if (target === 'folder') {
+    // The state may have changed since the page loaded (a hash change in an open tab).
+    await refreshSaveFolder();
+    showTarget();
+  }
 }
 
 async function init() {
@@ -808,6 +800,8 @@ async function init() {
   form.addEventListener('submit', (event) => void onSubmit(event));
   // Edits come from lists, switches, cards and text, so listen on the form.
   form.addEventListener('input', refreshBar);
+  // A save always includes something: this runs before `refreshBar` reads the form.
+  form.addEventListener('change', onSaveChoiceChange);
   form.addEventListener('change', refreshBar);
   discardButton.addEventListener('click', onDiscard);
   resetButton.addEventListener('click', () => void onReset());

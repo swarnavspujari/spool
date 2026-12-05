@@ -12,8 +12,10 @@
  *
  * The page that picks the folder is an extension page, in a click. The offscreen document only
  * reads the target and the permission state (`getSaveTarget`, `folderPermission`). It never asks
- * for permission: `requestFolderPermission` needs a click, and only the options page and the
- * result page have one.
+ * for permission: `requestFolderPermission` and `requestFolderAccess` need a click, and only the
+ * options page and the capture page have one. The browser ends a folder permission when the last
+ * Spool tab closes (unless the user chose "Allow on every visit"), so a state of `prompt` is normal
+ * and the pages say so plainly.
  *
  * `getSaveFolder`, `getSaveTarget` and `folderPermission` never throw. The pipeline treats a
  * failure as "no folder". The functions that change something (`setSaveFolder`, `clearSaveFolder`,
@@ -304,6 +306,18 @@ export async function folderExists(handle) {
   }
 }
 
+/**
+ * The state of a chosen folder as a page shows it: the permission, and `'missing'` when the
+ * browser says `granted` for the path but the folder is gone. A `denied` or `prompt` state is
+ * returned as it is, because the folder cannot be looked at without access. Never throws.
+ * @param {FileSystemDirectoryHandle} handle
+ * @returns {Promise<FolderPermission | 'missing'>}
+ */
+export async function folderState(handle) {
+  const permission = await folderPermission(handle);
+  return permission === 'granted' && !(await folderExists(handle)) ? 'missing' : permission;
+}
+
 /** @param {unknown} e @returns {string} */
 function nameOfError(e) {
   return typeof e === 'object' && e !== null ? String(/** @type {any} */ (e).name ?? '') : '';
@@ -322,6 +336,41 @@ export async function requestFolderPermission(handle) {
     );
   } catch {
     return folderPermission(handle);
+  }
+}
+
+/**
+ * What `requestFolderAccess` found out.
+ * @typedef {Object} FolderAccess
+ * @property {FolderPermission} state  The permission after the call.
+ * @property {boolean} prompted  False when the browser refused to show the prompt because the call
+ *   had no user activation (`SecurityError`, `NotAllowedError`): the user did not answer anything,
+ *   so the page must not say "not allowed". True when the user answered, or the call failed for
+ *   another reason (see `error`).
+ * @property {string} error  The name of the error that the call threw, or ''.
+ */
+
+/**
+ * Like `requestFolderPermission`, and it also says whether a prompt was possible. Call it only in a
+ * click on an extension page, as the first statement of the handler. A call without user activation
+ * throws `SecurityError` or `NotAllowedError`: the browser showed nothing, and the state is the one
+ * that `queryPermission` gives. Never throws.
+ * @param {FileSystemDirectoryHandle} handle
+ * @returns {Promise<FolderAccess>}
+ */
+export async function requestFolderAccess(handle) {
+  try {
+    const state = toPermission(
+      await /** @type {any} */ (handle).requestPermission({ mode: 'readwrite' }),
+    );
+    return { state, prompted: true, error: '' };
+  } catch (e) {
+    const error = nameOfError(e);
+    return {
+      state: await folderPermission(handle),
+      prompted: !(error === 'SecurityError' || error === 'NotAllowedError'),
+      error,
+    };
   }
 }
 

@@ -105,17 +105,18 @@ test('an empty value does not count as a change to fit the limits', () => {
 
 test('the buttons of the folder row say what they change', () => {
   const none = describeSaveFolder({ label: null, permission: 'prompt', folderName: 'Spool' });
-  assert.equal(none.primary?.label, 'Save to Pictures › Screenshots', 'the text is the name');
+  assert.equal(none.primary?.label, 'Choose a folder', 'the text is the name');
   assert.equal(none.showChange, false, '"Change folder" needs a folder to change');
   const chosen = describeSaveFolder({ label: 'Pictures', permission: 'granted', folderName: 'Spool' });
   assert.equal(chosen.showChange, true);
+  const prompt = describeSaveFolder({ label: 'Pictures', permission: 'prompt', folderName: 'Spool' });
+  assert.equal(prompt.primary?.label, 'Allow now');
 });
 
 test('the Downloads place in the folder row uses the one separator', () => {
   const none = describeSaveFolder({ label: null, permission: 'prompt', folderName: 'Spool' });
   assert.equal(none.title, 'Downloads › Spool');
-  const prompt = describeSaveFolder({ label: 'Pictures', permission: 'prompt', folderName: 'Spool' });
-  assert.ok(prompt.help.includes('Saving to Downloads › Spool until then.'));
+  assert.ok(none.text.includes('Downloads › Spool'));
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -128,7 +129,8 @@ test('the Shortcut group has a row for each command, each with its own value', (
     tagOf(`label-shortcut-${name}`);
   }
   assert.ok(HTML.includes('>Start Spool<'));
-  assert.ok(HTML.includes('>Insert last capture<'));
+  assert.ok(HTML.includes('>Paste last capture<'));
+  assert.ok(!HTML.includes('Insert last capture'), 'no "insert" in the interface');
 });
 
 test('each Change button of the shortcuts is named "Change shortcut" and says which row it is in', () => {
