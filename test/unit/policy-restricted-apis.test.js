@@ -163,21 +163,39 @@ describe('reading the clipboard', () => {
 
 describe('synthetic paste and drop events', () => {
   const code = "const event = new ClipboardEvent('paste', { clipboardData: data });";
+  const files = [
+    'src/page/shelf.js',
+    'src/page/ui-kit.js',
+    'src/page/toast.js',
+    'src/sw/handlers.js',
+    'src/offscreen/offscreen.js',
+    'src/result/result.js',
+    'src/options/options.js',
+  ];
 
-  it('are allowed in src/page/', () => {
-    assert.deepEqual(messages('src/page/shelf.js', code), []);
-    assert.deepEqual(messages('src/page/shelf.js', "new DragEvent('drop')"), []);
-  });
-
-  it('are refused everywhere else', () => {
-    for (const file of ['src/sw/handlers.js', 'src/offscreen/offscreen.js', 'src/result/result.js', 'src/options/options.js']) {
-      assert.equal(messages(file, code).length, 1, file);
+  it('are refused in every file, the page scripts included (insert all is gone)', () => {
+    for (const file of files) {
+      assert.deepEqual(
+        messages(file, code),
+        ['synthetic paste and drop events are forbidden: the user pastes, Spool only writes the clipboard'],
+        file,
+      );
       assert.equal(messages(file, "new DragEvent('drop')").length, 1, file);
+      assert.equal(messages(file, 'const data = new DataTransfer();').length, 1, file);
     }
   });
 
-  it('does not report a mention in a comment', () => {
-    assert.deepEqual(messages('src/sw/handlers.js', '// new ClipboardEvent is only in the shelf\n'), []);
+  it('do not report a listener for the paste of the user, or a mention in a comment', () => {
+    assert.deepEqual(messages('src/page/ui-kit.js', "card.listen(window, 'paste', onPaste, true);"), []);
+    assert.deepEqual(messages('src/page/ui-kit.js', 'const types = event.clipboardData?.types;'), []);
+    assert.deepEqual(messages('src/sw/handlers.js', '// new ClipboardEvent was the old insert\n'), []);
+  });
+
+  it('the page scripts have none', () => {
+    for (const name of ['agent.js', 'overlay.js', 'page-lib.js', 'shelf.js', 'toast.js', 'ui-kit.js']) {
+      const source = readFileSync(new URL(`../../src/page/${name}`, import.meta.url), 'utf8');
+      assert.deepEqual(messages(`src/page/${name}`, source).filter((m) => /synthetic/.test(m)), [], name);
+    }
   });
 });
 
