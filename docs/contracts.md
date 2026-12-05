@@ -1809,19 +1809,35 @@ no warning lines: the save reports in `save` only). The rules (section 8.3):
     folder, next to the flat full image.
 - A name that exists is not replaced: the folder writer adds ` (2)`, ` (3)` … to `<base>` (best
   effort: a file that appears between the check and the write is not seen); `chrome.downloads` uses
-  `conflictAction: 'uniquify'`. Saving every file of a capture twice writes once (7.9).
+  `conflictAction: 'uniquify'`. Saving every file of a capture twice into the chosen folder writes
+  each file once, as long as it is still there (7.9).
 - **The saves of one capture are one set.** A request with `captureId` (the session ID: finalize and
   the offscreen handlers pass it) is remembered for the last `MAX_REMEMBERED_CAPTURES` (4) captures: the
   place (`folder:<label>` or `downloads:<label>`), the base name, and the files that are written. A
-  later save of the same capture to the same place uses the same base name; a save of every file
-  writes only the files that are not written yet, and a save of one item writes that file again. So a retry after a save that stopped part-way writes the files that
-  failed (not a second set " (2)"), and the screenshots saved one at a time go into one capture
-  folder. `SaveInfo.files` counts every file of the request that is written now, from this save or
-  an earlier one. In the chosen folder, a file at the place of a file still to write that this
-  capture did not write is never replaced: the save starts a new set under a free name. In Downloads
-  the written files come from `done` of `sw/download`; without it only the counts are known and
-  nothing is remembered. The saver runs its saves one after the other, so two screenshots saved at
-  the same moment also share one set.
+  later save of the same capture to the same place uses the same base name, so the screenshots saved
+  one at a time go into one capture folder. Memory never stands in for the files: a save says that a
+  file is saved only when it is there now, as far as Spool can know.
+  - **Chosen folder.** Before a later save, each remembered file of the request is checked
+    (`getFileHandle` without `create`); one that is gone (deleted or moved by the user) is forgotten
+    and written again under its own name. A save of every file then writes only the files that are
+    not there, so a retry after a save that stopped part-way writes the files that failed (not a
+    second set " (2)"), and a save after the user deleted files writes those files again. A save of
+    one item writes that file again. A file at the place of a file still to write that this capture
+    did not write is never replaced: the save starts a new set under a free name. A check that fails
+    (no access, folder gone) counts no file as saved.
+  - **Downloads.** Spool cannot check a file there: `exists` of `chrome.downloads.search` may be out
+    of date (the browser checks at most every 10 s, and `search` answers before the check ends), and
+    a download list that the user cleared knows nothing. So a save of every file downloads all of its
+    files again, under the same names; a file that is still there gets a second copy, which Chrome
+    names with ` (1)`. The one exception is a retry: when the last save of every file of this capture
+    stopped part-way, the next one downloads only the files that did not complete (a file saved one at
+    a time meanwhile counts as complete). A save of one item downloads that file again. The written
+    files come from `done` of `sw/download`; a file that goes again counts only when this download
+    completes it. Without `done` only the counts are known and nothing is remembered.
+
+  `SaveInfo.files` counts every file of the request that is saved now by these rules: written by this
+  save, there in the chosen folder, or completed by the save that a retry continues. The saver runs
+  its saves one after the other, so two screenshots saved at the same moment also share one set.
 - `src/offscreen/folder-writer.js`: `getFileHandle(name, { create: true })` makes an **empty** file
   under the final name before `createWritable`. When `createWritable`, `write` or `close` fails, the
   writer aborts the writable and removes that file again (`removeEntry`, best effort), so a failed
@@ -2073,8 +2089,8 @@ Saves that the user asks for: `offscreen/save-output { sessionId, tabId, saveTil
 folderName, documentId }` (worker, for `page/save`; always every file) and `offscreen/last-save
 { sessionId, item, saveTiles, saveFull, folderName }` (capture page) run the saver on the last capture
 (`last.require`: the page of the session for the worker, the session ID for the capture page). Every
-file (`'all'`): when `summary.save` already says that every file was written (`location` not `none`,
-no `error`), that `SaveInfo` comes back and nothing is written; else the saver runs, and the result
+file (`'all'`): the saver runs, also when `summary.save` already says that every file was written (the
+user may have deleted them since; the saver checks the folder or downloads again, 7.3), and the result
 replaces `summary.save` (`last.setSummary`, only while that capture is still the last one). One save
 of every file runs at a time for a capture: a second request joins the running one. One item
 (`'full'`, a tile index): the saver writes that file (`only`), the reply is its `SaveInfo`, and the

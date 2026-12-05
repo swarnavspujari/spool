@@ -689,10 +689,10 @@ user presses **Save** on the toast (`page/save`), or the user saves on the captu
    with the folder name from the settings (`Spool` by default). No file bytes travel in a message.
 
 `page/save` is the **Save** of the toast. The worker saves when it can. When the folder needs a click,
-it opens the capture page with `#<sessionId>&save` next to the tab, and the toast says so. Saving
-every file of a capture twice writes once: the summary keeps the latest result of a save of every
-file, and a second request returns it. A save of one item (a tile, or the full image) does not
-change it.
+it opens the capture page with `#<sessionId>&save` next to the tab, and the toast says so. The
+summary keeps the latest result of a save of every file. A second request does not answer from it:
+the saver runs again and checks the files (below), because the user may have deleted them. A request
+while a save runs joins it. A save of one item (a tile, or the full image) does not change it.
 
 **Why a click on the capture page.** The browser never lets an extension write outside Downloads
 without one user pick, and a lasting permission to a picked folder is not certain: it ends when the
@@ -717,9 +717,15 @@ the title is cleaned and cut to 48 characters:
 The settings `saveTiles` and `saveFull` are never both off. A name that exists is not replaced. The
 folder writer adds ` (2)`, ` (3)` to `<base>`, and the downloads API does the same with `uniquify`.
 The saves of one capture are one set: the saver remembers, for the last few captures, the place, the
-base name and the files that are written. A retry after a save that stopped part-way writes only the
-files that failed, and screenshots saved one at a time go into one capture folder. A file that this
-capture did not write is never replaced: the save then starts a new set under a free name.
+base name and the files that are written, and screenshots saved one at a time go into one capture
+folder. Memory never stands in for the files. In the chosen folder each remembered file is checked
+before a later save, and one that the user deleted is written again under its name; so a retry after
+a save that stopped part-way writes only the files that failed, and a save when every file is still
+there writes nothing. Downloads cannot be checked (the `exists` flag of the downloads API may be out
+of date), so a save of every file downloads them all again, and Chrome names a copy of a file that is
+still there " (1)"; only a retry right after a save that stopped part-way downloads just the files
+that failed. A file that this capture did not write is never replaced: the save then starts a new
+set under a free name.
 If Chrome refuses the first download (for example "Invalid filename"), Spool tries the whole set once
 more with a `base` without the title. The file name cleaner is idempotent, because the download check
 compares a name with its own cleaned form.

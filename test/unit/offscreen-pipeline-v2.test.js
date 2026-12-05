@@ -167,24 +167,41 @@ describe('offscreen/save-output and offscreen/last-save', () => {
     assert.deepEqual(summary?.warnings, ['a warning'], 'the rest of the summary stays');
   });
 
-  it('saving everything twice writes once', async () => {
+  it('each save of every file that the user asks for runs the saver: a "saved" summary is not trusted', async () => {
+    // The user may have deleted the files since. The saver checks the folder (and writes only
+    // what is gone) or downloads again; the handler never answers from the summary.
     const s = setup();
     s.keep(SESSION_A);
     const first = await s.handle(MSG.OFF_SAVE_OUTPUT, { sessionId: SESSION_A, tabId: TAB, documentId: DOC, ...SAVE_FIELDS });
     const second = await s.handle(MSG.OFF_SAVE_OUTPUT, { sessionId: SESSION_A, tabId: TAB, documentId: DOC, ...SAVE_FIELDS });
     const fromPage = await s.handle(MSG.OFF_LAST_SAVE, { sessionId: SESSION_A, item: 'all', ...SAVE_FIELDS });
-    assert.equal(s.saves.length, 1, 'one write');
+    assert.equal(s.saves.length, 3, 'the saver runs each time');
+    assert.deepEqual(s.saves.map((r) => [r.captureId, r.only]), [
+      [SESSION_A, undefined],
+      [SESSION_A, undefined],
+      [SESSION_A, undefined],
+    ], 'one capture: the saver keeps one set (no second set " (2)")');
     assert.deepEqual(second, first);
     assert.deepEqual(fromPage, first);
   });
 
-  it('a capture that auto-save already saved is not saved again', async () => {
-    const s = setup();
+  it('a capture that auto-save saved is saved again when the user asks, and the summary takes the new answer', async () => {
     const saved = { location: 'folder', label: 'Pictures/Screenshots', files: 4, needsPermission: false };
+    // The files are gone and one of them cannot be written now: the summary must not keep "saved".
+    const now = {
+      location: 'folder',
+      label: 'Pictures/Screenshots',
+      files: 3,
+      needsPermission: false,
+      failed: 1,
+      error: 'Some files could not be saved.',
+    };
+    const s = setup({ saveResult: now });
     s.keep(SESSION_A, { save: saved });
     const reply = await s.handle(MSG.OFF_LAST_SAVE, { sessionId: SESSION_A, item: 'all', ...SAVE_FIELDS });
-    assert.deepEqual(reply, { save: saved });
-    assert.equal(s.saves.length, 0);
+    assert.equal(s.saves.length, 1);
+    assert.deepEqual(reply, { save: now });
+    assert.deepEqual(s.last.latest()?.summary.save, now);
   });
 
   it('a second request while a save runs joins it (one save at a time per capture)', async () => {
