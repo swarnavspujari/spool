@@ -197,6 +197,22 @@ test('done-flow: a long capture puts screenshot 1 on the clipboard and shows a n
   expect(await overlayHostCount(page)).toBe(0);
 });
 
+test('done-flow: Open on a short toast opens the capture page in a tab, and the toast closes', async ({
+  page,
+  context,
+  server,
+}) => {
+  await captureChatAndFinish(page, server, { bands: 100, auto: true });
+  expect(await waitForCopiedToast(page)).toBe('Copied');
+  const opened = context.waitForEvent('page');
+  await pressCardButton(page, 'Open');
+  const capturePage = await opened;
+  await capturePage.waitForURL(/\/src\/result\/result\.html#/);
+  expect(capturePage.url()).toMatch(/\/src\/result\/result\.html#[0-9a-f-]{36}$/);
+  await capturePage.waitForFunction(() => document.body.dataset['state'] === 'ready', null, { timeout: 60_000 });
+  await expect.poll(() => overlayHostCount(page), { message: 'a short toast closes after Open' }).toBe(0);
+});
+
 test('done-flow: Save on the toast writes the files to Downloads › Spool when no folder is chosen', async ({
   page,
   context,
