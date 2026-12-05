@@ -214,7 +214,7 @@ export function captureTileGeometry(input) {
  *    glyph. Over the whole plan the cuts are chosen so that (a) the most cuts are clean, then (b)
  *    the most next tiles also start in blank rows (`o` rows above the cut), then (c) the cuts move
  *    the least. Inside a blank run a cut sits as near the middle as the rules allow. A cut with no
- *    clean place stays at its balanced row (or where its neighbours need it).
+ *    clean place stays at its balanced row (a moved cut is always clean).
  *
  * Every tile fits its tier (`outHeight <= tileHeightOut`), so a model never resizes it.
  * @param {CaptureTileInput} input

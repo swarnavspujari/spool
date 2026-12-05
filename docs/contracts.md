@@ -320,9 +320,10 @@ The libraries have no `chrome.*` and no DOM. Wrong types throw `TypeError`. Wron
 
 ### `tiles.js`
 - `tileGeometry(widthPx: number, tier: TileTier)` → `{ outWidth, scale, tileHeightOut, tileHeightSrc }`.
-  `scale = min(1, maxLongEdgePx / widthPx)`, `outWidth = round(widthPx * scale)`,
+  `outWidth = min(widthPx, maxLongEdgePx)`, `scale = outWidth / widthPx` (1 when not scaled),
   `tileHeightOut = min(maxLongEdgePx, floor(maxPatches / ceil(outWidth / PATCH_PX)) * PATCH_PX)`,
-  `tileHeightSrc = floor(tileHeightOut / scale)`. An unknown tier throws `RangeError`.
+  `tileHeightSrc = floor(tileHeightOut * widthPx / outWidth)` in exact integer arithmetic (the
+  float form `floor(tileHeightOut / scale)` can lose a row). An unknown tier throws `RangeError`.
 - `planTiles(widthPx, heightPx, tier, overlapPx = TILE_OVERLAP_PX)` → `TilePlan[]`.
   - `overlapPx` is in **output** px (after scaling), a finite number >= 0.
     `overlapSrc = round(overlapPx / scale)`. Tiles start at
@@ -336,8 +337,49 @@ The libraries have no `chrome.*` and no DOM. Wrong types throw `TypeError`. Wron
 - `isScaledTile(plan, widthPx)` → true when the tile is not the source rows 1:1.
   `fitsOneImage(plans, widthPx)` → true for exactly one tile that is the image 1:1. Then the tile
   and the full image are one picture and one file holds both. A single tile that is scaled (an image
-  wider than the long edge of its tier) is a different picture: it is built, saved and offered on
-  its own.
+  wider than the long edge of its tier, or a compact tile) is a different picture: it is built,
+  saved and offered on its own.
+- `planTiles` stays the version 1 plan (fixed steps, a short last tile). Only tests and the
+  invariant below use it; captures are planned with `planCaptureTiles`.
+- `captureTileGeometry({ widthPx, heightPx, tier, detail?, scale? })` →
+  `{ outWidth, scale, tileHeightOut, tileHeightSrc, overlapSrc, cssScale, compact }`.
+  - `cssScale` = `scale` of the input when it is a finite number above 1, else 1 (missing, 0,
+    negative, below 1: treated as 1 device px per CSS px).
+  - Compact: `detail === 'compact'`, `cssScale > 1` and `heightPx > tileGeometry(widthPx).tileHeightSrc`
+    (more than one tile at device px). Then the output width is `min(round(widthPx / cssScale),
+    maxLongEdgePx)` (when that is narrower than the device-px tile) and the tile size follows from
+    it as in `tileGeometry`: about 1 output px per CSS px, and each tile covers `cssScale` times
+    more source rows. Otherwise the geometry is `tileGeometry(widthPx, tier)` (device px). A capture
+    that fits one tile at device px is never downscaled, so `fitsOneImage` stays true for it.
+  - `overlapSrc = round(TILE_OVERLAP_PX / scale)` (the expression of `planTiles`).
+- `planCaptureTiles({ widthPx, heightPx, tier, detail?, scale?, rowInk? })` → `TilePlan[]`, the one
+  planner of a capture (section 8.5). `T` = `tileHeightSrc`, `o` = `overlapSrc`.
+  1. Count: 1 when `heightPx <= T`, else `n = ceil((heightPx − o) / (T − o))`, the count of
+     `planTiles` for the same geometry. Row data never changes the count, so the count in the status
+     line during a capture is the final one, and `'full'` without `rowInk` gives exactly
+     `planTiles(...).length`.
+  2. Balanced heights: the `n` tiles share `heightPx + (n − 1) * o` rows as evenly as whole rows
+     allow (the first tiles get the extra row), each at most `T` (`n * T >= heightPx + (n − 1) * o`).
+     1152 × 2577 at the high tier gives 1317 + 1316 rows, not 2576 + 57.
+  3. Every tile starts exactly `o` rows above the end of the one before; the first starts at 0 and
+     the last ends at `heightPx`. `outHeight = max(1, round(srcHeight * scale))` never exceeds
+     `tileHeightOut`, so every tile passes the documented `fits()` rule and is never resized.
+  4. Cuts in blank rows, only with `rowInk` whose length is `heightPx` (any other length is ignored):
+     a cut (the row where a tile ends) may move at most `round(CUT_WINDOW_FRACTION * T)` rows
+     (`CUT_WINDOW_FRACTION` = 0.12) from its balanced row, and no tile may get more than `T` rows. A
+     cut is **clean** when the `half` rows above and below it are blank (`rowInk[r] === 0`), with
+     `half = ceil(max(BLANK_RUN_CSS_PX, ceil(BLANK_RUN_CSS_PX * cssScale)) / 2)` and
+     `BLANK_RUN_CSS_PX` = 8: the shortest usable run of blank rows is 8 CSS px. The next tile
+     starts clean when the `ceil(minRun / 4)` rows on each side of `cut − o` are blank. The cuts
+     are chosen over the whole plan (a shortest path over candidate cuts, so one cut can make room
+     for the next): first the most clean cuts, then the most next tiles that start clean, then the
+     least movement, where a cut in a run counts as its distance to the run's middle plus the
+     run's distance to the balanced row (a cut sits in the middle of the nearest run unless a rule
+     needs it elsewhere). A cut with no clean place stays at its balanced row (a moved cut is
+     always clean).
+  - Tiles are at least `floor((T + o) / 2)` rows minus one window (two windows for a tile between
+    two moved cuts): no sliver. The property tests in `capture-tiles.test.js` check every rule over
+    widths, heights, scales 1–3, both details, both tiers and five kinds of row data.
 
 ### `assemble.js`
 - `planAssembly(slices: SliceInfo[])` → `{ totalHeight, pieces: Piece[] }`. It reads `index`,
@@ -394,10 +436,45 @@ Any other capture, also one scaled tile, gives `<base>.png` and
 - `util.js` (pure): `planRowChunks`, `base64ToBytes` (the one decoder: the result page imports it too), `bytesToBase64`,
   `blobToBase64Text`,
   `createAsyncLru`, `thumbnailPlan(widthPx, heightPx)` (a `TilePlan` for the top of the image, at
-  most 320 × 480, never scaled up) and `outputWarnings(...)`.
+  most 320 × 480, never scaled up), `outputWarnings(...)` and `createRowInkMeter(width, height)`.
+  - `outputWarnings({ tileCount, widthPx, heightPx, fullBytes, manifestWarnings?, namesCount? })`:
+    more than `MAX_IMAGES_PER_MESSAGE` tiles gives "This capture has 26 screenshots. Most AI chats
+    take 20 in one message." with `namesCount: true` (finalize passes it) and the version 1 line
+    "More than 20 screenshots. Send them in more than one message." without it; then "The full
+    image is too large for most chats. Use the AI screenshots." (wider or taller than 8000 px, or
+    more than 10 MiB); then the manifest lines, without empty lines or repeats.
+  - `createRowInkMeter(width, height)` → `{ addRows(rgba, rows), finish() }`: the row ink of an
+    image read top to bottom in chunks (`planCaptureTiles`' `rowInk`). `finish()` gives a
+    `Uint8Array` of `height`: 0 for a blank row, 1 for any other. A row is **blank** when its
+    luminance (`(77R + 150G + 29B) >> 8`) spreads over at most `ROW_FLAT_LEVELS` (2) levels (one
+    flat colour, also dark mode and a thin full-width separator), **or** when no pixel differs
+    from the pixel above it by more than `ROW_STEP_LEVELS` (6) levels (the gap between two lines
+    inside a bubble, a code box or a table: borders and boxes run straight down, text does not;
+    slow vertical gradients and dithering stay under the step). Row 0 has nothing above it.
+    The meter keeps one row of the previous chunk; any chunking gives the same result. Bad sizes,
+    too many rows, short data and an early `finish` throw `RangeError`.
 - `render.js` (browser): `createSliceStore`, `createRenderer`, `base64ToBlob`,
   `MAX_DECODED_SLICES`, `FULL_CHUNK_ROWS`. Moved from `src/result/render.js`. The memory rules are
   those of section 6 (at most 2 decoded bitmaps, the full PNG in chunks of at most 512 rows).
+  - `renderTile(plan)` draws the source rows 1:1 and scales them in one high-quality pass when
+    `isScaledTile(plan, widthPx)`: a wide image (the tier) and a compact tile (the detail) take the
+    same path.
+  - `buildFullPng(onProgress?, onRowInk?)`: with `onRowInk` the chunks that the encoder reads go
+    through `createRowInkMeter` too, so the blank rows cost no second decode of the slices. After
+    the PNG is done it calls `onRowInk(ink, null)`, or `onRowInk(null, error)` when the measurement
+    failed (the PNG is still good). It is not called when the build fails.
+- Finalize (`src/offscreen/finalize.js`) and `render-ops.js`: the plan without row data decides
+  `fitsOneImage` and whether a row pass is needed (more than one tile). Then the full PNG is built
+  first, with the row pass; then `planCaptureTiles` runs again with `rowInk` (session `tileDetail`,
+  manifest `scale`); then the tiles of that plan and the thumbnail are rendered. A failed row pass
+  (or a renderer that gives no row data) gives the balanced plan, logged, with no warning for the
+  user. `summary.tiles`, `tileCount`, `tileDetail` and `fitsOneImage` come from the plan the tiles
+  were built from. `RenderPipeline.buildFullPng(onRowInk?)`.
+  - Cost, measured on a synthetic 100,000 CSS px capture (1152 × 150,000 px, chunks of 512 rows):
+    the meter alone takes about 230 ms (1.3 ns per pixel, Node 24 / V8); in headless Chrome 158 the
+    full PNG build of real canvas text took 11.6–12.9 s without the row pass and 9.5–10.1 s with
+    it, so the pass is inside the run-to-run noise (about 2% of the build). The plan with row data
+    takes about 5 ms; 39 of its 39 cuts were clean.
 
 ### Offscreen store (`src/offscreen/session-store.js`)
 `createSessionStore({ imageOps, now, setTimer, clearTimer, onEmpty, maxBytes, totalMaxBytes, maxHeightPx, ttlMs, idleMs })`
