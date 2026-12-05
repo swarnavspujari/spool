@@ -21,7 +21,8 @@ npm run policy       The policy check alone.
 npm run typecheck    The type check alone.
 npm test             The unit tests alone.
 npm run test:e2e     The end-to-end tests (Playwright, real Chromium).
-npm run package      Build dist/spool-<version>.zip and its .sha256 file.
+npm run package      Build dist/spool-<version>.zip and its .sha256 file. (A release also
+                     uploads a copy named spool.zip, made by the release workflow.)
 ```
 
 To try a change, load the repository folder with **Load unpacked** and click **Reload** on the
@@ -77,6 +78,10 @@ author, because computed names and aliases get past it. Review is the control fo
 - **Type check header.** Every JavaScript file in `src/` starts with `// @ts-check`.
 - **Message listeners.** `src/result/` and `src/options/` have no `runtime.onMessage`. Only the
   service worker and the offscreen document may listen, because the worker broadcasts full frames.
+- **Other extensions and the page's world.** No `onMessageExternal` and no `onConnectExternal` in
+  `src/`. Without `externally_connectable` web pages cannot message Spool, but every other
+  extension can, so no code may accept an external message. No `world: 'MAIN'` in `src/`: page
+  scripts run in the isolated world and never in the page's own.
 - **Storage and file APIs.** IndexedDB only in `src/ui/folder-store.js`, and only for the folder
   handle. No `localStorage`, `sessionStorage`, Cache Storage or origin private file system. File
   pickers only in `src/options/` and `src/ui/`. `requestPermission` only in `src/options/`,

@@ -34,24 +34,46 @@ Do these steps once. The most important rule: **put the folder somewhere you wil
 never move or rename it.** Your browser remembers Spool by the folder's location. If the location
 changes, Spool forgets your settings.
 
+The download link is the same for every version:
+`https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip`. It gives you the
+newest release. The [release page](https://github.com/swarnavspujari/spool/releases/latest) has
+the release notes.
+
 ### Windows
 
-1. Go to the [latest release](https://github.com/swarnavspujari/spool/releases/latest). Under
-   **Assets**, click `spool-<version>.zip` to download it.
-2. Open your Downloads folder. Right-click the zip and choose **Extract All...**, then click
-   **Extract**. A new folder opens. It has files such as `manifest.json` and a folder called `src`.
-3. Make a folder called `Spool` inside your Documents folder. Move everything from step 2 into it,
-   so that `Documents\Spool\manifest.json` exists. Do not leave another folder level in between.
-4. Open Chrome. Type `chrome://extensions` in the address bar and press Enter.
-5. Turn on **Developer mode**. It is the switch at the top right. Leave it on.
-6. Click **Load unpacked**. In the window that opens, choose the `Spool` folder and click **Select
-   Folder**. A Spool card appears.
-7. Click the puzzle-piece icon at the top right. Click the pin icon next to **Spool**.
+Three parts: download, unpack into `Documents\Spool`, and load into Chrome.
+
+**Part 1. Download**
+
+1. Click this link: [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
+   Your browser saves `spool.zip` in your Downloads folder.
+
+**Part 2. Unpack into `Documents\Spool`**
+
+2. Press the Windows key and the E key together to open File Explorer. Click **Downloads** in the
+   list on the left.
+3. Right-click `spool.zip` and click **Extract All...**.
+4. In the window that opens, click **Browse...**.
+5. Click **Documents** in the list on the left, then click **Select Folder**.
+6. Click at the very end of the text in the box under "Files will be extracted to this folder"
+   and type `\Spool`. The box now ends with `Documents\Spool`.
+7. Click **Extract**. A folder window opens. It must show `manifest.json` and a folder called
+   `src` right away, not another folder with those inside. Windows makes the `Spool` folder
+   for you.
+
+**Part 3. Load into Chrome**
+
+8. Open Chrome. Type `chrome://extensions` in the address bar and press Enter.
+9. Turn on **Developer mode**. It is the switch at the top right. Leave it on.
+10. Click **Load unpacked**.
+11. In the window that opens, click **Documents**, click the `Spool` folder once, and click
+    **Select Folder**. A Spool card appears.
+12. Click the puzzle-piece icon at the top right. Click the pin icon next to **Spool**.
 
 ### Mac
 
-1. Go to the [latest release](https://github.com/swarnavspujari/spool/releases/latest). Under
-   **Assets**, click `spool-<version>.zip` to download it.
+1. Click this link: [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
+   Your browser saves `spool.zip` in your Downloads folder.
 2. Open your Downloads folder in Finder. Double-click the zip. Finder makes a folder with files
    such as `manifest.json` and a folder called `src`.
 3. Make a folder called `Spool` inside Documents. Move everything from step 2 into it, so that
@@ -64,12 +86,12 @@ changes, Spool forgets your settings.
 
 ### Linux
 
-1. Go to the [latest release](https://github.com/swarnavspujari/spool/releases/latest). Under
-   **Assets**, click `spool-<version>.zip` to download it.
+1. Click this link: [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
+   Your browser saves `spool.zip` in your Downloads folder.
 2. In a terminal, run:
 
    ```text
-   mkdir -p ~/Spool && unzip ~/Downloads/spool-<version>.zip -d ~/Spool
+   mkdir -p ~/Spool && unzip ~/Downloads/spool.zip -d ~/Spool
    ```
 
    Check that `~/Spool/manifest.json` exists. If it is one folder deeper, move the files up.
@@ -89,13 +111,16 @@ Chrome.
 
 ### Check the download (optional)
 
-Each release has a `spool-<version>.zip.sha256` file next to the zip. It lets you check that the
-download is complete and unchanged.
+`spool.zip` is the same file as `spool-<version>.zip` on the release page, under a name without
+the version. The bytes are equal, so the SHA-256 hash is equal. The release notes print the hash.
+Each release also has a `spool-<version>.zip.sha256` file, which names the versioned zip.
 
-- Windows: in PowerShell, run `Get-FileHash .\spool-<version>.zip -Algorithm SHA256` and compare
-  the result with the text in the `.sha256` file.
-- Mac and Linux: in a terminal, in the folder with both files, run
-  `shasum -a 256 -c spool-<version>.zip.sha256`. It prints `OK`.
+- Windows: in PowerShell, in your Downloads folder, run
+  `Get-FileHash .\spool.zip -Algorithm SHA256` and compare the result with the hash in the
+  release notes.
+- Mac and Linux: in a terminal, in your Downloads folder, run `shasum -a 256 spool.zip` and
+  compare the result with the hash in the release notes. Or download `spool-<version>.zip` and its
+  `.sha256` file and run `shasum -a 256 -c spool-<version>.zip.sha256`. It prints `OK`.
 
 ## Set up where screenshots go
 
