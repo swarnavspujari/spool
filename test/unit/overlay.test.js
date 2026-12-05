@@ -186,10 +186,11 @@ class FakePopoverElement extends FakeElement {
 
 /**
  * A page with the fakes the overlay needs, the overlay loaded, and a record of what it did.
- * @param {{ popover?: boolean, copyOnDone?: boolean }} [options]  `popover`: the browser has
- *   popovers. `copyOnDone`: what the setting says (default: not given, so on).
+ * @param {{ popover?: boolean, copyOnDone?: boolean, autoSave?: boolean }} [options]  `popover`:
+ *   the browser has popovers. `copyOnDone`, `autoSave`: what the settings say (default: not given,
+ *   so copy on and auto-save off).
  */
-function setup({ popover = false, copyOnDone } = {}) {
+function setup({ popover = false, copyOnDone, autoSave } = {}) {
   /** @type {FakeElement[]} */
   const created = [];
   const win = new FakeTarget();
@@ -271,6 +272,7 @@ function setup({ popover = false, copyOnDone } = {}) {
     onRegion: (rect) => regions.push({ x: rect.x, y: rect.y, width: rect.width, height: rect.height }),
     onCommand: (cmd) => commands.push(cmd),
     ...(copyOnDone === undefined ? {} : { copyOnDone }),
+    ...(autoSave === undefined ? {} : { autoSave }),
   });
 
   /** @param {string} className */
@@ -918,23 +920,35 @@ describe('overlay.js: HUD, readout and thread', () => {
     const t = session();
     assert.equal(t.find('cancel').attributes.get('aria-label'), 'Cancel (Esc)');
     assert.equal(t.find('up').attributes.get('aria-label'), 'Scroll up (Shift+Space)');
-    assert.equal(t.find('done').attributes.get('aria-label'), 'Copy and save (Enter)');
-    assert.equal(textOf(t.find('done')), 'Copy & saveEnter');
+    // Version 2: the default settings copy and do not save.
+    assert.equal(t.find('done').attributes.get('aria-label'), 'Copy (Enter)');
+    assert.equal(textOf(t.find('done')), 'CopyEnter');
   });
 
-  it('says "Save" when the setting copyOnDone is off, so the button tells the truth', () => {
-    const t = setup({ copyOnDone: false });
-    t.overlay.beginSelect();
-    t.overlay.showSession(SESSION_RECT);
-    t.overlay.setStatus(status());
-    assert.equal(t.find('done').attributes.get('aria-label'), 'Save (Enter)');
-    assert.equal(t.find('done').title, 'Save (Enter)');
-    assert.equal(textOf(t.find('done')), 'SaveEnter');
-    const on = setup({ copyOnDone: true });
-    on.overlay.beginSelect();
-    on.overlay.showSession(SESSION_RECT);
-    assert.equal(textOf(on.find('done')), 'Copy & saveEnter');
-    assert.equal(on.find('done').title, 'Copy and save (Enter)');
+  it('the finish button follows copyOnDone and autoSave', () => {
+    /** @type {[boolean | undefined, boolean | undefined, string, string, string, string][]} */
+    const cases = [
+      [true, true, 'Copy & save', 'Copy and save (Enter)', 'Saving and copying…', 'Saving and copying'],
+      [true, false, 'Copy', 'Copy (Enter)', 'Copying…', 'Copying'],
+      [undefined, undefined, 'Copy', 'Copy (Enter)', 'Copying…', 'Copying'],
+      [false, true, 'Save', 'Save (Enter)', 'Saving…', 'Saving'],
+      [false, false, 'Finish', 'Finish (Enter)', 'Finishing…', 'Finishing'],
+    ];
+    for (const [copyOnDone, autoSave, label, aria, busy, busyAria] of cases) {
+      const what = JSON.stringify({ copyOnDone, autoSave });
+      const t = setup({ copyOnDone, autoSave });
+      t.overlay.beginSelect();
+      t.overlay.showSession(SESSION_RECT);
+      t.overlay.setStatus(status());
+      const done = t.find('done');
+      assert.equal(textOf(done), `${label}Enter`, what);
+      assert.equal(done.attributes.get('aria-label'), aria, what);
+      assert.equal(done.title, aria, what);
+      done.dispatch('click');
+      t.overlay.setBusy(true);
+      assert.equal(textOf(done), `${busy}Enter`, what);
+      assert.equal(done.attributes.get('aria-label'), busyAria, what);
+    }
   });
 
   it('grows the thread with the progress', () => {

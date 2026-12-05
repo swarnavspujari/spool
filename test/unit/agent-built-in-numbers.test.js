@@ -1,29 +1,31 @@
 // @ts-check
 /**
- * Tests for the numbers that src/page/agent.js has built in, because a page script cannot import
- * src/shared/constants.js: the clipboard limit must be the same as in constants.js.
- * Split out of clipboard-limit.test.js.
+ * Tests for the numbers and names that src/page/agent.js has built in, because a page script
+ * cannot import src/shared/constants.js.
+ *
+ * Version 2: Finish copies AI screenshot 1, which is small, so the agent no longer has a copy of
+ * the clipboard limit (MAX_CLIPBOARD_BITMAP_BYTES), nor the full-image message or the "too large"
+ * state; and a sticky element is never made static.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { MAX_CLIPBOARD_BITMAP_BYTES } from '../../src/shared/constants.js';
 
-describe('the numbers that a page script has built in', () => {
-  /** @param {string} file @param {RegExp} pattern @returns {string} */
-  const read = (file, pattern) => {
-    const text = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
-    const found = pattern.exec(text);
-    assert.ok(found, `${file} has ${pattern}`);
-    return /** @type {string} */ (found[1]);
-  };
+const AGENT = readFileSync(new URL('../../src/page/agent.js', import.meta.url), 'utf8');
 
-  it('agent.js uses the same clipboard limit as constants.js', () => {
-    const pattern = /DEFAULT_MAX_CLIPBOARD_(?:BITMAP_)?BYTES = ([\d* ]+);/;
-    const file = 'src/page/agent.js';
-    const value = read(file, pattern)
-      .split('*')
-      .reduce((product, part) => product * Number(part.trim()), 1);
-    assert.equal(value, MAX_CLIPBOARD_BITMAP_BYTES, file);
+describe('what agent.js has built in', () => {
+  it('has no clipboard limit of its own any more', () => {
+    assert.doesNotMatch(AGENT, /DEFAULT_MAX_CLIPBOARD/);
+    assert.doesNotMatch(AGENT, /maxClipboardBitmapBytes/);
+  });
+
+  it('asks for AI screenshot 1, never for the full image, and has no "too large" state', () => {
+    assert.doesNotMatch(AGENT, /PAGE_GET_CLIPBOARD/);
+    assert.doesNotMatch(AGENT, /toolarge/);
+    assert.match(AGENT, /'PAGE_GET_TILE'/);
+  });
+
+  it('never makes a sticky element static', () => {
+    assert.doesNotMatch(AGENT, /'position', 'static'/);
   });
 });

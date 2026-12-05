@@ -130,32 +130,51 @@ describe('the page goes back to the last frame before a step', () => {
 // ---------------------------------------------------------------------------------------------
 
 describe('the status while Done saves', () => {
-  it('says "Saving and copying…", and after 2 s that it still works', async () => {
+  // Version 2: the text follows the settings copyOnDone and autoSave; the default copies only.
+  it('says "Copying…", and after 2 s that it still works', async () => {
     const a = agentPage({}, { holdFinish: true });
     await a.begin();
     a.done();
     await flush();
-    assert.equal(a.status().message, 'Saving and copying…');
+    assert.equal(a.status().message, 'Copying…');
     a.clock.now += 1900;
     await a.tick();
-    assert.equal(a.status().message, 'Saving and copying…');
+    assert.equal(a.status().message, 'Copying…');
     a.clock.now += 200;
     await a.tick();
-    assert.equal(a.status().message, 'Still saving. A long capture takes a few seconds.');
+    assert.equal(a.status().message, 'Still working. A long capture takes a few seconds.');
     a.releaseFinish();
     await flush();
     await flush();
     assert.equal(a.toasts.length, 1);
   });
 
-  it('says "Saving…" when nothing is copied (copyOnDone is off)', async () => {
-    const a = agentPage({ copyOnDone: false }, { holdFinish: true });
+  it('says "Saving and copying…" and "Still saving" when it also saves', async () => {
+    const a = agentPage({ autoSave: true }, { holdFinish: true });
     await a.begin();
     a.done();
     await flush();
-    assert.equal(a.status().message, 'Saving…');
+    assert.equal(a.status().message, 'Saving and copying…');
+    a.clock.now += 2100;
+    await a.tick();
+    assert.equal(a.status().message, 'Still saving. A long capture takes a few seconds.');
     a.releaseFinish();
     await flush();
+  });
+
+  it('says "Saving…" when it only saves, and "Finishing…" when it neither copies nor saves', async () => {
+    for (const [settings, text] of /** @type {const} */ ([
+      [{ copyOnDone: false, autoSave: true }, 'Saving…'],
+      [{ copyOnDone: false, autoSave: false }, 'Finishing…'],
+    ])) {
+      const a = agentPage(settings, { holdFinish: true });
+      await a.begin();
+      a.done();
+      await flush();
+      assert.equal(a.status().message, text, JSON.stringify(settings));
+      a.releaseFinish();
+      await flush();
+    }
   });
 
   it('does not say "Opening the result." any more: no result page opens', async () => {

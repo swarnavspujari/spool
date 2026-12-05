@@ -51,11 +51,22 @@ const ENV = Object.freeze({ runtimeId: 'ext-id', origin: 'chrome-extension://ext
 const MSG_UNREACHABLE = 'Could not reach the extension. Try again.';
 const MSG_GENERIC = 'Something went wrong. Try again.';
 const MSG_STOPPING = 'Stopping after this step.';
+/** The warning at the length limit, for a limit of 1,000 CSS px. */
+const MSG_LIMIT_1000 = 'Reached the length limit (1,000 px). Finish, or raise it in Settings.';
 
 /** A small PNG as base64: the bytes are not decoded in these tests. */
 const PNG_BASE64 = 'iVBORw0KGgo=';
-/** The messages that follow page/finish: the image for the clipboard. */
-const CLIPBOARD_TYPES = new Set([MSG.PAGE_GET_CLIPBOARD, MSG.PAGE_CLIPBOARD_FALLBACK]);
+/** The messages that follow page/finish: AI screenshot 1 for the clipboard. */
+const CLIPBOARD_TYPES = new Set([
+  MSG.PAGE_GET_TILE,
+  MSG.PAGE_GET_CLIPBOARD,
+  MSG.PAGE_CLIPBOARD_FALLBACK,
+]);
+/**
+ * The contentY of a session that does not start at the top of the scroll range counts from
+ * `maxHeightCss` (DEFAULT_SETTINGS: 100,000): room for content that loads above while Auto goes up.
+ */
+const HEADROOM = DEFAULT_SETTINGS.maxHeightCss;
 
 /** What the service worker answers to page/finish. */
 const SUMMARY = Object.freeze({
@@ -114,6 +125,8 @@ function intersect(a, b) {
 }
 
 /**
+ * The settings of these tests: Auto does not start by itself (`autoStart: false`), so a test
+ * drives every step; agent-capture-flow.test.js covers the start of Auto.
  * @param {Partial<Settings>} [settings]
  * @param {string} [sessionId]
  * @returns {PageConfig}
@@ -122,7 +135,7 @@ function makeConfig(settings = {}, sessionId = SESSION_A) {
   return {
     protocolVersion: PROTOCOL_VERSION,
     sessionId,
-    settings: { ...DEFAULT_SETTINGS, overlapCss: 100, settleMs: 7, ...settings },
+    settings: { ...DEFAULT_SETTINGS, overlapCss: 100, settleMs: 7, autoStart: false, ...settings },
     msg: MSG,
     err: ERR,
     target: TARGET,
@@ -423,9 +436,12 @@ function createHarness(options = {}) {
       case MSG.PAGE_FINISH:
         return { ok: true, summary: SUMMARY };
       case MSG.PAGE_GET_CLIPBOARD:
+      case MSG.PAGE_GET_TILE:
         return { ok: true, pngBase64: PNG_BASE64 };
       case MSG.PAGE_CLIPBOARD_FALLBACK:
         return { ok: true, copied: true };
+      case MSG.PAGE_DROP_FRAME:
+        return { ok: true, dropped: true };
       default:
         return { ok: true };
     }
@@ -846,11 +862,12 @@ describe('agent.js: stepping', () => {
       direction: 'initial',
       viewport: { width: 1000, height: 800 },
       rect: REGION,
-      contentY: 470, // scrollTop 450 + rect.y 120 - box.y 100
+      // scrollTop 450 + rect.y 120 - box.y 100, counted from the headroom (not at the top)
+      contentY: HEADROOM + 470,
     });
     assert.deepEqual(h.overlay().sessions, [REGION]);
     // scroll-behavior and scrollbar-width are set on the scroll target and on <html>; the old
-    // state is saved.
+    // state is saved. The fixed footer is hidden, the sticky divider loses its insets.
     assert.deepEqual(
       h.jar().sets.map((s) => [s.el.name, s.prop, s.value]),
       [
@@ -858,8 +875,13 @@ describe('agent.js: stepping', () => {
         ['html', 'scroll-behavior', 'auto'],
         ['scroller', 'scrollbar-width', 'none'],
         ['html', 'scrollbar-width', 'none'],
+        ['footer', 'transition-property', 'none'],
         ['footer', 'visibility', 'hidden'],
-        ['divider', 'position', 'static'],
+        ['footer', 'opacity', '0'],
+        ['divider', 'top', 'auto'],
+        ['divider', 'bottom', 'auto'],
+        ['divider', 'inset-block-start', 'auto'],
+        ['divider', 'inset-block-end', 'auto'],
       ],
     );
     assert.deepEqual(h.overlay().status, {
@@ -877,7 +899,7 @@ describe('agent.js: stepping', () => {
     // Scroll tops 750, 1050, 1350, 1650, 1950, then 2000 (clamped: moves 50).
     for (let i = 0; i < 6; i += 1) await h.cmd('down');
     assert.deepEqual(
-      h.frames().map((f) => [f.direction, f.contentY]),
+      h.frames().map((f) => [f.direction, f.contentY - HEADROOM]),
       [
         ['initial', 470],
         ['down', 770],
@@ -919,7 +941,7 @@ describe('agent.js: stepping', () => {
     await h.cmd('down');
     await h.cmd('up');
     await h.cmd('done');
-    assert.equal(h.sent.length, 6, 'open, three frames, finish, get-clipboard');
+    assert.equal(h.sent.length, 6, 'open, three frames, finish, get-tile');
     for (const msg of h.sent) {
       const checked = routeCheck(msg, SENDER, TARGET.SW, ENV);
       assert.ok(checked && checked.ok === true, JSON.stringify([msg['type'], checked]));
@@ -932,7 +954,7 @@ describe('agent.js: stepping', () => {
     await h.begin();
     for (let i = 0; i < 5; i += 1) await h.cmd('up'); // 700, 400, 100, 0 (clamped), then no move
     assert.deepEqual(
-      h.frames().map((f) => [f.direction, f.contentY]),
+      h.frames().map((f) => [f.direction, f.contentY - HEADROOM]),
       [
         ['initial', 1020],
         ['up', 720],
@@ -962,7 +984,7 @@ describe('agent.js: stepping', () => {
     await h.begin(makeConfig({ maxHeightCss: 1000 }));
     await h.cmd('auto');
     assert.equal(h.frames().length, 3);
-    assert.equal(h.overlay().status.message, 'Reached the length limit.');
+    assert.equal(h.overlay().status.message, MSG_LIMIT_1000);
     assert.equal(h.overlay().status.level, 'warn');
     assert.equal(h.overlay().status.auto, false);
     const scrollTop = h.page.scrollTop;
@@ -971,7 +993,7 @@ describe('agent.js: stepping', () => {
     await h.cmd('auto');
     assert.equal(h.frames().length, 3, 'no more frames');
     assert.equal(h.page.scrollTop, scrollTop, 'the page does not scroll any more');
-    assert.equal(h.overlay().status.message, 'Reached the length limit.');
+    assert.equal(h.overlay().status.message, MSG_LIMIT_1000);
     await h.cmd('done');
     assert.equal(h.mainTypes().at(-1), MSG.PAGE_FINISH);
   });
@@ -982,7 +1004,7 @@ describe('agent.js: stepping', () => {
     await h.cmd('up');
     await h.cmd('up');
     assert.equal(h.frames().length, 3);
-    assert.equal(h.overlay().status.message, 'Reached the length limit.');
+    assert.equal(h.overlay().status.message, MSG_LIMIT_1000);
   });
 
   it('shows a warning for an unmatched seam and none for a duplicate', async () => {
@@ -1010,7 +1032,7 @@ describe('agent.js: stepping', () => {
     await h.cmd('down');
     assert.equal(h.frames().length, 1);
     assert.equal(h.overlay().status.level, 'error');
-    assert.match(h.overlay().status.message, /window size changed/i);
+    assert.match(h.overlay().status.message, /window or the panel changed size/i);
     assert.equal(h.agent().isActive(), true);
     await h.cmd('cancel');
     assertRestored(h);
@@ -1168,8 +1190,12 @@ describe('agent.js: busy flag', () => {
 });
 
 describe('agent.js: a frame that failed is captured again before the page scrolls on', () => {
-  /** [direction, contentY] of every capture-frame message. @param {ReturnType<typeof createHarness>} h */
-  const frameLog = (h) => h.frames().map((f) => [f.direction, f.contentY]);
+  /**
+   * [direction, contentY] of every capture-frame message.
+   * @param {ReturnType<typeof createHarness>} h
+   * @param {number} [base]  Subtracted from each contentY (HEADROOM for a start below the top).
+   */
+  const frameLog = (h, base = 0) => h.frames().map((f) => [f.direction, f.contentY - base]);
 
   it('manual: the next step captures at the current position, then scrolls', async () => {
     const h = createHarness();
@@ -1227,7 +1253,7 @@ describe('agent.js: a frame that failed is captured again before the page scroll
     await h.begin();
     await h.cmd('up'); // scrolls to 700, fails
     await h.cmd('down'); // the user asks for the other direction
-    assert.deepEqual(frameLog(h), [
+    assert.deepEqual(frameLog(h, HEADROOM), [
       ['initial', 1020],
       ['up', 720],
       ['up', 720], // the missed frame, as it was meant: an up frame
@@ -1292,7 +1318,7 @@ describe('agent.js: a frame that failed is captured again before the page scroll
     await h.cmd('down'); // scrolls to 800, throws before the frame is sent
     h.scan.fail = false;
     await h.cmd('down');
-    assert.deepEqual(frameLog(h), [
+    assert.deepEqual(frameLog(h, HEADROOM), [
       ['initial', 520],
       ['down', 820], // no frame was sent for the failed try
       ['down', 1120],
@@ -1618,7 +1644,7 @@ describe('agent.js: pagehide and idempotent close', () => {
     assert.equal(h.overlay().destroyCalls, 1);
     assert.equal(h.toast.shown.length, 1, 'the person gets the result');
     assert.equal(h.messages(MSG.PAGE_CANCEL).length, 0);
-    assert.equal(h.messages(MSG.PAGE_GET_CLIPBOARD).length, 1, 'and the copy goes on');
+    assert.equal(h.messages(MSG.PAGE_GET_TILE).length, 1, 'and the copy goes on');
   });
 
   it('Cancel pressed twice while finishing is ignored both times', async () => {
@@ -1744,7 +1770,9 @@ describe('agent.js: pagehide and idempotent close', () => {
     await h.cmd('down');
     await h.cmd('down');
     assert.equal(h.footer.style['visibility'], 'hidden');
-    assert.equal(h.divider.style['position'], 'static');
+    assert.equal(h.footer.style['opacity'], '0');
+    assert.equal(h.divider.style['top'], 'auto');
+    assert.equal(h.divider.style['bottom'], 'auto');
     assert.equal(h.scroller.style['scroll-behavior'], 'auto');
     await h.cmd('cancel');
     assert.equal(h.types().at(-1), MSG.PAGE_CANCEL);
@@ -1812,24 +1840,33 @@ describe('agent.js: fixed and sticky elements', () => {
       `send:${MSG.PAGE_CAPTURE_FRAME}`,
       'showAfterCapture',
     ]);
-    // A fixed element is hidden, a sticky one is put back in the flow. Never the other way round.
+    // A fixed element is hidden, a sticky one stops sticking and stays in the flow, still
+    // positioned. Never the other way round.
     assert.equal(h.footer.style['visibility'], 'hidden');
+    assert.equal(h.footer.style['opacity'], '0');
     assert.equal(h.footer.style['position'], undefined);
-    assert.equal(h.divider.style['position'], 'static');
+    assert.equal(h.divider.style['top'], 'auto');
+    assert.equal(h.divider.style['position'], undefined, 'a sticky element stays positioned');
     assert.equal(h.divider.style['visibility'], undefined, 'a sticky element must not become a gap');
 
     await h.cmd('down');
     await h.cmd('down');
     assert.deepEqual(h.collectCalls, [REGION, REGION, REGION], 'looked at again before each frame');
     assert.equal(h.scannerCalls.length, 1, 'the full scan is made once per session');
-    for (const [el, prop, value] of /** @type {const} */ ([
-      ['footer', 'visibility', 'hidden'],
-      ['divider', 'position', 'static'],
+    const footerSet = [
+      ['transition-property', 'none'],
+      ['visibility', 'hidden'],
+      ['opacity', '0'],
+    ];
+    const dividerSet = ['top', 'bottom', 'inset-block-start', 'inset-block-end'].map((p) => [p, 'auto']);
+    for (const [el, once] of /** @type {const} */ ([
+      ['footer', footerSet],
+      ['divider', dividerSet],
     ])) {
       const sets = h.jar().sets.filter((x) => x.el.name === el);
       assert.deepEqual(
         sets.map((x) => [x.prop, x.value]),
-        [[prop, value], [prop, value], [prop, value]],
+        [...once, ...once, ...once],
       );
     }
     await h.cmd('done');
@@ -1844,7 +1881,7 @@ describe('agent.js: fixed and sticky elements', () => {
     h.pinned.push({ el: toast, kind: 'fixed' }, { el: bar, kind: 'sticky' });
     await h.cmd('down');
     assert.equal(toast.style['visibility'], 'hidden');
-    assert.equal(bar.style['position'], 'static');
+    assert.equal(bar.style['top'], 'auto');
     await h.cmd('cancel');
     assert.deepEqual(toast.style, {}, 'restored');
     assert.deepEqual(bar.style, {}, 'restored');
@@ -1853,14 +1890,14 @@ describe('agent.js: fixed and sticky elements', () => {
 
   it('keeps what the page set inline and puts it back exactly', async () => {
     const h = createHarness();
-    h.divider.style['position'] = 'sticky';
+    h.divider.style['top'] = '48px';
     h.footer.style['visibility'] = 'visible';
     await h.begin();
-    assert.equal(h.divider.style['position'], 'static');
+    assert.equal(h.divider.style['top'], 'auto');
     assert.equal(h.footer.style['visibility'], 'hidden');
     await h.cmd('down');
     await h.cmd('done');
-    assert.equal(h.divider.style['position'], 'sticky');
+    assert.equal(h.divider.style['top'], '48px');
     assert.equal(h.footer.style['visibility'], 'visible');
   });
 
@@ -2104,13 +2141,19 @@ describe('agent.js: progress and end of panel', () => {
     assert.equal(h.frames().length, 2);
   });
 
-  it('Auto stops by itself at the end, and the last status says so', async () => {
+  it('Auto stops by itself at the top after its way down, and the last status says so', async () => {
+    // Version 2: from the middle Auto goes down to the end, then up from the start to the top.
     const h = createHarness({ scrollTop: 1000 });
     await h.begin();
     await h.cmd('auto');
-    assertAtEnd(h);
-    assert.equal(h.overlay().status.auto, false);
+    assert.ok(
+      h.overlay().statuses.some((s) => s.auto && s.atEnd),
+      'it reached the end of the panel on its way down',
+    );
     assert.ok(h.overlay().statuses.some((s) => s.auto && !s.atEnd), 'it ran before the end');
+    assert.equal(h.overlay().status.auto, false);
+    assert.equal(h.overlay().status.message, 'Reached the top.');
+    assert.equal(h.page.scrollTop, 0);
   });
 
   it('leaves the end when the user scrolls up', async () => {
@@ -2189,19 +2232,17 @@ describe('agent.js: Done, clipboard and toast', () => {
     h.overlay().command('done'); // no flush: this is the task of the key press or click
     assert.equal(h.clipboard.writes.length, 1, 'clipboard.write was called synchronously');
     assert.equal(h.messages(MSG.PAGE_FINISH).length, 1, 'page/finish is on its way');
-    assert.equal(h.messages(MSG.PAGE_GET_CLIPBOARD).length, 0, 'the image is asked for later');
+    assert.equal(h.messages(MSG.PAGE_GET_TILE).length, 0, 'the image is asked for later');
 
     await flush();
     assert.deepEqual(h.mainTypes().slice(-1), [MSG.PAGE_FINISH]);
-    assert.equal(h.messages(MSG.PAGE_GET_CLIPBOARD).length, 1);
-    assert.deepEqual(h.messages(MSG.PAGE_GET_CLIPBOARD)[0], {
-      v: 1,
-      target: 'sw',
-      type: 'page/get-clipboard',
-      sessionId: SESSION_A,
-    });
+    // Version 2: the image is AI screenshot 1 (tile 0), not the full image.
+    assert.equal(h.messages(MSG.PAGE_GET_CLIPBOARD).length, 0);
+    assert.deepEqual(h.messages(MSG.PAGE_GET_TILE), [
+      { v: 1, target: 'sw', type: 'page/get-tile', sessionId: SESSION_A, index: 0 },
+    ]);
     assert.equal(h.messages(MSG.PAGE_CLIPBOARD_FALLBACK).length, 0, 'the write worked');
-    // The item holds a promise of the full image as a PNG blob.
+    // The item holds a promise of AI screenshot 1 as a PNG blob.
     const blob = await h.clipboard.writes[0]?.images[0];
     assert.ok(blob);
     assert.equal(blob.type, 'image/png');
@@ -2231,7 +2272,7 @@ describe('agent.js: Done, clipboard and toast', () => {
     await h.cmd('done');
     assert.equal(h.clipboard.writes.length, 1);
     assert.deepEqual(h.messages(MSG.PAGE_CLIPBOARD_FALLBACK), [
-      { v: 1, target: 'sw', type: 'page/clipboard-fallback', sessionId: SESSION_A, item: 'full' },
+      { v: 1, target: 'sw', type: 'page/clipboard-fallback', sessionId: SESSION_A, item: 0 },
     ]);
     assert.deepEqual(h.toast.copies, ['copied'], 'the service worker wrote it');
 
@@ -2253,62 +2294,29 @@ describe('agent.js: Done, clipboard and toast', () => {
     assert.deepEqual(h.toast.copies, ['copied']);
   });
 
-  describe('an image that is too large to copy as one image', () => {
+  // Version 2 copies AI screenshot 1, which is small: there is no "too large to copy" case any
+  // more, and the clipboard limit of the config does not change the copy.
+  describe('the size of the capture and the clipboard limit of the config', () => {
     /** @param {number} maxClipboardBitmapBytes */
     const limited = (maxClipboardBitmapBytes) => ({
       ...makeConfig(),
       limits: { maxImagesPerMessage: 20, maxClipboardBitmapBytes },
     });
 
-    it('is not written at all when the size known before Done is over the limit', async () => {
+    it('a capture far over the old clipboard limit still copies AI screenshot 1', async () => {
       const h = createHarness();
-      // 400 CSS px x 1.5 = 600 px wide, 1,200 px high after two frames: 2.88 MB decoded.
-      await h.begin(limited(1_000_000));
+      await h.begin(limited(1_000));
       await h.cmd('down');
       h.overlay().command('done');
-      assert.equal(h.clipboard.writes.length, 0, 'no clipboard.write, not even a promise');
-      await flush();
-      assert.equal(h.messages(MSG.PAGE_FINISH).length, 1, 'the capture still finishes');
-      assert.equal(h.messages(MSG.PAGE_GET_CLIPBOARD).length, 0, 'the image is not fetched');
-      assert.equal(h.messages(MSG.PAGE_CLIPBOARD_FALLBACK).length, 0, 'the worker does not try');
-      assert.equal(h.toast.shown.length, 1, 'the toast still shows the saved files');
-      assert.equal(h.toast.shown[0].copy, 'toolarge');
-      assert.deepEqual(h.toast.copies, []);
-    });
-
-    it('is given up when the summary shows that it is over the limit (Done came late)', async () => {
-      const h = createHarness();
-      // 2.88 MB is under 10 MB, so the write starts. The summary says 1500 x 4200: 25 MB.
-      await h.begin(limited(10_000_000));
-      await h.cmd('down');
-      h.overlay().command('done');
-      assert.equal(h.clipboard.writes.length, 1, 'the estimate let it start');
+      assert.equal(h.clipboard.writes.length, 1, 'the write starts in the gesture');
       await flush();
       await flush();
-      assert.equal(h.messages(MSG.PAGE_GET_CLIPBOARD).length, 0, 'the image is not fetched');
-      assert.equal(h.messages(MSG.PAGE_CLIPBOARD_FALLBACK).length, 0, 'no fallback either');
       assert.equal(h.toast.shown[0].copy, 'pending');
-      assert.deepEqual(h.toast.copies, ['toolarge']);
-      await assert.rejects(h.clipboard.writes[0]?.images[0] ?? Promise.resolve(), /Too tall/);
-    });
-
-    it('is written when it is under the limit, and the limit of a config is the built-in one', async () => {
-      const h = createHarness();
-      await h.begin(limited(1_000_000_000));
-      await h.cmd('down');
-      await h.cmd('done');
-      assert.equal(h.clipboard.writes.length, 1);
+      assert.equal(h.messages(MSG.PAGE_GET_TILE).length, 1);
       assert.deepEqual(h.toast.copies, ['copied']);
-
-      const bare = createHarness();
-      await bare.begin(); // the config has no limits: 256 MiB
-      await bare.cmd('down');
-      await bare.cmd('done');
-      assert.equal(bare.clipboard.writes.length, 1);
-      assert.deepEqual(bare.toast.copies, ['copied']);
     });
 
-    it('tells the overlay whether the setting copies, so the button says "Save" or "Copy & save"', async () => {
+    it('tells the overlay whether the setting copies, so the button names what it does', async () => {
       const off = createHarness();
       await off.begin({ ...limited(1_000_000), settings: { ...limited(1).settings, copyOnDone: false } });
       assert.equal(off.overlay().handlers.copyOnDone, false);
@@ -2325,7 +2333,7 @@ describe('agent.js: Done, clipboard and toast', () => {
       assert.equal(h.toast.shown[0].copy, 'skipped');
     });
 
-    it('ignores a limit that is not a positive number', async () => {
+    it('ignores the limits of the config whatever they are', async () => {
       for (const bad of [0, -5, Number.NaN, '1']) {
         const h = createHarness();
         await h.begin({ ...makeConfig(), limits: { maxImagesPerMessage: 20, maxClipboardBitmapBytes: /** @type {any} */ (bad) } });
@@ -2348,10 +2356,10 @@ describe('agent.js: Done, clipboard and toast', () => {
     assert.deepEqual(h.toast.copies, ['failed']);
   });
 
-  it('an image that is too large for a message gives the reason to the toast', async () => {
+  it('an image that the service worker cannot give gives the reason to the toast', async () => {
     const h = createHarness();
     const tooLarge = 'This image is too large to copy. Use the AI screenshots.';
-    h.queue(MSG.PAGE_GET_CLIPBOARD, errorReply(ERR.SESSION_TOO_LARGE, tooLarge));
+    h.queue(MSG.PAGE_GET_TILE, errorReply(ERR.SESSION_TOO_LARGE, tooLarge));
     h.queue(MSG.PAGE_CLIPBOARD_FALLBACK, { ok: true, copied: false });
     await readyToFinish(h);
     await h.cmd('done');
@@ -2370,7 +2378,7 @@ describe('agent.js: Done, clipboard and toast', () => {
     assert.equal(h.overlay().destroyCalls, 0);
     assert.equal(h.toast.shown.length, 0);
     assert.equal(h.messages(MSG.PAGE_CLIPBOARD_FALLBACK).length, 0, 'nothing was finished');
-    assert.equal(h.messages(MSG.PAGE_GET_CLIPBOARD).length, 0);
+    assert.equal(h.messages(MSG.PAGE_GET_TILE).length, 0);
     await assert.rejects(h.clipboard.writes[0]?.images[0] ?? Promise.resolve(), /Could not build/);
 
     // Done again is a new gesture: a new write, and now it works.
@@ -2414,7 +2422,7 @@ describe('agent.js: Done, clipboard and toast', () => {
     slow.resolve(h.intake());
     await flush();
     assert.equal(h.messages(MSG.PAGE_FINISH).length, 1);
-    assert.equal(h.messages(MSG.PAGE_GET_CLIPBOARD).length, 1);
+    assert.equal(h.messages(MSG.PAGE_GET_TILE).length, 1);
     assert.equal(h.clipboard.writes.length, 1, 'one write for one Done');
     assert.equal(h.overlay().status.slices, 2, 'the frame of the step is in the capture');
     assert.equal(h.toast.shown.length, 1);
@@ -2643,24 +2651,28 @@ describe('agent.js: edges of the scroll range and of the viewport', () => {
     }
   });
 
-  it('the capture rect may reach one CSS px past the viewport, and not two', async () => {
-    // REGION is x 150..550 and y 120..520.
-    for (const [prop, edge] of [
-      ['innerWidth', 550],
-      ['innerHeight', 520],
+  it('the window may change by one CSS px, and not by two, in either direction', async () => {
+    // Version 2: any change of the window size by more than 1 CSS px stops the capture (a larger
+    // window too: the panel can be wider and the text wrap again). The window is 1000 x 800.
+    for (const [prop, size] of [
+      ['innerWidth', 1000],
+      ['innerHeight', 800],
     ]) {
-      const fits = createHarness();
-      await fits.begin();
-      fits.sandbox[String(prop)] = Number(edge) - 1;
-      await fits.cmd('down');
-      assert.equal(fits.frames().length, 2, `${prop} ${Number(edge) - 1}`);
-
-      const tooSmall = createHarness();
-      await tooSmall.begin();
-      tooSmall.sandbox[String(prop)] = Number(edge) - 2;
-      await tooSmall.cmd('down');
-      assert.equal(tooSmall.frames().length, 1, `${prop} ${Number(edge) - 2}`);
-      assert.equal(tooSmall.overlay().status.level, 'error');
+      for (const delta of [-1, 1]) {
+        const fits = createHarness();
+        await fits.begin();
+        fits.sandbox[String(prop)] = Number(size) + delta;
+        await fits.cmd('down');
+        assert.equal(fits.frames().length, 2, `${prop} ${Number(size) + delta}`);
+      }
+      for (const delta of [-2, 2]) {
+        const changed = createHarness();
+        await changed.begin();
+        changed.sandbox[String(prop)] = Number(size) + delta;
+        await changed.cmd('down');
+        assert.equal(changed.frames().length, 1, `${prop} ${Number(size) + delta}`);
+        assert.equal(changed.overlay().status.level, 'error');
+      }
     }
   });
 
@@ -2829,7 +2841,7 @@ describe('agent.js: replies and rejections that cannot be used', () => {
     const h = createHarness({ scrollTop: 250 });
     h.clipboard.reject = true;
     // The image arrives, the browser refuses the write, and then the extension is unloaded.
-    h.queue(MSG.PAGE_GET_CLIPBOARD, () => {
+    h.queue(MSG.PAGE_GET_TILE, () => {
       h.runtime.id = undefined;
       return { ok: true, pngBase64: PNG_BASE64 };
     });
@@ -2874,7 +2886,7 @@ describe('agent.js: the length limit and Auto', () => {
     await h.cmd('down');
     const status = h.overlay().status;
     assert.equal(status.level, 'warn');
-    assert.equal(status.message, 'Reached the length limit.');
+    assert.equal(status.message, MSG_LIMIT_1000);
     assert.equal(h.frames().length, 3);
   });
 
@@ -2955,14 +2967,15 @@ describe('agent.js: Done and Cancel at awkward moments', () => {
     assert.equal(h.overlay().status.level, 'info');
   });
 
-  it('while page/finish runs the overlay is busy and says it opens the result', async () => {
+  it('while page/finish runs the overlay is busy and says what it does', async () => {
     const h = createHarness();
     const slow = deferred();
     h.queue(MSG.PAGE_FINISH, () => slow.promise);
     await h.begin();
     await h.cmd('down');
     await h.cmd('done');
-    assert.equal(h.overlay().status.message, 'Saving and copying…');
+    // The default settings copy and do not save (version 2).
+    assert.equal(h.overlay().status.message, 'Copying…');
     assert.equal(h.overlay().status.level, 'info');
     assert.equal(h.overlay().busy.at(-1), true);
     slow.resolve({ ok: true, summary: SUMMARY });

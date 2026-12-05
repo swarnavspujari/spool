@@ -275,6 +275,7 @@ describe('page-lib registration', () => {
     const lib = new FakeDom().load();
     assert.ok(Object.isFrozen(lib));
     assert.deepEqual(Object.keys(lib).sort(), [
+      'anchorShift',
       'clipRect',
       'contentYOf',
       'createOverlayScanner',
@@ -284,8 +285,12 @@ describe('page-lib registration', () => {
       'listScrollTargets',
       'maxScrollTop',
       'nextFrames',
+      'pickAnchors',
+      'scrollRange',
+      'scrollbarTakesSpace',
       'setScrollTop',
       'sleep',
+      'targetBox',
     ]);
   });
 
@@ -1014,9 +1019,10 @@ describe('the overlay scanner (one scan of a rect)', () => {
     const area = box(200, 100, 600, 600);
     /** @type {ScrollTarget} */
     const target = { kind: 'element', el: asEl(chat), box: area };
+    // Composer and fade are outside the scroller: overlays (version 2), whatever their position.
     assert.deepEqual(described(scan(lib, area, null, target)), [
-      'composer:fixed',
-      'fade:fixed',
+      'composer:overlay',
+      'fade:overlay',
       'title:sticky',
     ]);
   });
@@ -1474,9 +1480,10 @@ describe('names that page markup can shadow (DOM clobbering)', () => {
     assert.equal(target.el, world.wrap(chat));
     const area = box(200, 50, 600, 700);
     const found = scan(lib, area, null, { kind: 'element', el: target.el, box: area });
+    // The fade is outside the scroller: an overlay (version 2), whatever its position.
     assert.deepEqual(
       Array.from(found, (h) => `${dom.paint.find((e) => world.wrap(e) === h.el)?.name}:${h.kind}`).sort(),
-      ['fade:fixed', 'title:sticky'],
+      ['fade:overlay', 'title:sticky'],
     );
   });
 

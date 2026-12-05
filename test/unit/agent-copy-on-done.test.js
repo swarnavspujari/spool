@@ -21,7 +21,9 @@ describe('the agent and copyOnDone', () => {
     assert.equal(a.writes.length, 1, 'clipboard.write ran in the task of Done');
     await flush();
     await flush();
-    assert.ok(a.types().includes(MSG.PAGE_GET_CLIPBOARD));
+    // Version 2: AI screenshot 1 (tile 0) goes on the clipboard, not the full image.
+    assert.ok(a.types().includes(MSG.PAGE_GET_TILE));
+    assert.ok(!a.types().includes(MSG.PAGE_GET_CLIPBOARD));
     assert.equal(a.toasts.length, 1);
     assert.equal(a.toasts[0].copy, 'pending');
     assert.deepEqual(a.copies, ['copied']);
@@ -44,7 +46,8 @@ describe('the agent and copyOnDone', () => {
     await flush();
     // The capture still finishes (the files are saved by the worker).
     assert.equal(a.types().filter((t) => t === MSG.PAGE_FINISH).length, 1);
-    // The full image never leaves the offscreen document: no get-clipboard, no fallback.
+    // No image leaves the offscreen document: no get-tile, no get-clipboard, no fallback.
+    assert.ok(!a.types().includes(MSG.PAGE_GET_TILE));
     assert.ok(!a.types().includes(MSG.PAGE_GET_CLIPBOARD));
     assert.ok(!a.types().includes(MSG.PAGE_CLIPBOARD_FALLBACK));
     assert.equal(a.toasts.length, 1);
