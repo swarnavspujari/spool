@@ -12,6 +12,11 @@ import {
 import { planDocumentBox } from './scenarios.js';
 import { checkCapture, expectNoProblems } from './verify.js';
 
+// This spec steps by hand: Auto must not start by itself (the setting autoStart is on by default).
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
+
 test('smooth-scroll: a page with scroll-behavior: smooth still gives exact bands', async ({
   page,
   context,

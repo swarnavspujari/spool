@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat with an absolutely positioned composer</title>
+  <style>
+    /*
+      Like the chat apps of 2026: the page never scrolls; a thread wrapper holds the scrolling
+      panel and, drawn over it, things that are NOT fixed or sticky:
+        - a dock at the bottom (absolute, takes no pointer events) with a fade and the composer
+          (the composer takes clicks),
+        - a round "jump to the newest message" button (absolute), in the 75 % column.
+      None of them is in the panel, so none of them is content: each must be hidden in every
+      frame, or it repeats down the image and covers the text under it.
+      Inside the panel a sticky header has an absolutely positioned child: it must stay inside the
+      header (a header made `position: static` would let it jump into the content).
+
+      Query: ?bands=N (default 600), ?start=bottom (the panel opens at the newest message, like a
+      chat), ?grow=N (the first time the panel is scrolled past 600 px, N px of content load above
+      the viewport, right below the header: scroll anchoring keeps the view in place).
+    */
+    html, body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: #fff; }
+
+    /* Fixed bar of the app (outside the panel area). rgb(60, 64, 72) */
+    #topbar { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: rgb(60, 64, 72); }
+
+    /* The thread wrapper: 480 px wide, centred, from y = 64 px to 32 px above the viewport bottom. */
+    #thread {
+      position: absolute; top: 64px; left: 50%; width: 480px; margin-left: -240px;
+      height: calc(100vh - 64px - 32px);
+    }
+
+    /* The scrolling panel fills the wrapper. */
+    #panel {
+      position: absolute; inset: 0;
+      overflow-y: auto; overflow-x: hidden;
+      background: rgb(244, 244, 244);
+    }
+
+    /* Sticky header INSIDE the panel. rgb(16, 24, 48) */
+    #header { position: sticky; top: 0; z-index: 2; height: 48px; background: rgb(16, 24, 48); }
+    /* Its absolutely positioned child (a status badge), in the 75 % column of the header. */
+    #badge {
+      position: absolute; left: 340px; top: 12px; width: 40px; height: 24px;
+      background: rgb(30, 160, 90);
+    }
+
+    /* Content that loads late above the view (?grow). rgb(90, 90, 90) */
+    .late { background: rgb(90, 90, 90); }
+
+    /* The dock over the bottom of the panel: a fade, then the composer. */
+    #dock {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 120px;
+      pointer-events: none;
+    }
+    #fade {
+      position: absolute; left: 0; right: 0; top: 0; height: 64px;
+      background: linear-gradient(to bottom, rgba(255, 0, 255, 0), rgba(255, 0, 255, 0.9));
+    }
+    /* rgb(240, 224, 32): the composer colour of the band verifier. */
+    #composer {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 56px;
+      background: rgb(240, 224, 32);
+      pointer-events: auto;
+    }
+
+    /* The round button, over the panel, in the 75 % column. rgb(0, 120, 255) */
+    #jump {
+      position: absolute; left: 340px; bottom: 140px; width: 40px; height: 40px;
+      border-radius: 50%; background: rgb(0, 120, 255);
+    }
+  </style>
+</head>
+<body>
+  <div id="topbar"></div>
+  <div id="thread">
+    <!-- Panel content: header (48 px), then band i at panel y = 48 + 8 * i. -->
+    <div id="panel">
+      <div id="header"><div id="badge"></div></div>
+    </div>
+    <div id="dock"><div id="fade"></div><div id="composer"></div></div>
+    <button id="jump" type="button" aria-label="Jump to the newest message"></button>
+  </div>
+  <script type="module">
+    import { appendBands, bandCountFromQuery } from './fixture-bands.js';
+    const params = new URLSearchParams(location.search);
+    const count = bandCountFromQuery(600);
+    const panel = document.getElementById('panel');
+    const header = document.getElementById('header');
+    if (!panel || !header) throw new Error('panel missing');
+    appendBands(panel, 0, count);
+    document.documentElement.dataset.bands = String(count);
+
+    if (params.get('start') === 'bottom') panel.scrollTop = panel.scrollHeight;
+
+    const grow = Number(params.get('grow'));
+    /** Read by the tests: whether the late content loaded, and how tall it is. */
+    const state = { grown: false, height: Number.isFinite(grow) && grow > 0 ? grow : 0 };
+    Object.defineProperty(globalThis, 'growState', { value: state });
+    if (state.height > 0) {
+      panel.addEventListener('scroll', () => {
+        if (state.grown || panel.scrollTop < 600) return;
+        state.grown = true;
+        const late = document.createElement('div');
+        late.className = 'late';
+        late.style.height = `${state.height}px`;
+        header.after(late);
+      }, { passive: true });
+    }
+  </script>
+</body>
+</html>

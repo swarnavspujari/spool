@@ -25,6 +25,11 @@ import { pollUntil } from './util.js';
 /** Keys that the overlay claims. */
 const KEYS = ['Escape', 'Enter', ' ', 'ArrowDown', 'ArrowUp', 'a'];
 
+// The session must be idle for the check: Auto must not start by itself (it is on by default).
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
+
 /**
  * Dispatches fake key events from the page (main world) at the window, and returns the keys that
  * the page's own listener received (the overlay must not stop them).

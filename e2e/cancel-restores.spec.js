@@ -13,6 +13,11 @@ import {
 import { PANEL, panelBox, panelClickPoint, scrollPanel } from './scenarios.js';
 import { pollUntil } from './util.js';
 
+// This spec steps by hand: Auto must not start by itself (the setting autoStart is on by default).
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
+
 test('cancel-restores: Escape after two steps restores the page and opens no result tab', async ({
   page,
   context,

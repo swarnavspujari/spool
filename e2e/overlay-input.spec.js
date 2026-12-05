@@ -10,6 +10,7 @@
  * The accessibility tree shows the names and the text, and CDP reaches any node by its backend ID
  * (a box, an attribute), also while it is hidden (`visibility: hidden` keeps the layout).
  */
+import { DEFAULT_SETTINGS } from '../src/shared/settings.js';
 import { expect, findServiceWorker, startCapture, test, waitForResult } from './fixtures.js';
 import {
   axNodes,
@@ -36,8 +37,13 @@ import { delay, pollUntil } from './util.js';
 
 /** One Auto run is about 2.3 s per step in a real run; the clicks are spread over this time. */
 const SPREAD_MS = 2400;
-/** The default overlap between steps, CSS px (DEFAULT_SETTINGS.overlapCss). */
-const OVERLAP_CSS = 80;
+/** The default overlap between steps, CSS px. */
+const OVERLAP_CSS = DEFAULT_SETTINGS.overlapCss;
+
+// Every test here starts Auto, or steps, itself: Auto must not start by itself.
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -449,7 +455,8 @@ test.describe('select mode from the keyboard', () => {
   test('the HUD buttons have names in one pattern, and the HUD is a toolbar', async ({ page, server }) => {
     await openLongChat(page, server, 30);
     const names = (await axNodes(page)).filter((n) => n.role === 'button').map((n) => n.name);
-    for (const name of ['Scroll down (Space)', 'Scroll up (Shift+Space)', 'Auto scroll (A)', 'Copy and save (Enter)', 'Cancel (Esc)']) {
+    // The default settings copy and do not save: the finish button says "Copy".
+    for (const name of ['Scroll down (Space)', 'Scroll up (Shift+Space)', 'Auto scroll (A)', 'Copy (Enter)', 'Cancel (Esc)']) {
       expect(names, name).toContain(name);
     }
     await waitForAx(page, 'toolbar', 'Spool capture');
