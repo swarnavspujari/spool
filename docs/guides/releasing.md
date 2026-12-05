@@ -26,6 +26,14 @@ Do this before the first tag.
 Immutable releases and the tag ruleset must exist before the first tag. An immutable release keeps
 its assets and tag after publication, so nobody can replace the zip afterwards.
 
+**The stable-name asset must exist before the tag.** Every release has three assets:
+`spool-X.Y.Z.zip`, `spool-X.Y.Z.zip.sha256` and `spool.zip`, a byte-identical copy of the first.
+The README and the install and update guides link to
+`https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip`, which resolves to
+the `spool.zip` of the newest release. An immutable release cannot get an asset after it is
+published, so a tag whose workflow did not upload `spool.zip` can only be fixed by the next
+version. Check that the workflow uploads it (see "Dry run") before you push the first tag.
+
 ## Make a release
 
 1. **Choose the version** `X.Y.Z`, following [Semantic Versioning](https://semver.org/).
@@ -50,7 +58,7 @@ its assets and tag after publication, so nobody can replace the zip afterwards.
 
    Only repository admins can push a `v*` tag.
 7. **Watch the workflow.** Run `gh run watch`, or open the **Release** run under Actions.
-8. **Verify the release** (below).
+8. **Verify the release** (below), including the direct download link.
 9. **Update the store item** if the store job is on. See
    [publishing-to-chrome-web-store.md](publishing-to-chrome-web-store.md).
 
@@ -59,7 +67,9 @@ its assets and tag after publication, so nobody can replace the zip afterwards.
 Open Actions, choose **Release**, click **Run workflow** on a branch. A dry run builds the zip
 twice and compares them, checks the changelog section, shows the release notes in the job summary
 and keeps the zip as a workflow artifact for seven days. It skips the tag and CI checks and
-publishes nothing. Use it to test the install from the artifact before you tag.
+publishes nothing. Use it to test the install from the artifact before you tag. The artifact
+`spool-release` must list four files: `spool-X.Y.Z.zip`, `spool-X.Y.Z.zip.sha256`, `spool.zip`
+and `RELEASE_NOTES.md`.
 
 ## What the release workflow does
 
@@ -73,16 +83,18 @@ publishes nothing. Use it to test the install from the artifact before you tag.
    Actions. It fails otherwise, so wait for CI before you tag.
 3. Builds the zip twice with `scripts/package.mjs`, which uses Node built-ins only, and fails if
    the two differ.
-4. Writes the release notes with `.github/scripts/release-notes.mjs` (below).
-5. Uploads the zip, its `.sha256` file and the notes as one artifact.
+4. Copies the zip to `spool.zip`, the stable-name asset.
+5. Writes the release notes with `.github/scripts/release-notes.mjs` (below).
+6. Uploads the zip, its `.sha256` file, `spool.zip` and the notes as one artifact.
 
 **publish** (write access, no checkout, no npm):
 
-1. Downloads the artifact and checks that it holds exactly the three expected files and that the
-   hashes match.
+1. Downloads the artifact and checks that it holds exactly the four expected files, that the
+   hashes match, and that `spool.zip` and `spool-X.Y.Z.zip` are byte-identical (`cmp`).
 2. Attests the zip with GitHub's build provenance, which ties it to this workflow, commit and tag.
-3. Creates the release as a draft, uploads the files, then publishes it. Immutable releases need
-   that order.
+   An attestation is by digest, and `spool.zip` has the same digest, so it is covered.
+3. Creates the release as a draft, uploads the three assets, then publishes it. Immutable releases
+   need that order.
 4. Runs `gh release verify`. It warns, and does not fail, when immutable releases are off.
 
 **store** (optional): uploads the same zip to the Chrome Web Store. It runs only for a tag push,
@@ -102,8 +114,9 @@ tag and the line says "unchanged".
 
 ## Verify the release
 
-1. Open the release page. It lists `spool-X.Y.Z.zip`, `spool-X.Y.Z.zip.sha256` and the notes.
-2. Download both files into one folder and check the hash. On Mac and Linux, run
+1. Open the release page. It lists `spool-X.Y.Z.zip`, `spool-X.Y.Z.zip.sha256`, `spool.zip` and
+   the notes.
+2. Download both versioned files into one folder and check the hash. On Mac and Linux, run
    `shasum -a 256 -c spool-X.Y.Z.zip.sha256`. On Windows, run
    `Get-FileHash .\spool-X.Y.Z.zip -Algorithm SHA256` and compare it with the text of the
    `.sha256` file.
@@ -113,9 +126,22 @@ tag and the line says "unchanged".
    gh attestation verify spool-X.Y.Z.zip --repo swarnavspujari/spool
    gh release verify vX.Y.Z --repo swarnavspujari/spool
    gh release verify-asset vX.Y.Z spool-X.Y.Z.zip --repo swarnavspujari/spool
+   gh release verify-asset vX.Y.Z spool.zip --repo swarnavspujari/spool
    ```
 
-4. Install the zip in a fresh browser profile and run the manual checks below.
+4. **Check the direct link.** The link resolves to the newest published release, so do this right
+   after the release. Run `gh release view vX.Y.Z --repo swarnavspujari/spool --json assets
+   --jq '.assets[].name'`: it must print the three asset names. Then download the link:
+
+   ```text
+   curl -L -o spool-latest.zip https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip
+   shasum -a 256 spool-latest.zip spool-X.Y.Z.zip
+   gh attestation verify spool-latest.zip --repo swarnavspujari/spool
+   ```
+
+   Both hashes must be equal. On Windows, use `Get-FileHash` on each file. The first time, also
+   open the link in a browser: it must start a download of `spool.zip`, not show a 404 page.
+5. Install the zip in a fresh browser profile and run the manual checks below.
 
 To rebuild the zip yourself, run `git checkout vX.Y.Z` and `node scripts/package.mjs`. The bytes
 match when you use the same Node.js major version as the release workflow, which reads `.nvmrc`. A

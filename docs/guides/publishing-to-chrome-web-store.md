@@ -104,7 +104,8 @@ commit, and rotate it once a year. If it leaks, delete the key in Google Cloud a
 
 `.github/workflows/release.yml` runs the `store` job after the `publish` job succeeded, for a tag
 push. It downloads the same release artifact, so the store gets the same bytes as the GitHub
-release. `.github/scripts/cws-upload.mjs` then:
+release. It uploads `spool-<version>.zip`; `spool.zip` in the artifact is a byte-identical copy
+for the stable download link and is not used. `.github/scripts/cws-upload.mjs` then:
 
 1. Signs a token request with the service account key (RS256) and exchanges it for an access
    token with the `chromewebstore` scope.

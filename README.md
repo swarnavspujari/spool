@@ -25,14 +25,26 @@ unverified, and please report what you find.
 
 ## Install
 
-1. **Get Spool.** If someone sent you a Chrome Web Store link, open it, click **Add to Chrome**
-   and go to step 3. Otherwise download `spool-<version>.zip` from the
-   [latest release](https://github.com/swarnavspujari/spool/releases/latest) and unzip it into a
-   folder you will keep, for example `Documents/Spool`.
-2. **Load it (zip only).** Open `chrome://extensions`, turn on **Developer mode**, click **Load
-   unpacked** and pick the folder that contains `manifest.json`.
-3. **Set it up.** Pin Spool from the puzzle-piece menu. A Welcome tab opens. Click **Save to
-   Pictures › Screenshots** and approve the browser's prompt.
+If someone sent you a Chrome Web Store link, open it, click **Add to Chrome** and go to "Set it
+up" below. Otherwise install from GitHub. On Windows, it takes three steps:
+
+1. **Download.** Click
+   [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip). The
+   link is the same for every version and gives the newest release.
+2. **Unpack.** Open your Downloads folder, right-click `spool.zip`, click **Extract All...**, and
+   set the folder to `Documents\Spool` (click **Browse...**, click **Documents**, click **Select
+   Folder**, type `\Spool` at the end of the box). Click **Extract**. Keep this folder: do not
+   move or rename it.
+3. **Load.** Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**,
+   pick the `Spool` folder in Documents and click **Select Folder**.
+
+On a Mac or Linux, download the same file, unzip it into a folder you will keep, for example
+`Documents/Spool`, and do step 3. `spool.zip` is a copy of the `spool-<version>.zip` on the
+[release page](https://github.com/swarnavspujari/spool/releases/latest), byte for byte, so it has
+the same SHA-256 hash.
+
+**Set it up.** Pin Spool from the puzzle-piece menu. A Welcome tab opens. Click **Save to
+Pictures › Screenshots** and approve the browser's prompt.
 
 The [install guide](docs/guides/install.md) has every click for Windows, Mac and Linux.
 
@@ -101,9 +113,47 @@ you give them to an AI when the page is not yours.
 ## Updating
 
 A Chrome Web Store install updates itself within a few hours. A zip install updates when you
-replace the contents of the same folder with the new release and click **Reload** on the Spool card
-at `chrome://extensions`. Keep the folder path. The browser derives the extension ID from it, and a
-new path loses your settings. See the [update guide](docs/guides/update.md).
+replace the contents of the same folder with the newest `spool.zip` and click **Reload** on the
+Spool card at `chrome://extensions`. Keep the folder path. The browser derives the extension ID
+from it, and a new path loses your settings. Read the release notes first: an unpacked extension
+does not ask you to approve a new permission.
+
+On Windows, open PowerShell (press the Windows key, type `PowerShell`, press Enter), paste this
+block and press Enter. It downloads the newest `spool.zip` and replaces the files in
+`Documents\Spool`:
+
+```powershell
+& {
+  $ErrorActionPreference = 'Stop'
+  $ProgressPreference = 'SilentlyContinue'
+  $dir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Spool'
+  $work = Join-Path $env:TEMP 'spool-update'
+  $isSpool = { param($file) (Test-Path $file) -and ((Get-Content $file -Raw | ConvertFrom-Json).name -eq 'Spool') }
+  $changed = $false
+  try {
+    if (-not (& $isSpool "$dir\manifest.json")) { throw "There is no Spool at $dir" }
+    if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+    New-Item $work -ItemType Directory | Out-Null
+    Invoke-WebRequest 'https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip' -OutFile "$work\spool.zip" -UseBasicParsing
+    if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$work\spool.zip")[0..1]) -ne 'PK') { throw 'The download is not a zip file' }
+    try { Expand-Archive "$work\spool.zip" "$work\new" | Out-Null } catch { throw 'The zip is damaged' }
+    if (-not (& $isSpool "$work\new\manifest.json")) { throw 'The download is not Spool' }
+    $changed = $true
+    Get-ChildItem $dir -Force | Remove-Item -Recurse -Force
+    Copy-Item "$work\new\*" $dir -Recurse
+    Remove-Item $work -Recurse -Force
+    Write-Host 'Done. Now click Reload on the Spool card.' -ForegroundColor Green
+  } catch {
+    Write-Host "Stopped: $($_.Exception.Message)" -ForegroundColor Red
+    if ($changed) { Write-Host 'Spool was only partly updated. Run the block again.' -ForegroundColor Red }
+    else { Write-Host 'Your Spool folder was not changed.' -ForegroundColor Red }
+  }
+}
+```
+
+Then open `chrome://extensions` and click **Reload** on the Spool card. The
+[update guide](docs/guides/update.md) explains the block, and has the steps for doing it by hand
+and for Mac and Linux.
 
 ## Troubleshooting
 
