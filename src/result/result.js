@@ -878,6 +878,8 @@ const queue = createCopyQueue({
  */
 function focusKind(node) {
   if (!(node instanceof HTMLElement)) return 'other';
+  // The switch is a check box: Space and Enter are its own, the other keys stay the tray's.
+  if (node instanceof HTMLInputElement && (node.type === 'checkbox' || node.type === 'radio')) return 'button';
   if (
     node instanceof HTMLInputElement ||
     node instanceof HTMLSelectElement ||
@@ -950,6 +952,12 @@ addEventListener('keydown', (event) => {
 
 function onReturn() {
   if (!tray) return;
+  // Back from another app with the focus on the switch: Space would flip it. The focus goes back
+  // to the chips, where Space copies the next screenshot.
+  if (document.hasFocus() && document.activeElement === ui.returnInput) {
+    const next = tray.next();
+    state.tiles[next >= 0 ? next : Math.max(0, tray.onClipboard)]?.chip.focus();
+  }
   const next = returnCopyTarget(returnCopier, tray, { hasFocus: document.hasFocus(), now: Date.now() });
   if (next >= 0) requestCopy(next, 'focus');
 }
@@ -1023,6 +1031,8 @@ function applySaveView(view) {
   ui.save.dataset['saved'] = String(view.button === 'saved');
   ui.saveLabel.textContent = view.button === 'saved' ? 'Saved' : saveButtonLabel(state.saveTarget);
   ui.showFolder.hidden = !view.showFolder;
+  // What a save includes matters only while there is something to save.
+  ui.saveHint.hidden = view.button !== 'save';
 }
 
 /**
