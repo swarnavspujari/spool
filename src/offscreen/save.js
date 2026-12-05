@@ -390,34 +390,48 @@ export function createSaver(deps) {
     }
   }
 
+  /**
+   * @param {SaveRequest} request
+   * @returns {Promise<{ save: SaveInfo, warnings: string[] }>}
+   */
+  async function saveNow(request) {
+    /** @type {string[]} */
+    const warnings = [];
+    // The automatic save is off: write nothing, ask nothing.
+    if (request.autoSave === false) return { save: { ...NOT_SAVED }, warnings };
+    const makeFiles = layoutOf(request);
+    if (withBlobs(makeFiles(captureBaseName(request.date, request.title)), request).length === 0) {
+      return { save: { ...NOT_SAVED }, warnings };
+    }
+    /** @type {SaveTarget | null} */
+    let target = null;
+    try {
+      target = folderStore.readSaveTarget
+        ? await folderStore.readSaveTarget()
+        : await folderStore.getSaveTarget();
+    } catch {
+      // A folder may be chosen: writing to Downloads would break the rule. Nothing is written.
+      return { save: { ...NOT_SAVED, error: MSG_TARGET_UNREADABLE }, warnings };
+    }
+    const save = target === null ? await saveToDownloads(request) : await saveToFolder(request, target);
+    return { save, warnings };
+  }
+
+  /** The end of the save that runs now: saves run one after the other. @type {Promise<unknown>} */
+  let tail = Promise.resolve();
+
   return Object.freeze({
     /**
-     * Saves the capture. Never rejects.
+     * Saves the capture. Never rejects. Saves run one after the other, so two saves of one
+     * capture (two screenshots saved one at a time) see each other's files and share one set.
      * @param {SaveRequest} request
      * @returns {Promise<{ save: SaveInfo, warnings: string[] }>}  `warnings` are lines to add to
      *   the summary (none in version 2: a save reports in `save` only).
      */
-    async save(request) {
-      /** @type {string[]} */
-      const warnings = [];
-      // The automatic save is off: write nothing, ask nothing.
-      if (request.autoSave === false) return { save: { ...NOT_SAVED }, warnings };
-      const makeFiles = layoutOf(request);
-      if (withBlobs(makeFiles(captureBaseName(request.date, request.title)), request).length === 0) {
-        return { save: { ...NOT_SAVED }, warnings };
-      }
-      /** @type {SaveTarget | null} */
-      let target = null;
-      try {
-        target = folderStore.readSaveTarget
-          ? await folderStore.readSaveTarget()
-          : await folderStore.getSaveTarget();
-      } catch {
-        // A folder may be chosen: writing to Downloads would break the rule. Nothing is written.
-        return { save: { ...NOT_SAVED, error: MSG_TARGET_UNREADABLE }, warnings };
-      }
-      const save = target === null ? await saveToDownloads(request) : await saveToFolder(request, target);
-      return { save, warnings };
+    save(request) {
+      const run = tail.then(() => saveNow(request));
+      tail = run.catch(() => undefined);
+      return run;
     },
   });
 }

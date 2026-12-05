@@ -707,6 +707,24 @@ describe('saver: the saves of one capture', () => {
     assert.ok(listFiles(folder).every((path) => !path.includes('(2)')));
   });
 
+  it('two screenshots saved at the same time also go into one capture folder', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    const saves = await Promise.all(
+      [0, 1].map((only) => saver.save(request({ captureId: ID, only }))),
+    );
+    assert.deepEqual(saves.map((s) => s.save.files), [1, 1]);
+    // The next save of every file writes only what is missing: no second set.
+    const all = await saver.save(request({ captureId: ID }));
+    assert.equal(all.save.files, 4);
+    assert.deepEqual(listFiles(folder), [
+      `${BASE}.png`,
+      `Spool for AI/${BASE}/screenshot-01-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-02-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-03-of-03.png`,
+    ]);
+  });
+
   it('another capture, or a save with no capture ID, still gets a free name', async () => {
     const folder = makeDir('Screenshots');
     const { saver } = makeSaver({ folder });
