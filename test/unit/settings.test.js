@@ -7,10 +7,7 @@ import {
   DEFAULT_SETTINGS,
   SETTINGS_LIMITS,
   SETTINGS_STORAGE_KEY,
-  SETTINGS_VERSION,
-  SETTINGS_VERSION_KEY,
   loadSettings,
-  migrateSettings,
   normalizeSettings,
   saveSettings,
 } from '../../src/shared/settings.js';
@@ -239,9 +236,10 @@ describe('normalizeSettings: version 2 settings', () => {
     assert.equal(s.tileDetail, 'compact');
     assert.equal(s.pasteAdvance, true);
     assert.equal(s.copyOnFocus, true);
-    // A value that the user chose in version 1 stays as it is.
-    assert.equal(s.overlapCss, 80);
-    assert.equal(s.maxHeightCss, 40_000);
+    // The old defaults of version 1 read as the new ones; a value that the user chose stays.
+    assert.equal(s.overlapCss, 160);
+    assert.equal(s.maxHeightCss, 100_000);
+    assert.equal(normalizeSettings({ ...stored, overlapCss: 120 }).overlapCss, 120);
   });
 
   it('autoSave keeps true and false, and is false for anything else', () => {
@@ -576,97 +574,142 @@ describe('loadSettings and saveSettings', () => {
   });
 });
 
-describe('migrateSettings: the old defaults of version 1, once', () => {
+describe('settings that version 1 wrote: the old defaults read as the new ones', () => {
   /**
-   * A storage area that keeps its data, records each set() call, and can fail the next set().
-   * @param {Record<string, unknown>} [start]
+   * What `saveSettings` of version 1 (1.0.0, 1.1.0) stores: it drops unknown keys and writes the
+   * whole object, so the stored value has the nine keys of version 1 and none of version 2.
+   * @param {Record<string, unknown>} [over]
    */
-  function area(start = {}) {
-    const data = structuredClone(start);
-    /** @type {Record<string, unknown>[]} */
-    const sets = [];
-    const state = { failNextSet: false };
+  function writtenBy1x(over = {}) {
     return {
-      data,
-      sets,
-      state,
-      /** @param {string} key */
-      async get(key) {
-        return Object.hasOwn(data, key) ? { [key]: structuredClone(data[key]) } : {};
-      },
-      /** @param {Record<string, unknown>} items */
-      async set(items) {
-        if (state.failNextSet) {
-          state.failNextSet = false;
-          throw new Error('the worker stopped');
-        }
-        sets.push(structuredClone(items));
-        Object.assign(data, structuredClone(items));
-      },
+      overlapCss: 80,
+      settleMs: 350,
+      maxHeightCss: 40_000,
+      hideOverlays: true,
+      tileTier: 'high',
+      saveTiles: true,
+      saveFull: true,
+      copyOnDone: true,
+      folderName: 'Spool',
+      ...over,
     };
   }
-  const V1 = { ...DEFAULTS, overlapCss: 80, maxHeightCss: 40_000, settleMs: 600, autoSave: true };
 
-  it('moves exactly the two old defaults to the new ones, and keeps everything else as stored', async () => {
-    const a = area({ [SETTINGS_STORAGE_KEY]: { ...V1, unknownKey: 'kept' } });
-    assert.equal(await migrateSettings(/** @type {any} */ (a)), true);
-    assert.deepEqual(a.data[SETTINGS_STORAGE_KEY], {
-      ...V1,
+  /**
+   * A device that is still on version 1 saves its Settings form (any field): chrome.storage.sync
+   * then holds the whole object as version 1 normalized it, without the keys of version 2.
+   * @param {ReturnType<typeof memoryArea>} area
+   * @param {Record<string, unknown>} change
+   */
+  function saveOn1x(area, change) {
+    const stored = /** @type {Record<string, unknown>} */ (area.data[SETTINGS_STORAGE_KEY] ?? {});
+    /** @type {Record<string, unknown>} */
+    const v1 = {};
+    for (const key of Object.keys(writtenBy1x())) if (Object.hasOwn(stored, key)) v1[key] = stored[key];
+    area.data[SETTINGS_STORAGE_KEY] = writtenBy1x({ ...v1, ...change });
+  }
+
+  it('one device updates: the stored old defaults read as 160 and 100,000, the rest as stored', async () => {
+    const area = memoryArea({ [SETTINGS_STORAGE_KEY]: writtenBy1x({ settleMs: 600, saveFull: false }) });
+    assert.deepEqual(await loadSettings(asArea(area)), {
+      ...DEFAULTS,
+      settleMs: 600,
+      saveFull: false,
       overlapCss: 160,
       maxHeightCss: 100_000,
-      unknownKey: 'kept',
     });
-    // One write: the values and the mark together, so a stop can never leave one without the other.
-    assert.equal(a.sets.length, 1);
-    assert.deepEqual(Object.keys(a.sets[0] ?? {}).sort(), [SETTINGS_STORAGE_KEY, SETTINGS_VERSION_KEY].sort());
-    assert.equal(a.data[SETTINGS_VERSION_KEY], SETTINGS_VERSION);
+    assert.deepEqual(area.calls, [['get', 'settings']], 'reading writes nothing');
   });
 
-  it('keeps a value that the user chose, and moves only the one that is the old default', async () => {
-    const a = area({ [SETTINGS_STORAGE_KEY]: { ...V1, overlapCss: 96 } });
-    await migrateSettings(/** @type {any} */ (a));
-    const stored = /** @type {any} */ (a.data[SETTINGS_STORAGE_KEY]);
-    assert.equal(stored.overlapCss, 96);
-    assert.equal(stored.maxHeightCss, 100_000);
-    const b = area({ [SETTINGS_STORAGE_KEY]: { ...V1, overlapCss: 64, maxHeightCss: 20_000 } });
-    assert.equal(await migrateSettings(/** @type {any} */ (b)), false);
-    assert.deepEqual(b.data[SETTINGS_STORAGE_KEY], { ...V1, overlapCss: 64, maxHeightCss: 20_000 });
-    assert.deepEqual(b.sets, [{ [SETTINGS_VERSION_KEY]: SETTINGS_VERSION }], 'only the mark');
+  it('a value that the user chose in version 1 stays; only the one that is the old default moves', async () => {
+    const area = memoryArea({ [SETTINGS_STORAGE_KEY]: writtenBy1x({ overlapCss: 96 }) });
+    const got = await loadSettings(asArea(area));
+    assert.equal(got.overlapCss, 96);
+    assert.equal(got.maxHeightCss, 100_000);
+    const other = memoryArea({ [SETTINGS_STORAGE_KEY]: writtenBy1x({ overlapCss: 64, maxHeightCss: 20_000 }) });
+    const kept = await loadSettings(asArea(other));
+    assert.deepEqual([kept.overlapCss, kept.maxHeightCss], [64, 20_000]);
   });
 
-  it('runs once: after the mark, an 80 that the user sets later stays', async () => {
-    const a = area({ [SETTINGS_STORAGE_KEY]: V1 });
-    await migrateSettings(/** @type {any} */ (a));
-    /** @type {any} */ (a.data[SETTINGS_STORAGE_KEY]).overlapCss = 80; // chosen in Settings later
-    assert.equal(await migrateSettings(/** @type {any} */ (a)), false);
-    assert.equal(/** @type {any} */ (a.data[SETTINGS_STORAGE_KEY]).overlapCss, 80);
-    assert.equal(a.sets.length, 1, 'nothing written the second time');
+  it('the mark that 2.0.0 left in storage changes nothing: a value from version 1 still reads right', async () => {
+    // 2.0.0 wrote `settingsVersion: 2` next to the settings, and then trusted any stored 80.
+    const area = memoryArea({ settingsVersion: 2, [SETTINGS_STORAGE_KEY]: writtenBy1x() });
+    const got = await loadSettings(asArea(area));
+    assert.deepEqual([got.overlapCss, got.maxHeightCss], [160, 100_000]);
   });
 
-  it('a worker that stops before the write runs it again at its next start', async () => {
-    const a = area({ [SETTINGS_STORAGE_KEY]: V1 });
-    a.state.failNextSet = true;
-    await assert.rejects(migrateSettings(/** @type {any} */ (a)));
-    assert.deepEqual(a.data[SETTINGS_STORAGE_KEY], V1, 'nothing half done');
-    assert.equal(a.data[SETTINGS_VERSION_KEY], undefined);
-    assert.equal(await migrateSettings(/** @type {any} */ (a)), true);
-    assert.equal(/** @type {any} */ (a.data[SETTINGS_STORAGE_KEY]).overlapCss, 160);
+  it('two devices: a device still on version 1 writes 80 and 40,000 back later, and they read as the new defaults again', async () => {
+    const area = memoryArea({ [SETTINGS_STORAGE_KEY]: writtenBy1x() });
+    // The updated device saves a change: from now on the stored value is one of version 2.
+    await saveSettings({ settleMs: 500 }, asArea(area));
+    assert.deepEqual(area.data[SETTINGS_STORAGE_KEY], {
+      ...DEFAULTS,
+      settleMs: 500,
+    });
+    // The other device, still on 1.1.0, shows its own old defaults and saves another field.
+    saveOn1x(area, { overlapCss: 80, maxHeightCss: 40_000, hideOverlays: false });
+    const got = await loadSettings(asArea(area));
+    assert.deepEqual([got.overlapCss, got.maxHeightCss], [160, 100_000]);
+    assert.equal(got.hideOverlays, false, 'the change made on version 1 is kept');
+    assert.equal(got.settleMs, 500);
   });
 
-  it('a new install (nothing stored) only gets the mark: the defaults are the new ones already', async () => {
-    const a = area();
-    assert.equal(await migrateSettings(/** @type {any} */ (a)), false);
-    assert.deepEqual(a.sets, [{ [SETTINGS_VERSION_KEY]: SETTINGS_VERSION }]);
-    assert.equal(a.data[SETTINGS_STORAGE_KEY], undefined);
+  it('a value of 80 or 40,000 that the user sets in version 2 stays, read after read and save after save', async () => {
+    const area = memoryArea({ [SETTINGS_STORAGE_KEY]: writtenBy1x() });
+    const saved = await saveSettings({ overlapCss: 80, maxHeightCss: 40_000 }, asArea(area));
+    assert.deepEqual([saved.overlapCss, saved.maxHeightCss], [80, 40_000]);
+    for (let i = 0; i < 2; i += 1) {
+      const got = await loadSettings(asArea(area));
+      assert.deepEqual([got.overlapCss, got.maxHeightCss], [80, 40_000]);
+    }
+    await saveSettings({ tileTier: 'standard' }, asArea(area));
+    const after = await loadSettings(asArea(area));
+    assert.deepEqual([after.overlapCss, after.maxHeightCss, after.tileTier], [80, 40_000, 'standard']);
   });
 
-  it('the worker migrates on an update and before it first reads the settings', async () => {
+  it('a value chosen in 2.0.0 (stored with the keys of version 2) stays', async () => {
+    const area = memoryArea({ settingsVersion: 2, [SETTINGS_STORAGE_KEY]: { ...DEFAULTS, overlapCss: 80 } });
+    assert.equal((await loadSettings(asArea(area))).overlapCss, 80);
+  });
+
+  it('known limit: an 80 chosen in version 2 reads as 160 after a device still on version 1 saves', async () => {
+    // Version 1 writes the whole object without the keys of version 2, so nothing in the stored
+    // value says that the 80 was chosen. It is read like any value of version 1.
+    const area = memoryArea();
+    await saveSettings({ overlapCss: 80 }, asArea(area));
+    saveOn1x(area, { settleMs: 700 });
+    const got = await loadSettings(asArea(area));
+    assert.equal(got.overlapCss, 160);
+    assert.equal(got.settleMs, 700);
+  });
+
+  it('nothing is written and nothing runs at start-up: a worker that stops at any moment leaves nothing half done', async () => {
+    const area = memoryArea({ [SETTINGS_STORAGE_KEY]: writtenBy1x() });
+    const before = structuredClone(area.data);
+    await loadSettings(asArea(area));
+    await loadSettings(asArea(area));
+    assert.deepEqual(area.data, before);
+    assert.ok(area.calls.every(([name]) => name === 'get'));
     const { readFile } = await import('node:fs/promises');
     const read = (/** @type {string} */ path) => readFile(new URL(path, import.meta.url), 'utf8');
-    const worker = await read('../../src/sw/service-worker.js');
-    assert.match(worker, /details\.reason === 'update'\) void settingsMigrated\(\)/);
-    for (const file of ['../../src/sw/start.js', '../../src/sw/handlers.js']) {
-      assert.match(await read(file), /settingsMigrated\(\)\.then\(\(\) => load(Stored)?Settings\(\)\)/, file);
+    for (const file of ['../../src/sw/service-worker.js', '../../src/sw/start.js', '../../src/sw/handlers.js']) {
+      const source = await read(file);
+      assert.doesNotMatch(source, /settingsVersion|migrateSettings|settingsMigrated/, file);
     }
+  });
+
+  it('a new install (nothing stored) reads the new defaults and writes nothing', async () => {
+    const area = memoryArea();
+    assert.deepEqual(await loadSettings(asArea(area)), DEFAULTS);
+    assert.deepEqual(area.calls, [['get', 'settings']]);
+  });
+
+  it('a value from version 1 that arrives through sync while a page is open reads the same way', () => {
+    // The capture page and Settings normalize the new value of storage.onChanged.
+    const got = normalizeSettings(writtenBy1x({ copyOnDone: false }));
+    assert.deepEqual({ ...got }, { ...DEFAULTS, copyOnDone: false });
+    assert.deepEqual(normalizeSettings(got), got, 'idempotent');
+    // Input that has a key of version 2 (a form, a full value of version 2) is taken as it is.
+    assert.equal(normalizeSettings({ overlapCss: 80, autoSave: false }).overlapCss, 80);
   });
 });

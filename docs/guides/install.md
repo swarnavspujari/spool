@@ -1,159 +1,225 @@
 # Install Spool
 
-This guide gets Spool running in your browser. It takes about five minutes. You need Chrome 120 or
-later, or another Chromium browser such as Brave, Edge or Perplexity Comet. Windows, Mac and Linux
-all work. Mac and Linux have not been tested on real computers yet, so tell us if something
-differs.
+This guide tells you how to install Spool in your browser. The procedure takes about five minutes.
 
-There are two ways to install Spool. Pick one.
+You must have Chrome 120 or later. Brave, Edge and Perplexity Comet are Chromium browsers, and the
+steps are almost the same. Only Chrome has been tested. No person has tested Spool on a Mac or on
+Linux. If a step is different on your computer, please tell us.
 
-- **The Chrome Web Store link.** This is the easy way. Your browser installs Spool, and keeps it
-  up to date for you. Use it if the person who shared Spool with you sent a link.
-- **The zip file.** Use this if you have no link, or your browser cannot use the store. You unzip a
-  file into a folder, and you update by hand.
+There are two procedures. Use one of them.
 
-After either one, read [The first run](#the-first-run), and try a capture.
+- **The Chrome Web Store.** Use this procedure if a person sent you a store link. Your browser
+  installs Spool and updates it.
+- **The zip file.** Use this procedure if you have no store link. You extract a file into a
+  folder, and you update Spool yourself.
+
+After the procedure, read [The first run](#the-first-run) and [Do a first capture](#do-a-first-capture).
 
 ## Install from the Chrome Web Store
 
-1. Open the link you were sent, in your browser.
-2. Click the blue **Add to Chrome** button. In Brave it says **Add to Brave**. In Edge it says
-   **Get**. In Comet, use the install button on the page.
-3. A box asks for permission. It says Spool can "Modify data you copy and paste" and "Manage your
-   downloads". Spool needs the first to put your screenshot on the clipboard, and the second to
-   save files into your Downloads folder when you press **Save** and have chosen no folder. Click
-   **Add extension**.
-4. Click the puzzle-piece icon at the top right of the browser. Find **Spool** in the list and
-   click the pin icon next to it. Spool now stays in your toolbar.
+1. Open the link that you received.
+2. Click **Add to Chrome**. In Brave, the button is **Add to Brave**. In Edge, the button is
+   **Get**.
+3. Read the box that opens. It says that Spool can "Modify data you copy and paste" and "Manage
+   your downloads".
+4. Click **Add extension**. A tab with the title "Welcome to Spool" opens.
+5. Click the puzzle-piece icon at the top right of the browser. A list of extensions opens.
+6. Click the pin icon on the right of **Spool**. The Spool button shows in the toolbar.
 
-A new tab called Welcome opens. Go to [The first run](#the-first-run).
+Spool uses the first permission to put a screenshot on the clipboard. It uses the second
+permission to put files in your Downloads folder when you press **Save**.
 
 ## Install from the zip file
 
-Do these steps once. The most important rule: **put the folder somewhere you will keep it, and
-never move or rename it.** Your browser remembers Spool by the folder's location. If the location
-changes, Spool forgets your settings.
+> **Note:** The browser identifies an unpacked extension by the path of its folder. Do not move
+> the `Spool` folder after you install it. Do not change its name. If the path changes, Spool
+> starts again with default settings.
 
-The download link is the same for every version:
-`https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip`. It gives you the
-newest release. The [release page](https://github.com/swarnavspujari/spool/releases/latest) has
-the release notes.
+The download link is the same for each version: `https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip`. It always gives the newest release. The
+[release page](https://github.com/swarnavspujari/spool/releases/latest) has the release notes.
 
 ### Windows
 
-Three parts: download, unpack into `Documents\Spool`, and load into Chrome.
+**Download the zip file**
 
-**Part 1. Download**
+1. Click [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
+   Chrome puts `spool.zip` in your **Downloads** folder.
 
-1. Click this link: [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
-   Your browser saves `spool.zip` in your Downloads folder.
+**Extract the zip file into `Documents\Spool`**
 
-**Part 2. Unpack into `Documents\Spool`**
+2. Press the Windows key and the E key at the same time. File Explorer opens.
+3. Click **Downloads** in the list on the left.
+4. Right-click `spool.zip`. A menu opens.
+5. Click **Extract All...** in the menu. A window opens.
+6. Click **Browse...** in the window.
+7. Click **Documents** in the list on the left.
+8. Click **Select Folder**.
+9. Click at the end of the text in the box below "Files will be extracted to this folder:".
+10. Type `\Spool`. The text in the box now ends with `Documents\Spool`.
+11. Click **Extract**. A folder window opens. It shows the file `manifest.json` and the folder
+    `src`.
 
-2. Press the Windows key and the E key together to open File Explorer. Click **Downloads** in the
-   list on the left.
-3. Right-click `spool.zip` and click **Extract All...**.
-4. In the window that opens, click **Browse...**.
-5. Click **Documents** in the list on the left, then click **Select Folder**.
-6. Click at the very end of the text in the box under "Files will be extracted to this folder"
-   and type `\Spool`. The box now ends with `Documents\Spool`.
-7. Click **Extract**. A folder window opens. It must show `manifest.json` and a folder called
-   `src` right away, not another folder with those inside. Windows makes the `Spool` folder
-   for you.
+If the folder window shows only one folder, the files are one level too deep. Move them up into
+`Documents\Spool`.
 
-**Part 3. Load into Chrome**
+**Load the folder into Chrome**
 
-8. Open Chrome. Type `chrome://extensions` in the address bar and press Enter.
-9. Turn on **Developer mode**. It is the switch at the top right. Leave it on.
-10. Click **Load unpacked**.
-11. In the window that opens, click **Documents**, click the `Spool` folder once, and click
-    **Select Folder**. A Spool card appears.
-12. Click the puzzle-piece icon at the top right. Click the pin icon next to **Spool**.
+12. Open Chrome.
+13. Type `chrome://extensions` in the address bar.
+14. Press Enter. The Extensions page opens.
+15. Set the **Developer mode** switch to on. The switch is at the top right of the page. Three
+    buttons show at the top left.
+16. Click **Load unpacked**. A window opens.
+17. Click **Documents** in the list on the left.
+18. Click the `Spool` folder one time.
+19. Click **Select Folder**. A card with the name "Spool" shows on the page. A tab with the title
+    "Welcome to Spool" opens.
+
+**Put Spool in the toolbar**
+
+20. Click the puzzle-piece icon at the top right of Chrome. A list of extensions opens.
+21. Click the pin icon on the right of **Spool**. The Spool button shows in the toolbar.
+
+Keep the **Developer mode** switch on.
 
 ### Mac
 
-1. Click this link: [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
-   Your browser saves `spool.zip` in your Downloads folder.
-2. Open your Downloads folder in Finder. Double-click the zip. Finder makes a folder with files
-   such as `manifest.json` and a folder called `src`.
-3. Make a folder called `Spool` inside Documents. Move everything from step 2 into it, so that
-   `Documents/Spool/manifest.json` exists.
-4. Open Chrome. Type `chrome://extensions` in the address bar and press Return.
-5. Turn on **Developer mode**, at the top right. Leave it on.
-6. Click **Load unpacked**. In the window that opens, choose `Documents/Spool` and click **Open**.
-   A Spool card appears. Press Cmd+Shift+G in that window to type a path if you cannot find it.
-7. Click the puzzle-piece icon at the top right. Click the pin icon next to **Spool**.
+No person has tested these steps on a Mac. The names of some buttons can be different.
+
+1. Click [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
+   Chrome puts `spool.zip` in your Downloads folder.
+2. Open Finder.
+3. Click **Documents** in the sidebar.
+4. Make a new folder with the name `Spool`.
+5. Click **Downloads** in the sidebar.
+6. Double-click `spool.zip`. Finder makes a folder that contains `manifest.json` and a folder
+   `src`.
+7. Open the folder that Finder made.
+8. Press the Command key and the A key at the same time. All the items are selected.
+9. Move the selected items into the `Spool` folder in Documents. The file
+   `Documents/Spool/manifest.json` now exists.
+10. Open Chrome.
+11. Type `chrome://extensions` in the address bar.
+12. Press Return. The Extensions page opens.
+13. Set the **Developer mode** switch to on. The switch is at the top right of the page.
+14. Click **Load unpacked**. A window opens.
+15. Select the `Spool` folder in Documents.
+16. Click the button that confirms the folder (**Select** or **Open**). A card with the name
+    "Spool" shows on the page.
+17. Click the puzzle-piece icon at the top right of Chrome.
+18. Click the pin icon on the right of **Spool**.
 
 ### Linux
 
-1. Click this link: [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
-   Your browser saves `spool.zip` in your Downloads folder.
-2. In a terminal, run:
+No person has tested these steps on a Linux desktop.
+
+> **Note:** If your browser is a Snap or a Flatpak package, keep the folder in your home folder.
+> Do not use a hidden folder. The sandbox of the package can block a hidden folder.
+
+1. Click [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
+   Chrome puts `spool.zip` in your Downloads folder.
+2. Open a terminal.
+3. Run this command:
 
    ```text
    mkdir -p ~/Spool && unzip ~/Downloads/spool.zip -d ~/Spool
    ```
 
-   Check that `~/Spool/manifest.json` exists. If it is one folder deeper, move the files up.
-3. Open Chrome. Type `chrome://extensions` in the address bar and press Enter.
-4. Turn on **Developer mode**, at the top right. Leave it on.
-5. Click **Load unpacked**, choose the `Spool` folder in your home folder, and click **Open**. If
-   you use a Snap or Flatpak browser, keep the folder in your home folder and not in a hidden
-   folder, because the sandbox can block hidden folders.
-6. Click the puzzle-piece icon at the top right. Click the pin icon next to **Spool**.
+4. Make sure that the file `~/Spool/manifest.json` exists. If it is one folder deeper, move the
+   files up.
+5. Open Chrome.
+6. Type `chrome://extensions` in the address bar.
+7. Press Enter. The Extensions page opens.
+8. Set the **Developer mode** switch to on. The switch is at the top right of the page.
+9. Click **Load unpacked**. A window opens.
+10. Select the `Spool` folder in your home folder.
+11. Click the button that confirms the folder (**Select** or **Open**). A card with the name
+    "Spool" shows on the page.
+12. Click the puzzle-piece icon at the top right of Chrome.
+13. Click the pin icon on the right of **Spool**.
 
 ### Brave, Edge and Comet
 
 The steps are the same. The address is `brave://extensions`, `edge://extensions` or
-`comet://extensions`. If Comet does not open its own address, use `chrome://extensions`. These
-browsers are Chromium browsers, but only Chrome has been tested. If one refuses the folder, use
-Chrome.
+`comet://extensions`. If Comet does not open its address, use `chrome://extensions`. Only Chrome
+has been tested. If a browser refuses the folder, use Chrome.
 
-### Check the download (optional)
+### Examine the download (optional)
 
-`spool.zip` is the same file as `spool-<version>.zip` on the release page, under a name without
-the version. The bytes are equal, so the SHA-256 hash is equal. The release notes print the hash.
-Each release also has a `spool-<version>.zip.sha256` file, which names the versioned zip.
+`spool.zip` is the same file as `spool-<version>.zip` on the release page. The bytes are equal,
+so the SHA-256 hash is equal. The release notes show the hash. Each release also has a
+`spool-<version>.zip.sha256` file, which names the versioned zip.
 
-- Windows: in PowerShell, in your Downloads folder, run
-  `Get-FileHash .\spool.zip -Algorithm SHA256` and compare the result with the hash in the
-  release notes.
-- Mac and Linux: in a terminal, in your Downloads folder, run `shasum -a 256 spool.zip` and
-  compare the result with the hash in the release notes. Or download `spool-<version>.zip` and its
-  `.sha256` file and run `shasum -a 256 -c spool-<version>.zip.sha256`. It prints `OK`.
+Windows:
+
+1. Open PowerShell in your Downloads folder.
+2. Run `Get-FileHash .\spool.zip -Algorithm SHA256`.
+3. Compare the result with the hash in the release notes.
+
+Mac and Linux:
+
+1. Open a terminal in your Downloads folder.
+2. Run `shasum -a 256 spool.zip`.
+3. Compare the result with the hash in the release notes.
 
 ## The first run
 
-When Spool installs, a tab called Welcome opens. It shows the three steps of a capture and the two
-keys. There is nothing to set up. Spool copies first: it puts screenshot 1 on your clipboard and
-writes no files until you press **Save**. If you closed the Welcome tab, you lose nothing.
+When the installation is complete, a tab with the title "Welcome to Spool" opens. It shows the
+three steps of a capture and the two shortcuts. You do not have to set anything. If you close the
+tab, you lose nothing.
 
-If you want files, you can choose a folder in Settings. Right-click the Spool icon, choose
-**Options** (the browser's name for Spool's Settings page), and use the Saving group. See
-[Where files are saved](using-spool.md#saving).
+Spool puts screenshot 1 on your clipboard when you finish a capture. It writes no files until you
+press **Save**.
 
-## Try it
+If you want a different folder for your files, do these steps:
 
-1. Open a page with a long list or a long chat.
-2. Press Spool's shortcut: **Alt+Shift+S** on Windows and Linux, **Control+Shift+S** on a Mac. Or
-   click the Spool button in the toolbar.
-3. Click the part of the page you want, or drag a box around it. Spool scrolls it by itself, down
-   and then up. Click **Stop** if you want to take over.
-4. Click **Copy**. A small card appears at the bottom right. For a short capture it says "Copied".
-   For a long capture it says "Screenshot 1 of 12 is on your clipboard", and shows a row of
-   numbers.
-5. Paste into your chat with **Ctrl+V** (Windows, Linux) or **Cmd+V** (Mac). For a long capture,
-   press Ctrl+V again for the next screenshot. Spool loads it after each paste. To paste in another
-   browser tab, press **Alt+Shift+V** there, click **1**, then paste once for each screenshot.
-6. To keep files, press **Save** on the card.
+1. Right-click the Spool button in the toolbar. A menu opens.
+2. Click **Options**. The Settings page of Spool opens.
+3. Find the group "Saving".
+4. Click **Choose a folder**.
 
-Use Ctrl+V, not Ctrl+Shift+V. Ctrl+Shift+V pastes plain text, so an image pastes nothing.
+The usage guide has more information about [the save folder](using-spool.md#saving).
 
-To change the shortcuts, open `chrome://extensions/shortcuts`. The [usage guide](using-spool.md)
-has the rest. If something does not work, read the [troubleshooting guide](troubleshooting.md).
+## Do a first capture
+
+The shortcuts in these steps are for Windows and Linux. On a Mac, use Control+Shift+S,
+Control+Shift+V and Cmd+V.
+
+1. Open a page that has a long chat or a long list.
+2. Press Alt+Shift+S. A bar at the top of the page says "Click a panel or drag an area".
+3. Click the panel that you want. Spool scrolls it down to the end and then up to the top.
+4. Click **Copy** when the scroll stops. A card shows at the bottom right of the page.
+5. Read the card. For a short capture, it says "Copied". For a long capture, it shows a row of
+   numbers. Its title is, for example, "Screenshot 1 of 4 is on your clipboard".
+6. Click in the message box of your chat.
+7. Press Ctrl+V. The chat receives screenshot 1.
+8. For a long capture, press Ctrl+V again for each screenshot. Spool puts the next screenshot on
+   the clipboard after each paste.
+9. If you want files, click **Save** on the card.
+
+To paste into a chat in a different tab, do these steps:
+
+1. Open the tab of the chat.
+2. Press Alt+Shift+V. A card with the same row of numbers opens.
+3. Click **1**.
+4. Click in the message box of the chat.
+5. Press Ctrl+V one time for each screenshot.
+
+> **Note:** Use Ctrl+V. Do not use Ctrl+Shift+V. Ctrl+Shift+V pastes text only, so an image does
+> not appear.
+
+You can change the two Spool shortcuts on the page `chrome://extensions/shortcuts`. The
+[usage guide](using-spool.md) describes each button. If a step does not work, read the
+[troubleshooting guide](troubleshooting.md).
 
 ## Update and remove
 
-See the [update guide](update.md). To remove Spool, open `chrome://extensions` and click **Remove**
-on the Spool card. Your saved screenshots stay where they are. Delete them yourself if you want
-them gone.
+To update Spool, use the [update guide](update.md).
+
+To remove Spool, do these steps:
+
+1. Open `chrome://extensions`.
+2. Click **Remove** on the Spool card. A box opens.
+3. Click **Remove** in the box.
+
+The files that you saved stay in their folder. Delete them yourself if you do not want them.

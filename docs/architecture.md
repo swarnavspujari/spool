@@ -689,10 +689,10 @@ user presses **Save** on the toast (`page/save`), or the user saves on the captu
    with the folder name from the settings (`Spool` by default). No file bytes travel in a message.
 
 `page/save` is the **Save** of the toast. The worker saves when it can. When the folder needs a click,
-it opens the capture page with `#<sessionId>&save` next to the tab, and the toast says so. Saving
-every file of a capture twice writes once: the summary keeps the latest result of a save of every
-file, and a second request returns it. A save of one item (a tile, or the full image) does not
-change it.
+it opens the capture page with `#<sessionId>&save` next to the tab, and the toast says so. The
+summary keeps the latest result of a save of every file. A second request does not answer from it:
+the saver runs again and checks the files (below), because the user may have deleted them. A request
+while a save runs joins it. A save of one item (a tile, or the full image) does not change it.
 
 **Why a click on the capture page.** The browser never lets an extension write outside Downloads
 without one user pick, and a lasting permission to a picked folder is not certain: it ends when the
@@ -717,9 +717,15 @@ the title is cleaned and cut to 48 characters:
 The settings `saveTiles` and `saveFull` are never both off. A name that exists is not replaced. The
 folder writer adds ` (2)`, ` (3)` to `<base>`, and the downloads API does the same with `uniquify`.
 The saves of one capture are one set: the saver remembers, for the last few captures, the place, the
-base name and the files that are written. A retry after a save that stopped part-way writes only the
-files that failed, and screenshots saved one at a time go into one capture folder. A file that this
-capture did not write is never replaced: the save then starts a new set under a free name.
+base name and the files that are written, and screenshots saved one at a time go into one capture
+folder. Memory never stands in for the files. In the chosen folder each remembered file is checked
+before a later save, and one that the user deleted is written again under its name; so a retry after
+a save that stopped part-way writes only the files that failed, and a save when every file is still
+there writes nothing. Downloads cannot be checked (the `exists` flag of the downloads API may be out
+of date), so a save of every file downloads them all again, and Chrome names a copy of a file that is
+still there " (1)"; only a retry right after a save that stopped part-way downloads just the files
+that failed. A file that this capture did not write is never replaced: the save then starts a new
+set under a free name.
 If Chrome refuses the first download (for example "Invalid filename"), Spool tries the whole set once
 more with a `base` without the title. The file name cleaner is idempotent, because the download check
 compares a name with its own cleaned form.
@@ -730,10 +736,11 @@ URL needs the bytes in a message and a copy in the worker.
 ### 7.4 First run
 
 `runtime.onInstalled` with the reason `install` opens `options.html#welcome`. An update, a reload or
-a browser update opens nothing. An update to version 2 moves the stored values that are the old
-defaults of version 1 (overlap 80, maximum length 40,000) to the new defaults, once; any other stored
-value stays. The mark is written in the same storage call as the values, and the worker also runs
-the migration before it first reads the settings, so a stop part-way is finished at the next start.
+a browser update opens nothing. In settings that version 1 wrote (they have none of the keys that
+version 2 added), the old defaults (overlap 80, maximum length 40,000) read as the new defaults; any
+other stored value stays. This happens at every read and writes nothing, so a device still on
+version 1 that saves through sync later is read right again, and an 80 chosen in version 2 (stored
+with the new keys) stays.
 The Settings page saves only the values that changed in its form and follows the storage while it
 is open, so a switch turned on the capture page meanwhile is not undone. The Welcome page shows three steps (start with the key and choose
 the area, press the finish button, paste), then "For the rest, press Alt+Shift+V there, click 1, then

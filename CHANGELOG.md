@@ -4,6 +4,38 @@ All notable changes to Spool are listed here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-05
+
+Two fixes to 2.0.0, and a new README.
+
+### Fixed
+
+- **Your settings stay right when another computer still runs 1.x.** 2.0.0 moved two old defaults
+  to new values (overlap 80 → 160 px, maximum length 40,000 → 100,000 px) once, then set a mark.
+  If Chrome sync carried settings from a computer still on 1.x, the old values came back and
+  stayed. Now settings that 1.x wrote read as the new defaults every time. A value you choose in
+  2.x stays as you set it, also 80.
+- **Save always leaves the files where it says.** In 2.0.0, a second **Save** of the same capture
+  could report the files as saved after you deleted them. Now, with a folder chosen, Spool checks
+  each file and writes again the ones that are gone, under the same name. Downloads cannot be
+  checked, so **Save** with no folder chosen downloads every file again. A retry right after a
+  save that stopped part-way still writes only the files that failed.
+
+### Changed
+
+- The README and the install and update guides are rewritten, with screenshots of Spool and
+  click-by-click steps for Windows.
+
+### Technical detail
+
+- `normalizeSettings` tells settings that version 1 wrote by the keys that version 2 added
+  (`autoStart`, `tileDetail`, `pasteAdvance`, `copyOnFocus`, `autoSave`). It maps the old
+  defaults on read and writes nothing. The one-time migration and its `settingsVersion` mark are
+  removed; a mark that 2.0.0 left in storage is ignored.
+- The offscreen saver no longer trusts a "saved" summary for a save of every file. In the chosen
+  folder it tests each remembered file and writes the missing ones again; for Downloads it starts
+  them all again. A file counts as saved only when its write completes.
+
 ## [2.0.0] - 2026-12-05
 
 Spool 2.0 copies first. Finishing a capture no longer writes files. It puts screenshot 1 on your

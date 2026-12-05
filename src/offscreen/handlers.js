@@ -57,14 +57,6 @@ function settingsOf(m) {
 }
 
 /**
- * True when `save` says that every file of the capture was written (nothing to do again).
- * @param {SaveInfo} save
- */
-function savedCompletely(save) {
-  return save.location !== 'none' && save.error === undefined;
-}
-
-/**
  * @param {OffscreenHandlerDeps} deps
  * @returns {(type: string, m: Record<string, any>) => Promise<Record<string, unknown>>}
  */
@@ -158,10 +150,10 @@ export function createOffscreenHandler(deps) {
 
   /**
    * A save of the last capture that the user asked for (`page/save` through the worker, or the
-   * capture page). Every file ('all'): when the summary says that every file was written already,
-   * that answer comes back and nothing is written again; else the saver runs (one at a time per
-   * capture) and the summary keeps the result. One item: it is saved, and the summary does not
-   * change.
+   * capture page). Every file ('all'): the saver runs, also when the summary says that every file
+   * was written already (the user may have deleted them since: the saver checks the folder, or
+   * downloads again), one at a time per capture, and the summary keeps the result. One item: it is
+   * saved, and the summary does not change.
    * @param {LastCaptureEntry} entry
    * @param {SaveItem} item
    * @param {SaveSettings} settings
@@ -169,7 +161,6 @@ export function createOffscreenHandler(deps) {
    */
   function saveLast(entry, item, settings) {
     if (item !== 'all') return runSaver(entry, settings, item);
-    if (savedCompletely(entry.summary.save)) return Promise.resolve(entry.summary.save);
     const running = savesInFlight.get(entry.sessionId);
     if (running !== undefined) return running;
     const task = runSaver(entry, settings).then((save) => {

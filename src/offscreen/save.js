@@ -22,8 +22,15 @@
  * A request with a `captureId` (the session ID) is remembered for the last few captures: where its
  * files went (the place and the base name) and which files are written. A later save of the same
  * capture to the same place uses the same base name, so the screenshots saved one at a time end up
- * in one capture folder, and a save of every file writes only the files that are not written yet,
- * so a retry after a save that stopped part-way writes the files that failed and not a second set.
+ * in one capture folder. Memory never stands in for the files: a save says "saved" only for files
+ * that are there now, as far as Spool can know.
+ *  - Chosen folder: before a save of the same capture, each remembered file is checked; one that
+ *    is gone (the user deleted or moved it) is forgotten and written again. A save of every file
+ *    then writes only the files that are not there, so a retry after a save that stopped part-way
+ *    writes the files that failed and not a second set.
+ *  - Downloads: Spool cannot check a file there, so a save of every file downloads all of them
+ *    again (Chrome names a second copy " (1)"), except a retry right after a save of every file
+ *    that stopped part-way: that one downloads only the files that did not complete.
  * A save of one item that the user asks for writes that file again (in the same set). In the chosen
  * folder a file that is there but was not written by Spool for this capture is never replaced: the
  * save then starts a new set under a free name.
@@ -156,7 +163,9 @@ function keyOf(file) {
 /**
  * Where the files of one capture went: the place ("folder:Pictures/Screenshots" or
  * "downloads:Downloads/Spool"), the base name, and the paths of the files that are written.
- * @typedef {{ place: string, base: string, written: Set<string> }} SavedSet
+ * `retry` (Downloads only): the last save of every file stopped part-way, so the next one is a
+ * retry and downloads only the files that did not complete.
+ * @typedef {{ place: string, base: string, written: Set<string>, retry?: boolean }} SavedSet
  */
 
 /**
@@ -241,8 +250,9 @@ export function createSaver(deps) {
   }
 
   /**
-   * The files of `all` that this request writes: for a save of every file, the ones that are not
-   * written yet; for one item, that item (the user asked for it again).
+   * The files of `all` that this request writes in the chosen folder, once the files of `set`
+   * that are gone are forgotten (`forgetMissing`): for a save of every file, the ones that are not
+   * there; for one item, that item (the user asked for it again).
    * @template {CaptureFile} F
    * @param {SaveRequest} request
    * @param {F[]} all
@@ -254,13 +264,47 @@ export function createSaver(deps) {
   }
 
   /**
-   * Downloads the files, and adds the ones that are complete to `set`. No file: nothing to ask.
+   * Forgets each file of `files` that this capture wrote and that is not in the folder now (the
+   * user deleted or moved it): the save writes it again, under its own name.
+   * @param {FileSystemDirectoryHandle} root
+   * @param {CaptureFile[]} files
+   * @param {Set<string>} written
+   */
+  async function forgetMissing(root, files, written) {
+    for (const file of files) {
+      if (written.has(keyOf(file)) && !(await someFileExists(root, [file]))) written.delete(keyOf(file));
+    }
+  }
+
+  /**
+   * The files of `all` that this request downloads. Spool cannot see whether a file in Downloads
+   * is still there (`exists` of `chrome.downloads` may be out of date, and a cleared download list
+   * knows nothing), so a save never counts on an earlier one, with one exception: a retry, right
+   * after a save of every file that stopped part-way (`set.retry`), downloads only the files that
+   * did not complete. Every other save downloads all of its files; a file that is still there gets
+   * a second copy, which Chrome names with " (1)".
+   * @template {CaptureFile} F
+   * @param {SaveRequest} request
+   * @param {F[]} all
+   * @param {SavedSet} set
+   * @returns {F[]}
+   */
+  function toDownload(request, all, set) {
+    if (request.only !== undefined || set.retry !== true) return all;
+    const failed = all.filter((file) => !set.written.has(keyOf(file)));
+    return failed.length > 0 ? failed : all;
+  }
+
+  /**
+   * Downloads the files, and adds the ones that are complete to `set`. A file that goes again
+   * counts as written only when this download completes it. No file: nothing to ask.
    * @param {SaveRequest} request
    * @param {(CaptureFile & { blob: Blob })[]} files
    * @param {SavedSet} set
    * @returns {Promise<DownloadResult>}
    */
   async function downloadAll(request, files, set) {
+    for (const file of files) set.written.delete(keyOf(file));
     if (files.length === 0) return { saved: 0, rejected: 0, interrupted: 0, done: [] };
     /** @type {string[]} */
     const urls = [];
@@ -299,7 +343,7 @@ export function createSaver(deps) {
         written: new Set(),
       };
       let all = withBlobs(makeFiles(set.base), request);
-      let result = await downloadAll(request, toWrite(request, all, set), set);
+      let result = await downloadAll(request, toDownload(request, all, set), set);
       // Chrome refuses a name that its rules do not accept. The sanitized title can still hold
       // something new. Then the whole set goes again, once, without the title.
       if (earlier === null && result.saved === 0 && result.rejected > 0) {
@@ -326,6 +370,8 @@ export function createSaver(deps) {
             }
           : { ...NOT_SAVED, error: MSG_FAILED };
       }
+      // A save of every file that did not complete them all makes the next one a retry.
+      if (request.only === undefined) set.retry = all.some((file) => !set.written.has(keyOf(file)));
       keep(request, set);
       return outcomeOf('downloads', label, all, set, { ...NOT_SAVED, error: MSG_FAILED });
     } catch {
@@ -370,12 +416,17 @@ export function createSaver(deps) {
     try {
       // Makes a missing sub folder again. Throws when the picked folder is gone.
       const root = await ensureSubPath(handle, subPath);
-      set = recall(request, place);
-      if (set !== null) {
-        const known = set.written;
-        all = withBlobs(makeFiles(set.base), request);
+      const earlier = recall(request, place);
+      if (earlier !== null) {
+        const known = earlier.written;
+        const files = withBlobs(makeFiles(earlier.base), request);
+        // Memory is not trusted: a file that this capture wrote and that is gone is written again.
+        await forgetMissing(root, files, known);
         // A file at a place that this capture has not written: start a new set under a free name.
-        if (await someFileExists(root, all.filter((file) => !known.has(keyOf(file))))) set = null;
+        if (!(await someFileExists(root, files.filter((file) => !known.has(keyOf(file)))))) {
+          set = earlier;
+          all = files;
+        }
       }
       if (set === null) {
         const base = await pickFreeBase(root, captureBaseName(request.date, request.title), makeFiles);
@@ -385,6 +436,8 @@ export function createSaver(deps) {
       keep(request, set);
       const known = set.written;
       const todo = toWrite(request, all, set);
+      // A file that goes again counts as written only when this write completes it.
+      for (const file of todo) known.delete(keyOf(file));
       try {
         await writeFiles(root, todo, progress);
       } finally {

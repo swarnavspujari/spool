@@ -1,56 +1,117 @@
 # Update Spool
 
-How you update depends on how you installed. If you are not sure, open `chrome://extensions` and
-click **Details** on the Spool card. Under **Source**, "Chrome Web Store" means the store. A folder
-path next to "Loaded from" means the zip.
-
-## Installed from the Chrome Web Store
-
-Do nothing. Your browser checks for updates every few hours and installs a new version by itself.
-To get it sooner, restart your browser.
-
-To force a check:
+The update procedure depends on the source of your installation. To find the source, do these
+steps:
 
 1. Open `chrome://extensions`.
-2. Turn on **Developer mode** at the top right.
+2. Click **Details** on the Spool card.
+3. Find the line **Source**. If it says "Chrome Web Store", Spool came from the store. If it shows
+   "Loaded from" and a folder path, Spool came from the zip file.
+
+## If you installed from the Chrome Web Store
+
+You do not have to do anything. Your browser installs a new version automatically, usually in a
+few hours.
+
+To get the new version now, do these steps:
+
+1. Open `chrome://extensions`.
+2. Set the **Developer mode** switch to on. The switch is at the top right of the page.
 3. Click **Update**.
-4. Turn **Developer mode** off again.
+4. Set the **Developer mode** switch to off.
+5. Click **Details** on the Spool card. The page shows the version number.
 
-To see which version you have, click **Details** on the Spool card. The version is also at the
-bottom of Spool's Settings page.
+If an update adds a permission, your browser disables Spool and asks you to accept the
+permission. Read the message. Accept it if you want the update. The release notes list each
+change of permission.
 
-If an update asks for a new permission, your browser turns Spool off and asks you to accept the
-new permission. Read it, and accept it if you want the update. The release notes list every
-permission change.
+## If you installed from the zip file
 
-## Installed from the zip
+You update Spool yourself, and you must keep the same folder. The browser calculates the ID of
+Spool from the path of the folder. If the path changes, the ID changes. Then Spool starts again
+with default settings, default shortcuts and no save folder.
 
-You update by hand, and you must keep the same folder. The browser derives Spool's ID from the
-folder's location. If the location changes, the ID changes, and Spool starts again with default
-settings, default shortcuts and no chosen folder.
+The download link is the same for each version: `https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip`. It always gives the newest release.
 
-Every release has the same download link, which always gives the newest version:
-`https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip`. The
-[release page](https://github.com/swarnavspujari/spool/releases/latest) has the release notes.
-Read them first. They list any permission change, because an unpacked extension does not ask you
-to approve one.
+> **Note:** Read the [release notes](https://github.com/swarnavspujari/spool/releases/latest) before you update. The browser does not ask you to
+> approve a new permission of an unpacked extension.
 
-### Windows: paste one block
+> **Note:** If you are in the middle of a capture, finish it before you update. **Reload** stops
+> a capture.
 
-This block downloads the newest `spool.zip` and replaces the files in `Documents\Spool`. The
-folder itself stays, so Spool keeps its ID and your settings. A file that the new version no
-longer has is removed too. The block unpacks the download into a temporary folder first, and it
-changes your Spool folder only when that worked and the download is Spool. It assumes that you
-installed Spool in `Documents\Spool`, as the [install guide](install.md) says. If you used
-another folder, change the `$dir =` line to that folder, for example `$dir = 'D:\Tools\Spool'`.
+There are two procedures for Windows. The first procedure uses only clicks. The second procedure
+uses one block of PowerShell and is shorter. Use one of them.
 
-1. Press the Windows key, type `PowerShell` and press Enter. A window opens.
-2. Select the whole block below and copy it with Ctrl+C.
-3. Click inside the PowerShell window and paste with Ctrl+V. If a box warns about pasting
-   several lines, click **Paste anyway**.
-4. Press Enter. If the window only shows `>>` and nothing runs, press Enter once more.
-5. Wait for the green line "Done. Now click Reload on the Spool card." A red line means that
-   the update stopped. It also says whether your Spool folder was changed.
+### Windows: clicks only
+
+These steps are for an installation in `Documents\Spool`, as the [install guide](install.md)
+tells you. If your folder is different, use your folder in steps 6, 7, 15 and 16.
+
+**Download the new zip file**
+
+1. Press the Windows key and the E key at the same time. File Explorer opens.
+2. Click **Downloads** in the list on the left.
+3. If the folder has an old `spool.zip`, click it one time. If it has none, go to step 5.
+4. Press the Delete key. If an old file stays, Chrome gives the new file a different name.
+5. Click [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
+   Chrome puts the new `spool.zip` in your **Downloads** folder.
+
+**Remove the old files**
+
+6. In File Explorer, click **Documents** in the list on the left.
+7. Double-click the `Spool` folder. The folder opens and shows `manifest.json`.
+8. Click `manifest.json` one time.
+9. Press the Ctrl key and the A key at the same time. All the files and folders are selected.
+10. Press the Delete key. The `Spool` folder is empty.
+
+**Extract the new files into the same folder**
+
+11. Click **Downloads** in the list on the left.
+12. Right-click `spool.zip`. A menu opens.
+13. Click **Extract All...** in the menu. A window opens.
+14. Click **Browse...** in the window.
+15. Click **Documents** in the list on the left.
+16. Click the `Spool` folder one time.
+17. Click **Select Folder**. The text in the box now ends with `Documents\Spool`.
+18. Click **Extract**. A folder window opens. It shows the file `manifest.json` and the folder
+    `src`.
+
+**Load the new files into Chrome**
+
+19. Open Chrome.
+20. Type `chrome://extensions` in the address bar.
+21. Press Enter. The Extensions page opens.
+22. Click **Reload** on the Spool card. **Reload** is the circular arrow on the card.
+23. Click **Details** on the Spool card. The page shows the new version number.
+
+You do not have to load your open web pages again. Spool injects its scripts each time you start
+a capture.
+
+### Windows: one PowerShell block
+
+The block does steps 1 to 18 of the procedure above. This is what it does:
+
+- It makes sure that `Documents\Spool` contains Spool. If not, it stops.
+- It downloads the newest `spool.zip` into a temporary folder and extracts it there.
+- It makes sure that the download is a zip file and that it contains Spool. If not, it stops.
+- It deletes the files in `Documents\Spool` and copies the new files into it. The folder itself
+  stays, so Spool keeps its ID and your settings.
+- It deletes the temporary folder.
+
+If your folder is not `Documents\Spool`, change the line that starts with `$dir =`. For example,
+`$dir = 'D:\Tools\Spool'`.
+
+1. Press the Windows key.
+2. Type `PowerShell`.
+3. Press Enter. A PowerShell window opens.
+4. Select all the lines of the block below.
+5. Press Ctrl+C.
+6. Click in the PowerShell window.
+7. Press Ctrl+V. If a box warns you about multiple lines, click **Paste anyway**.
+8. Press Enter. If the window shows only `>>`, press Enter again.
+9. Read the last line. A green line says "Done. Now click Reload on the Spool card." A red line
+   gives the cause of the stop. It also says if your folder changed.
+10. Do steps 19 to 23 of the procedure above. In step 22, you click **Reload** on the Spool card.
 
 ```powershell
 & {
@@ -81,71 +142,66 @@ another folder, change the `$dir =` line to that folder, for example `$dir = 'D:
 }
 ```
 
-Then click **Reload** on the Spool card:
+### Mac and Linux
 
-1. Open Chrome. Type `chrome://extensions` in the address bar and press Enter.
-2. On the Spool card, click the circular arrow, **Reload**.
-3. Click **Details** and check the version.
+No person has tested these steps on a Mac or on a Linux desktop.
 
-### By hand (Windows, Mac and Linux)
-
-1. Download `spool.zip` with the link above.
-2. Open the folder where Spool is installed, for example `Documents/Spool`. Delete everything
-   **inside** it. Do not delete the folder itself, and do not make a new one.
-3. Unzip the new zip so that its files land in that same folder. `manifest.json` must be directly
-   inside it.
-   - Windows: right-click the zip, choose **Extract All...**, click **Browse**, pick the `Spool`
-     folder, and click **Extract**. If a new folder appears inside, move its contents up one level
-     and delete the empty folder.
-   - Mac: double-click the zip. Select everything in the new folder and drag it into the `Spool`
-     folder.
+1. Click [spool.zip](https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip).
+   Chrome puts `spool.zip` in your Downloads folder.
+2. Open the folder where Spool is installed, for example `Documents/Spool` or `~/Spool`.
+3. Delete all the items in the folder. Do not delete the folder itself. Do not make a new folder.
+4. Extract the zip file into the same folder:
+   - Mac: double-click `spool.zip` in Downloads. Open the folder that Finder makes. Move all its
+     items into the `Spool` folder.
    - Linux: run `unzip -o ~/Downloads/spool.zip -d ~/Spool`.
-4. Open `chrome://extensions`. On the Spool card, click the circular arrow, **Reload**.
-5. Click **Details** and check the version.
+5. Make sure that `manifest.json` is directly in the `Spool` folder.
+6. Open `chrome://extensions`.
+7. Click **Reload** on the Spool card. **Reload** is the circular arrow on the card.
+8. Click **Details** on the Spool card. The page shows the new version number.
 
-You do not need to reload the web pages you have open. Spool injects its scripts again each time
-you start a capture. If you are in the middle of a capture, finish it before you reload, because
-a reload ends it.
+### Examine the download (optional)
 
-### Check the download (optional)
+`spool.zip` is the same file as `spool-<version>.zip` on the release page. The bytes are equal,
+so the SHA-256 hash is equal. The `.sha256` file on the release page names the versioned zip.
+Thus, compare your result with the hash that the release notes show.
 
-`spool.zip` is the same file as `spool-<version>.zip` on the release page: the bytes are equal, so
-the SHA-256 hash is equal. The `.sha256` file on the release page names the versioned zip, so
-compare the hash that the release notes print. In PowerShell, run
-`Get-FileHash .\spool.zip -Algorithm SHA256`. On a Mac or Linux, run `shasum -a 256 spool.zip`.
+- Windows: in PowerShell, run `Get-FileHash .\spool.zip -Algorithm SHA256`.
+- Mac and Linux: in a terminal, run `shasum -a 256 spool.zip`.
 
-## Updating from 1.x to 2.0
+## Update from version 1 to version 2
 
-Spool 2.0 copies first. After you reload:
+Version 2 copies first and saves only when you tell it to. After you click **Reload**:
 
-- Your settings stay, and so does a folder that you chose.
-- Finishing a capture writes no files any more. Press **Save** on the toast when you want files, or
-  turn on "Save every capture" in Settings to get the 1.x behaviour back. It is off, also for an
-  existing install.
-- "Insert N screenshots" is gone. Press Alt+Shift+V in a tab to open the numbered row, click 1,
-  and press Ctrl+V once for each screenshot.
-- The defaults for the overlap (160 px) and the maximum length (100,000 px) are new. A value that
-  you chose yourself stays.
+- Your settings stay. A folder that you selected in version 1 stays.
+- Spool writes no files when you finish a capture. Press **Save** on the card when you want
+  files. To save each capture automatically, as version 1 did, set "Save every capture" to on in
+  Settings.
+- "Insert N screenshots" is removed. Press Alt+Shift+V in a tab to open the numbered row. Click
+  **1**. Then press Ctrl+V one time for each screenshot.
+- The default overlap is now 160 px, and the default maximum length is now 100,000 px. A value
+  that you set yourself stays.
 
-The [release notes](https://github.com/swarnavspujari/spool/releases/latest) list the rest.
+The [changelog](../../CHANGELOG.md) lists all the changes.
 
-## Move from the zip to the store
+## Move from the zip file to the Chrome Web Store
 
-The store version has its own ID, so it does not share settings with the zip version. It starts
-with defaults. If you want files, choose a folder in Settings again.
+The store version has a different ID, so it does not get the settings of the zip version. It
+starts with default settings. If you had a save folder, select it again in Settings.
 
-1. Install Spool from the store link. See the [install guide](install.md).
-2. On `chrome://extensions`, remove the zip copy of Spool. Two copies would both claim the same
-   shortcuts.
-3. Delete the old Spool folder if you like. Your saved screenshots are in your own folder and stay.
+1. Install Spool from the store link. The [install guide](install.md) has the steps.
+2. Open `chrome://extensions`.
+3. Click **Remove** on the card of the zip version. If you keep two versions, the two use the
+   same shortcuts.
+4. Delete the old `Spool` folder if you do not want it. The files that you saved are in a
+   different folder and stay.
 
-## When an update did not work
+## If an update did not work
 
-- **The version did not change.** For the store: restart the browser, then force a check as above.
-  For the zip: check that `manifest.json` is directly in the folder and not one level deeper, then
-  click **Reload** again.
-- **Spool lost its settings.** The folder moved, so the ID changed. Put the files back in the
-  original folder if you can, or set Spool up again. See the
-  [troubleshooting guide](troubleshooting.md).
-- **The card shows an error.** Click **Errors** or **Details** and read the message. If it names a
-  missing file, the unzip was incomplete. Delete the contents of the folder and unzip again.
+- **The version number did not change.** For the store, start the browser again and do the steps
+  to get the new version now. For the zip file, make sure that `manifest.json` is directly in the
+  `Spool` folder. Then click **Reload** again.
+- **Spool lost its settings.** The path of the folder changed, so the ID changed. Put the files
+  back in the initial folder if you can. If you cannot, set Spool again. The
+  [troubleshooting guide](troubleshooting.md) has more information.
+- **The card shows an error.** Click **Errors** on the card and read the message. If it names a
+  file that is not there, the files were not all extracted. Do the update procedure again.

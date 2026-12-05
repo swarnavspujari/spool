@@ -782,6 +782,164 @@ describe('saver: the saves of one capture', () => {
     assert.equal(listFiles(folder).length, 4, 'the same file, not a second set');
   });
 
+  it('folder: a save of every file after the user deleted some writes them again, in the same set', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    await saver.save(request({ captureId: ID }));
+    const tilesDir = folder.dirs.get('Spool for AI').dirs.get(BASE);
+    const keptTile = tilesDir.files.get('screenshot-01-of-03.png');
+    // The user deletes the full image and screenshot 2.
+    folder.files.delete(`${BASE}.png`);
+    tilesDir.files.delete('screenshot-02-of-03.png');
+    const req = request({ captureId: ID });
+    const again = await saver.save(req);
+    assert.deepEqual(again.save, { location: 'folder', label: 'Screenshots', files: 4, needsPermission: false });
+    assert.deepEqual(listFiles(folder), [
+      `${BASE}.png`,
+      `Spool for AI/${BASE}/screenshot-01-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-02-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-03-of-03.png`,
+    ], 'the same names: no second set "(2)"');
+    assert.equal(folder.files.get(`${BASE}.png`), req.full, 'the deleted full image is written again');
+    assert.equal(tilesDir.files.get('screenshot-02-of-03.png'), req.tiles[1]);
+    assert.equal(tilesDir.files.get('screenshot-01-of-03.png'), keptTile, 'a file that is there is not written again');
+  });
+
+  it('folder: a save of every file after the user deleted the whole tiles folder writes it again', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    await saver.save(request({ captureId: ID }));
+    folder.dirs.delete('Spool for AI');
+    const again = await saver.save(request({ captureId: ID }));
+    assert.equal(again.save.files, 4);
+    assert.equal(again.save.error, undefined);
+    assert.equal(listFiles(folder).length, 4);
+    assert.ok(listFiles(folder).every((path) => !path.includes('(2)')));
+  });
+
+  it('folder: a save of every file when every file is still there writes nothing and says saved', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    await saver.save(request({ captureId: ID }));
+    const before = new Map(folder.dirs.get('Spool for AI').dirs.get(BASE).files);
+    const fullBefore = folder.files.get(`${BASE}.png`);
+    const again = await saver.save(request({ captureId: ID }));
+    assert.deepEqual(again.save, { location: 'folder', label: 'Screenshots', files: 4, needsPermission: false });
+    assert.equal(folder.files.get(`${BASE}.png`), fullBefore);
+    assert.deepEqual(new Map(folder.dirs.get('Spool for AI').dirs.get(BASE).files), before);
+    assert.equal(listFiles(folder).length, 4);
+  });
+
+  it('folder: one screenshot saved again after the user deleted it is written again, in the same set', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    await saver.save(request({ captureId: ID, only: 0 }));
+    folder.dirs.get('Spool for AI').dirs.get(BASE).files.delete('screenshot-01-of-03.png');
+    const again = await saver.save(request({ captureId: ID, only: 0 }));
+    assert.equal(again.save.files, 1);
+    assert.deepEqual(listFiles(folder), [`Spool for AI/${BASE}/screenshot-01-of-03.png`]);
+  });
+
+  it('folder: a retry after the user deleted a file that the failed save wrote writes that file too', async () => {
+    const options = { failWriteOf: 'screenshot-02-of-03.png' };
+    const folder = makeDir('Screenshots', options);
+    const { saver } = makeSaver({ folder });
+    await saver.save(request({ captureId: ID }));
+    delete (/** @type {any} */ (options)).failWriteOf;
+    folder.files.delete(`${BASE}.png`);
+    const retry = await saver.save(request({ captureId: ID }));
+    assert.deepEqual(retry.save, { location: 'folder', label: 'Screenshots', files: 4, needsPermission: false });
+    assert.equal(listFiles(folder).length, 4);
+    assert.ok(listFiles(folder).every((path) => !path.includes('(2)')));
+  });
+
+  /** A downloader that completes every file. */
+  const allComplete = (/** @type {{ path: string }[]} */ files) => ({
+    saved: files.length,
+    rejected: 0,
+    interrupted: 0,
+    done: files.map(() => true),
+  });
+
+  it('Downloads: a save of every file after a complete one downloads every file again (it cannot check them)', async () => {
+    const { saver, downloadCalls } = makeSaver({ downloads: allComplete });
+    await saver.save(request({ captureId: ID }));
+    const again = await saver.save(request({ captureId: ID }));
+    assert.equal(downloadCalls.length, 2, 'memory does not stand in for the files');
+    assert.deepEqual(
+      downloadCalls[1]?.map((f) => f.path),
+      downloadCalls[0]?.map((f) => f.path),
+      'the same names: Chrome makes " (1)" only for a file that is still there',
+    );
+    assert.deepEqual(again.save, { location: 'downloads', label: 'Downloads/Spool', files: 4, needsPermission: false });
+  });
+
+  it('Downloads: a save again whose downloads fail says so, and does not count the earlier files', async () => {
+    const { saver } = makeSaver({
+      downloads: (files, call) =>
+        call === 0 ? allComplete(files) : { saved: 0, rejected: 0, interrupted: files.length, done: files.map(() => false) },
+    });
+    await saver.save(request({ captureId: ID }));
+    const again = await saver.save(request({ captureId: ID }));
+    assert.equal(again.save.location, 'none');
+    assert.equal(again.save.files, 0);
+    assert.equal(again.save.error, 'Could not save the files.');
+  });
+
+  it('Downloads: one screenshot saved again whose download fails is not counted as saved', async () => {
+    const { saver } = makeSaver({
+      downloads: (files, call) =>
+        call === 0 ? allComplete(files) : { saved: 0, rejected: 0, interrupted: 1, done: [false] },
+    });
+    await saver.save(request({ captureId: ID }));
+    const one = await saver.save(request({ captureId: ID, only: 1 }));
+    assert.equal(one.save.location, 'none');
+    assert.equal(one.save.files, 0);
+  });
+
+  it('Downloads: after a retry completes, the next save of every file downloads all of them again', async () => {
+    const { saver, downloadCalls } = makeSaver({
+      downloads: (files, call) =>
+        call === 0
+          ? { saved: 3, rejected: 0, interrupted: 1, done: [true, true, false, true] }
+          : allComplete(files),
+    });
+    await saver.save(request({ captureId: ID }));
+    await saver.save(request({ captureId: ID }));
+    assert.equal(downloadCalls[1]?.length, 1, 'the retry downloads only the file that failed');
+    await saver.save(request({ captureId: ID }));
+    assert.equal(downloadCalls[2]?.length, 4, 'not a retry any more');
+    assert.ok(downloadCalls.flat().every((f) => f.path.includes(BASE)), 'one set: one base name');
+  });
+
+  it('Downloads: screenshots saved one at a time share one folder, and a later save of every file downloads all', async () => {
+    const { saver, downloadCalls } = makeSaver({ downloads: allComplete });
+    await saver.save(request({ captureId: ID, only: 0 }));
+    await saver.save(request({ captureId: ID, only: 2 }));
+    assert.deepEqual(downloadCalls.map((call) => call.map((f) => f.path)), [
+      [`Spool/Spool for AI/${BASE}/screenshot-01-of-03.png`],
+      [`Spool/Spool for AI/${BASE}/screenshot-03-of-03.png`],
+    ]);
+    // Not a retry: the two files saved one at a time may be gone, so they go again too.
+    const all = await saver.save(request({ captureId: ID }));
+    assert.equal(downloadCalls[2]?.length, 4);
+    assert.equal(all.save.files, 4);
+  });
+
+  it('Downloads: a retry still skips the files that completed, also after one screenshot was saved meanwhile', async () => {
+    const { saver, downloadCalls } = makeSaver({
+      downloads: (files, call) =>
+        call === 0
+          ? { saved: 2, rejected: 0, interrupted: 2, done: [true, true, false, false] }
+          : allComplete(files),
+    });
+    await saver.save(request({ captureId: ID }));
+    await saver.save(request({ captureId: ID, only: 1 })); // screenshot 2, one of the two that failed
+    const retry = await saver.save(request({ captureId: ID }));
+    assert.deepEqual(downloadCalls[2]?.map((f) => f.path), [`Spool/Spool for AI/${BASE}/screenshot-03-of-03.png`]);
+    assert.deepEqual(retry.save, { location: 'downloads', label: 'Downloads/Spool', files: 4, needsPermission: false });
+  });
+
   it('the saver forgets the oldest capture after MAX_REMEMBERED_CAPTURES', async () => {
     const folder = makeDir('Screenshots');
     const { saver } = makeSaver({ folder });
