@@ -21,6 +21,7 @@ import {
   DEFAULT_SETTINGS,
   loadSettings as loadStoredSettings,
   normalizeSettings,
+  settingsMigrated,
 } from '../shared/settings.js';
 import { captureQueue } from './capture.js';
 import { setCapturing as defaultSetCapturing } from './capturing.js';
@@ -209,7 +210,7 @@ function toPageIntake(intake) {
 export function createHandlers(deps = {}) {
   const capture = deps.capture ?? ((windowId, options) => captureQueue.capture(windowId, options));
   const offscreen = deps.offscreen ?? defaultOffscreen;
-  const readSettings = deps.loadSettings ?? (() => loadStoredSettings());
+  const readSettings = deps.loadSettings ?? (() => settingsMigrated().then(() => loadStoredSettings()));
   const writeClipboard = deps.writeClipboard ?? ((pngBase64) => writeImageToClipboard(pngBase64));
   const downloadFiles = deps.downloadFiles ?? ((files) => downloader.downloadFiles(files));
   const setCapturing = deps.setCapturing ?? defaultSetCapturing;
