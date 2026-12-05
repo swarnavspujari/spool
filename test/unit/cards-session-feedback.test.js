@@ -19,8 +19,13 @@ import { FakeElement, findAll, setupCards, textOf } from '../helpers/fake-card-d
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const TOKEN = '0c9d6a52-7b1e-4f3a-9a40-2d8e5b7c1f66';
 const PNG_BASE64 = 'iVBORw0KGgo=';
-/** Everything that a card listens to outside its own elements. */
-const WINDOW_EVENTS = ['keydown', 'paste', 'copy', 'cut'];
+/** Everything that a card listens to outside its own elements: on the window, then on the document. */
+const WINDOW_EVENTS = ['keydown', 'paste', 'copy', 'cut', 'blur', 'focus', 'resize'];
+const DOCUMENT_EVENTS = ['visibilitychange', 'focusin'];
+/** A long toast: Esc, paste, copy, cut, the blur of the window (the tray), and the visibility of the tab (the toast and the tray). */
+const LONG_TOAST = [1, 1, 1, 1, 1, 0, 0, 2, 0];
+/** No card. */
+const NONE = [0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 // ---------------------------------------------------------------------------------------------
 // A new capture closes the cards of an earlier capture
@@ -102,7 +107,10 @@ const longSummary = (more = {}) => summary({ heightPx: 7000, tileCount: 4, fitsO
 
 /** @param {ReturnType<typeof cardPage>} t */
 function listenerCounts(t) {
-  return [...WINDOW_EVENTS.map((type) => t.win.listenerCount(type)), t.doc.listenerCount('visibilitychange')];
+  return [
+    ...WINDOW_EVENTS.map((type) => t.win.listenerCount(type)),
+    ...DOCUMENT_EVENTS.map((type) => t.doc.listenerCount(type)),
+  ];
 }
 
 describe('ui.dismissCards closes every card, also one of an earlier injection', () => {
@@ -128,7 +136,7 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
     const t = cardPage();
     t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
     await flush();
-    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 1], 'Esc, paste, copy, cut, and the visibility of the tab');
+    assert.deepEqual(listenerCounts(t), LONG_TOAST);
     t.timers.advance(30 * 60 * 1000);
     assert.equal(t.hosts().length, 1, 'still there after half an hour');
     // A paste starts the wait before the next write; the next capture arrives in that moment.
@@ -138,7 +146,7 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
     }
     t.ns.ui.dismissCards();
     assert.equal(t.hosts().length, 0);
-    assert.deepEqual(listenerCounts(t), [0, 0, 0, 0, 0]);
+    assert.deepEqual(listenerCounts(t), NONE);
     assert.equal(t.timers.pending, 0, 'no timer of the tray is left');
     t.timers.advance(10_000);
     await flush();
@@ -154,11 +162,14 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
     await flush();
     await flush();
     assert.equal(t.hosts().length, 1);
-    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 0]);
+    // Esc, paste, copy, cut; the blur of the window (the tray, and the line "Into"), its focus
+    // and its size (the guard); the visibility of the tab (the tray) and the focus in the page.
+    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 2, 1, 1, 1, 1]);
     for (const file of ['src/page/ui-kit.js', 'src/page/shelf.js']) loadClassic(file, t.context);
     t.ns.ui.dismissCards();
     assert.equal(t.hosts().length, 0);
-    assert.deepEqual(listenerCounts(t), [0, 0, 0, 0, 0]);
+    assert.deepEqual(listenerCounts(t), NONE);
+    assert.equal(t.resizeObservers.at(-1)?.disconnected, true, 'the size guard ended');
     assert.equal(t.observers.at(-1)?.disconnected, true, 'the visibility guard ended');
     assert.equal(t.timers.pending, 0);
   });
@@ -194,7 +205,7 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
     t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
     t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
     assert.equal(t.hosts().length, 1);
-    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 1]);
+    assert.deepEqual(listenerCounts(t), LONG_TOAST);
   });
 
   it('the card of the last capture takes the place of a long toast in the same tab, and the other way round', async () => {
@@ -208,7 +219,7 @@ describe('ui.dismissCards closes every card, also one of an earlier injection', 
     assert.ok(textOf(root).includes('Paste the last capture'));
     t.ns.toast.show({ config: captureConfig(), summary: longSummary(), copy: 'copied' });
     assert.equal(t.hosts().length, 1);
-    assert.deepEqual(listenerCounts(t), [1, 1, 1, 1, 1]);
+    assert.deepEqual(listenerCounts(t), LONG_TOAST);
   });
 });
 

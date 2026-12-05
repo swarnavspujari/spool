@@ -26,16 +26,20 @@ For the exact interfaces, read [contracts.md](contracts.md).
   saves the files, to the folder the user chose, or to Downloads when no folder is chosen. A chosen
   folder never falls back to Downloads. The browser can page `Blob` memory to disk. See
   [Image data and the disk](#image-data-and-the-disk).
-- During a capture, page scripts receive no image data. After the finish, they receive the user's
-  own capture bytes: the thumbnail, AI screenshot 1 for the clipboard, and one AI screenshot for each
-  click on a number. The full image reaches a page only when the user clicks **Copy full image**.
+- During a capture, page scripts receive no image data. After the finish, the captured page
+  receives the user's own capture bytes: the thumbnail, AI screenshot 1 for the clipboard, and one AI
+  screenshot for each click on a number. The card of the last capture in another tab receives the
+  thumbnail when it opens, and no screenshot until the user clicks a number on it. The full image
+  reaches a page only when the user clicks **Copy full image**.
 - The setting "Copy screenshot 1 when you finish" (`copyOnDone`, on by default) turns the clipboard
   write at the finish off. The page script enforces it. The service worker cannot, because it cannot
   see a click (see [Messages](#messages)).
 - Spool makes no synthetic paste, no drop and no clipboard event. The card of the last capture writes
-  nothing into a page. The user pastes with their own Ctrl+V. The card copies one screenshot at a
-  time, only after a trusted click (or, after an image paste that the user made, 250 ms later), only
-  while it is visible and uncovered, and only for the capture that was the last one when it opened.
+  nothing into a page. The user pastes with their own Ctrl+V. The card writes nothing to the clipboard
+  until the user clicks a number on it (or presses Enter or Space on a focused number). After that it
+  copies one screenshot at a time: after each trusted click, and 250 ms after each image paste that
+  the user made. It acts only while it is visible, uncovered and at its real size, and only for the
+  capture that was the last one when it opened. See [The card guard](#the-card-guard).
 - While a numbered row is open in a tab, Spool reads the list of types of each trusted `paste`
   event in that tab, and nothing else of the event.
 - Web pages cannot message Spool, because the manifest has no `externally_connectable`. Other
@@ -66,7 +70,7 @@ For the exact interfaces, read [contracts.md](contracts.md).
 | Context | Access | When |
 |---|---|---|
 | Service worker | Messages, `chrome.tabs`, `chrome.scripting`, `chrome.storage`, `chrome.offscreen`, `chrome.downloads`, and the clipboard (write only). | It wakes for an event and stops when idle. It holds no session state. |
-| Page scripts | The DOM and the scroll position of the top frame of the active tab. After the finish: the thumbnail, AI screenshots on request (screenshot 1 at the finish), and the full image on **Copy full image**. In a tab with a numbered row: the types of its trusted `paste` events. | After the user starts a capture or opens the card. They stop when the capture ends or the card closes. |
+| Page scripts | The DOM and the scroll position of the top frame of the active tab. After the finish: the thumbnail, AI screenshots on request (screenshot 1 at the finish), and the full image on **Copy full image**. The card in another tab: the thumbnail, and AI screenshots only after the user clicked a number on it. In a tab with a numbered row: the types of its trusted `paste` events. | After the user starts a capture or opens the card. They stop when the capture ends or the card closes. |
 | Offscreen document | The image steps of open captures. The outputs of the last finished capture (AI screenshots, full image, thumbnail). The handle of the chosen save folder, and write access to that folder. | Steps: from the first frame until the finish has built the outputs. Outputs: until the next capture finishes, 60 minutes, or the need for memory. |
 | Capture page | The outputs of the last capture. The clipboard, on a click or when its window gets the focus again. The chosen folder, with a click for the permission. | While its tab or window is open. |
 | Settings page | The settings in `chrome.storage.sync`. The folder picker and the handle of the save folder. | While its tab is open. |
@@ -109,6 +113,14 @@ wake the worker on every load in every tab. A page that unloads makes the page a
   state of a capture.
 - Their styles use a constructable stylesheet, which works when the page's Content Security Policy
   blocks `<style>` elements.
+- A page can still style what the host inherits. `:host { all: initial !important }` resets every
+  property except `direction`, `unicode-bidi` and custom properties, and it cannot undo a CSS `zoom`
+  of an ancestor. The host of the toast and of the card also sets `zoom: 1`, `direction: ltr` and
+  `unicode-bidi: isolate`. Their stylesheets use no custom property at run time, because a page can
+  register a custom property for the whole document (`@property`) with a syntax that makes the card's
+  value invalid: in a test that turned the card transparent with black text while the browser still
+  reported it as visible. An inherited zoom is checked by the card guard. The probe of each of these is
+  in [browser-behavior.md](browser-behavior.md#hostile-page-styles).
 - During a capture, page scripts receive no image data. The service worker sends each frame to the
   offscreen document. The agent gets only numbers: counts, heights and a seam status.
 - After the finish, the page renderer of the captured tab receives the user's own capture bytes:
@@ -122,8 +134,9 @@ wake the worker on every load in every tab. A page that unloads makes the page a
   When it opens it receives only what it shows: the screenshot count, the size, the age, the host
   name of the captured page, the place of the saved files and the thumbnail (`toShelfSummary` in
   `src/sw/summary.js`). It gets no page title, no session ID and no warnings. It reads image bytes
-  only for a number that the user clicked, or for the screenshot that follows a paste that the user
-  made.
+  only after the user clicked a number on it: the screenshot of each number that the user clicks, the
+  full image on **Copy full image**, and the screenshot after the one on the clipboard (fetched
+  ahead, so that the write after the next paste has its bytes at once).
 - The page scripts change the inline style of what is painted over the capture area (overlays,
   fixed elements) and of sticky elements: they hide the first two and set the insets of the third to
   `auto`. A style jar records each old value and restores it when the capture ends. This never
@@ -144,21 +157,37 @@ a numbered row is open.
 
 ### The card guard
 
-A page can open its own element over the card of the last capture, even one that ignores the pointer,
-and draw a fake button there. A click on the fake button would reach a number or **Copy full image**,
-and the capture of another site would go on the clipboard, where the page can ask the user to paste
-it. The card guards against this:
+The card of the last capture offers pixels of one site to a page of another site, so the page it
+sits in is treated as hostile. The page cannot read the card (closed shadow root) and cannot press
+its buttons (trusted events only). What it can try is to make the user press them without knowing,
+or to get the clipboard without any press. The card guards against this:
 
-- **One guard for the whole card.** It watches the card from the moment it opens until it closes
-  (`IntersectionObserver` v2, `trackVisibility`, `delay: 100`). The card is ready after it has been
-  visible and still for 400 ms and while nothing covers it. A browser without v2 keeps the 400 ms
-  wait.
+- **Nothing before the user's action (review finding S2).** The card writes nothing to the clipboard,
+  asks the worker for no screenshot and asks the worker to write nothing, until one trusted action on
+  the card itself: a click on a number, or Enter or Space while a number has the focus. That action is
+  the user's consent to share this capture with this page, made on a card that names both ends and
+  has passed the guard below. The card opens with "Click 1 to start." and number 1 standing out.
+  Release candidates of version 2.0 put screenshot 1 on the clipboard when the card opened; a page
+  that the user had granted `clipboard-read` read it by polling, with no paste and no click.
+  `e2e/shelf-guard.spec.js` checks that such a page now reads nothing until the click.
+- **One guard for the whole card.** It watches the card from the moment it opens until it closes.
+  The card is ready while all of this holds, and only after it has held for 400 ms:
+  - `IntersectionObserver` v2 (`trackVisibility`, `delay: 100`) says that nothing covers the card,
+    also an element that ignores the pointer. A browser without v2 keeps the rest.
+  - **The card is at its real size and wholly inside the window (review finding S1).** v2 does not
+    see a CSS `zoom`: the host inherits the zoom of `<html>`, and `all: initial` cannot undo it. A
+    page that set `html { zoom: 0.1 }` and undid it for its own body shrank the card to 36 px, and v2
+    still said "visible". The card checks its effective zoom (`currentCSSZoom` is 1; the browser's
+    own page zoom is not part of it), that the box of its host is the window, and that the card is
+    360 × 360 CSS px (or as large as a small window lets it be) inside the window, each within 1 px.
+    Anything else counts as covered. A `ResizeObserver` on the device pixels of the card (which the
+    browser reports before it paints) and a resize of the window start the 400 ms again when the size
+    comes back, so a page cannot shrink the card while the user aims and restore it for the click.
 - **Every action that brings bytes into the page or writes the clipboard asks the guard first, in the
-  same task:** a click on a number, **Copy full image**, the first screenshot that the card copies
-  when it opens, each write after a paste, and the fetch of the next screenshot. When the guard is not
-  ready, nothing is fetched and nothing is written, and the card says "Something on this page covers
-  Spool. Click again in a moment." **Open** and **Desktop app** bring nothing into the page and need no
-  guard.
+  same task:** a click on a number, **Copy full image**, each write after a paste, and the fetch of
+  the next screenshot. When the guard is not ready, nothing is fetched and nothing is written, and the
+  card says "Something on this page covers Spool. Click again in a moment." **Open** and **Desktop
+  app** bring nothing into the page and need no guard.
 - The card puts itself back above what covers it, at most once a second.
 - **The card names both ends in every state:** "5 AI screenshots from github.com" and "Into
   chat.example.com". It reads the destination from `location.hostname`, which markup cannot replace.
@@ -167,23 +196,52 @@ it. The card guards against this:
   the worker reads from `sender.url` (`src/lib/source-host.js`): a `blob:` page has the host of the
   URL inside it, and only a local file has none ("from a local page"). A page cannot say where it is
   from, because `page/session-open` has no such field.
+- **A frame (review finding S3).** When the focus of the page is in an `<iframe>` (or another frame
+  owner, also inside an open shadow root of the page), the user's Ctrl+V goes into that frame, often
+  a third-party site, not into the page that the line names. The card then says "Into a frame on
+  chat.example.com", follows the focus as it moves, and starts with paste-to-advance off (the card
+  cannot see a paste inside a frame).
 - **The card has one size in every state** (loading, empty, a capture of 2 or of 60 screenshots,
   expired). A page can find the outline of a card with hit tests (`elementsFromPoint` reports the
   host element and honors `pointer-events`). An outline that followed the content would tell the page
   whether a capture exists and how long it is. The shadow tree itself stays unreadable.
-- The first screenshot goes on the clipboard without a click only when the browser has confirmed
-  that the card is visible and the document has the focus.
+- **Another tab or window.** When its tab is hidden or the window loses the focus to another window,
+  the tray lets go of the clipboard and waits for the next click. A paste after the user comes back is
+  not taken for a paste of Spool's screenshot, so the tray does not write the next one over what
+  another tab put on the clipboard.
 
-The toast has no such guard. It only offers the capture that its own page just made, and the page
-already shows that content.
+The toast has no such guard and does not check its own size. It only offers the capture that its own
+page just made, and the page already shows that content (see the note on cross-origin frames in
+[The clipboard and the card](#the-clipboard-and-the-card)). It shares the hardened stylesheet. In the
+captured tab the finish is the user's action, so the toast keeps the copy of screenshot 1 at the
+finish (unless `copyOnDone` is off).
 
 Version 1 had a synthetic paste, a search for a message box and a check that kept it out of frames.
 They are gone, together with the findings that went with them: there is nothing to paste into a
 frame, and there is no cross-site paste surface. A numbered row can copy to the clipboard, and
 nothing more.
 
-Every use of the card is cross-origin, so a second confirmation would show every time and turn into
-a reflex. The card names both ends instead.
+Every use of the card is cross-origin, so a separate confirmation dialog would show every time and
+turn into a reflex. The click on a number is the confirmation: it is the action the user came for,
+on a card that names both ends.
+
+**What a hostile page can still do once the user has clicked a number there.** The click shares this
+capture with this page, and the rest follows from it:
+
+- The page receives every screenshot that the user pastes into it. This is the purpose of the card.
+- A page with a granted `clipboard-read` permission can read the clipboard whenever it has the
+  focus. It gets each screenshot that the user clicks, the full image after **Copy full image**, and
+  the next screenshot that paste-to-advance loads 250 ms after each image paste, before the user has
+  pasted it: one screenshot ahead of the user. It cannot make the tray advance by itself, because it
+  cannot make a trusted paste, but the user's paste of any image (also one of their own) advances it.
+  Turn "Load the next one after each paste" off on the card for such a page.
+- The page can show its own text that asks the user to click more numbers or **Copy full image**. The
+  card still names both ends, and each such click is a real one on the real card.
+- The renderer of the page holds the bytes of the screenshots that the card fetched: the clicked
+  ones and the one fetched ahead. Only a compromised renderer (a browser bug) could read them.
+- The page can stop a paste event before the tray sees it, or style the card so that the guard never
+  passes (a zoom, `inert`, `content-visibility`). The card then does nothing by itself: a loss of
+  convenience, not of data.
 
 ### Messages
 
@@ -213,18 +271,22 @@ a reflex. The card names both ends instead.
   that tab and document **before** it installs the config that holds it. The token ends after 60
   minutes (the lifetime of the capture), when its tab closes, when a new token is made for the same
   tab, when more than 8 tokens exist (the oldest goes first), and when the offscreen document closes.
+  It is useless to any other document, also the next page of the same tab.
 - A token is bound to a capture, not only to a tab. The offscreen document stores the session ID of
   the last capture at the time of the grant, and serves only that capture. When a newer capture
   exists, the card says "A newer capture exists. Press Alt+Shift+V again." (it shows the real key).
   So an open card cannot hand out the capture that the user made later in another tab. A capture
-  that is gone says why: "A newer capture replaced this one." or "This capture has expired."
+  that is gone says why, with the key that leads on: "A newer capture replaced this one. Press
+  Alt+Shift+V again.", "This capture has expired. Capture again with Alt+Shift+S." or (the worker
+  no longer knows it) "This capture has ended. Capture again with Alt+Shift+S."
 - **`copyOnDone` is enforced by the page script, not by the worker.** The worker serves
   `page/get-tile` for the finish and for a click on a number alike, and it cannot see a click, so a
   setting that says "do not copy at the finish" cannot be checked there. The same holds for "a
-  trusted click comes first": the worker serves `page/shelf-get` to any valid token of the tab and
-  document. The rules live in the page script, where the trusted event is visible. Only a compromised
-  renderer of a tab that Spool was injected into could ask for more, and then it could ask only for
-  the capture that the token names, which is the user's own.
+  trusted click comes first" in the card: the worker serves `page/shelf-get` and
+  `page/shelf-clipboard-fallback` to any valid token of the tab and document. The rules live in the
+  page script, where the trusted event is visible. Only a compromised renderer of a tab that Spool
+  was injected into could ask for more, and then it could ask only for the capture that the token
+  names: the user's own, captured on another site, which the user opened the card to share.
 - Only the offscreen document may send `sw/download`. The service worker accepts only `blob:` URLs
   of its own extension and only clean relative paths (no `..`, no drive letter, no forbidden
   character, at most 4 folder levels). It starts them with `saveAs: false` and
@@ -318,7 +380,7 @@ and what Spool's code limits itself to.
 
 | In practice, an extension with this permission can | What Spool does |
 |---|---|
-| Write text, HTML and images to the clipboard from the service worker, with no click and no tab. Every program that runs as the user can read the clipboard, and clipboard history can keep it. | The worker writes only after a page asked for the fallback for a capture of its own tab and document (or a card token), and it writes only the item that was asked for: an AI screenshot or the full image of that capture. It never writes text. |
+| Write text, HTML and images to the clipboard from the service worker, with no click and no tab. Every program that runs as the user can read the clipboard, and clipboard history can keep it. | The worker writes only after a page asked for the fallback, and it writes only the item that was asked for: an AI screenshot or the full image. For the toast that is a capture of the page's own tab and document. For the card that is the capture that its token names, which was made in another tab, often of another site: the card asks for it only after the user clicked a number on it. It never writes text. |
 | Reading needs no permission, but the browser asks the user. | Spool never reads the clipboard. |
 
 If an attacker found a way to run code in a Spool extension page, the attacker would gain the
@@ -337,10 +399,11 @@ Policy, the rule that no code uses `innerHTML` or similar functions, and the che
 - A full image whose decoded size would pass 256 MiB is not offered for copying, because the browser
   decodes it in the page's renderer and a tab crashes far above that. The files save as usual.
 - The card of the last capture opens only after the shortcut, which the user presses, so no page can
-  open it. It makes no paste event. It copies a screenshot after a trusted click on its number, and
-  it copies the next one 250 ms after an image paste that the user made in that tab. The page that
-  the user pastes into receives the user's own paste, as if the user had pasted an image from any
-  other source, and nothing else. Spool changes nothing in that page.
+  open it. It makes no paste event and copies nothing when it opens. It copies a screenshot after a
+  trusted click on its number, and, after that first click, the next one 250 ms after an image paste
+  that the user made in that tab. The page that the user pastes into receives the user's own paste,
+  as if the user had pasted an image from any other source, and nothing else. Spool changes nothing
+  in that page.
 - **The tray observes paste events in the tab.** A listener on `window` for `paste`, in the capture
   phase, acts only on a trusted event, and reads `clipboardData.types` to tell an image paste from a
   text paste. It reads no item, no file and no data, never calls `preventDefault`, and never reads the
@@ -350,7 +413,8 @@ Policy, the rule that no code uses `innerHTML` or similar functions, and the che
   could stop the event before Spool's listener sees it. Then the tray does not advance by itself and the
   user clicks the next number. This is a loss of convenience, not of safety.
 - The card does not paste into a frame, because it pastes nowhere. A numbered row opened with the
-  focus inside an `<iframe>` copies as usual, and the host page receives no event of Spool's making.
+  focus inside an `<iframe>` copies as usual, says "Into a frame on <host>", starts with
+  paste-to-advance off, and the host page receives no event of Spool's making.
 - Every image a page receives is a part of the user's own capture. A compromised page renderer, such
   as a bug in the browser, could read it. For the captured tab this is mostly what the page already
   shows. A cross-origin frame is different: Site Isolation keeps its pixels out of the embedding
@@ -555,11 +619,14 @@ permission.
 | Risk | Note |
 |---|---|
 | The page can see that a capture runs, and it can change what it shows during one. | See [A page can detect the capture](#a-page-can-detect-the-capture). |
-| A trusted-looking click from a browser assistant can reach a number on the card. | The guard stops a page overlay, not real or automated input. Do not use such an assistant while a numbered row is open. |
+| A trusted-looking click from a browser assistant can reach a number on the card. | The guard stops a page overlay and a page that changes the card's size, not real or automated input. Do not use such an assistant while a numbered row is open. |
+| After the user clicks a number on the card, the page can get more than the user pastes. | A page with `clipboard-read` reads every screenshot that the card puts on the clipboard, including the one that paste-to-advance loads before the user pastes it. See "What a hostile page can still do" in [The card guard](#the-card-guard). Turn paste-to-advance off on the card for such a page. |
+| The guard checks what we found a page can do to the card: cover it, make it transparent through an inherited style, change its zoom or size, move its host. | Each was tried in Chromium (`browser-behavior.md`, "Hostile page styles"). Not tried: a cover that flickers in step with the sampling of IntersectionObserver v2, Chrome 120, Edge, a Mac, and the card after a back/forward-cache restore. Another inherited effect that we did not think of could exist. |
+| The line "Into a frame on <host>" follows the focus with a delay of one task after a blur. | The paste goes where the focus is at the key press. A page that moves the focus at that moment moves the user's paste with it, as it could without Spool. |
 | A zip install has no signature. | See [Distribution and update trust](#distribution-and-update-trust). |
 | Image data can reach the disk without the extension. | The browser can page `Blob` data to a temporary file. |
 | Saved screenshots are ordinary files. | Spool does not encrypt them. Treat them like the page they show. |
-| The clipboard is readable by every program of the user. | System clipboard history can keep a screenshot after Spool drops it from memory, and cloud clipboard sync can send it to other devices. Spool writes AI screenshot 1 at every finish by default, and the next one after each paste. Turn "Copy screenshot 1 when you finish" and "Copy the next screenshot after each paste" off, and turn history and sync off in your system, if this matters. A site with a granted clipboard-read permission, or a remote-desktop web client that syncs the clipboard, can read a capture of another site. |
+| The clipboard is readable by every program of the user. | System clipboard history can keep a screenshot after Spool drops it from memory, and cloud clipboard sync can send it to other devices. Spool writes AI screenshot 1 at every finish by default, and the next one after each paste. Turn "Copy screenshot 1 when you finish" and paste-to-advance ("Load the next one after each paste") off, and turn history and sync off in your system, if this matters. A site with a granted clipboard-read permission, or a remote-desktop web client that syncs the clipboard, can read what is on the clipboard: screenshot 1 of the finish in any tab, and a capture of another site once the user clicked a number on the card in that site (the card copies nothing before). |
 | A page can watch the paste events that the tray also watches. | It sees what it could already see: the user's own pastes. Spool reads only the types of the paste, and changes nothing. |
 | Another extension can send a message to Spool. | Spool has no external listener, so nothing happens. The policy check forbids adding one. |
 | `copyOnDone` and the order "click, then fetch" are enforced in the page script, not in the worker. | The worker cannot see a click. A compromised renderer of a tab with a token can fetch the capture that the token names, which is the user's own. |

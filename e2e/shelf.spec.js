@@ -23,8 +23,8 @@ import { pollUntil } from './util.js';
 /** @typedef {import('@playwright/test').Page} Page */
 /** @typedef {import('@playwright/test').BrowserContext} BrowserContext */
 
-/** What the status line says first: the card wrote screenshot 1 by itself, or it asks for a click. */
-const FIRST_STATUS = /^(Screenshot 1 is on the clipboard\. Press .+\.|Click 1 to start\.)$/;
+/** What the status line says first: nothing is copied before the user clicks a number. */
+const FIRST_STATUS = /^Click 1 to start\.$/;
 
 /**
  * Closes the card of a page with its close button. A card that stays does not take Esc from the
@@ -138,10 +138,12 @@ test('shelf: a number copies that screenshot, and the numbers keep their state',
   const second = await readClipboardImage(context, server);
   expect(describeImageDifference(second, await result.decodeTile(1)), 'clipboard against screenshot 2').toBe('');
 
-  // The state stays: no reset after two seconds, and the next number has the outline.
+  // The state stays: no reset after two seconds. (Where reading the clipboard hid this tab, the
+  // card let go of the clipboard and 2 shows as copied; in the test browser each page has its own
+  // window, which stays shown.)
   await tab.bringToFront();
   await tab.waitForTimeout(2600);
-  expect(await buttonNames(tab)).toContain('Screenshot 2 is on the clipboard');
+  expect((await buttonNames(tab)).some((n) => /^Screenshot 2 (is on the clipboard|copied)$/.test(n))).toBe(true);
 
   // The next number: 2 is done, 3 is on the clipboard, and the clipboard holds screenshot 3.
   await pressCardButton(tab, 'Copy screenshot 3');

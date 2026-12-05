@@ -30,7 +30,7 @@ Evidence labels:
 | `navigator.clipboard.write` in the extension service worker, a PNG, on Windows 11, with every browser window minimized and another application in front | Works. The image reached the system clipboard. Not checked: Chrome 120, Edge, Brave, macOS, Linux. | OBS (CfT 158, 2026-12-05, and Google Chrome 158.0.8127.108) |
 | A page script writes the clipboard about 250 ms after the user's own Ctrl+V, from a test page | The write succeeds (the key press is the gesture, also in a build without `clipboardWrite`). The paste that is in progress still gets the image that was on the clipboard when the key was pressed, also when the page reads the pasted file 1.5 s later. | OBS (CfT 158, a local test page, not a real chat site) |
 | An extension page writes the clipboard in a `focus` event of its window, with no key press (`navigator.userActivation.isActive` is false), after the user switched to another Chrome window or to another application and came back | The write succeeds. | OBS (CfT 158, Windows 11) |
-| A page script writes the clipboard when the card opens, with no click in that tab | Accepted with the permission `clipboardWrite`. Without it the browser refuses the write, as it refuses the same write from the page's own script. The design does not rely on it: a refused write goes to the worker, then to "Click 1 to start." | OBS (headless Chromium 158) |
+| A page script writes the clipboard when the card opens, with no click in that tab | Accepted with the permission `clipboardWrite`. Without it the browser refuses the write, as it refuses the same write from the page's own script. Spool no longer does this: a page that was granted `clipboard-read` read screenshot 1 of another site that way, with no action of the user (review finding S2). The card now writes nothing before a click on a number. | OBS (headless Chromium 158; `e2e/shelf-guard.spec.js`) |
 | A prompt for writing | None. Only reading prompts. Spool never reads the clipboard. | OBS |
 | A tall image written by a page | A 1,500 px wide PNG wrote and read back at every height from 8,000 to 60,000 px (up to 360 MB decoded). From 70,000 px (420 MB) the tab's renderer crashed. The same image decodes fine with `createImageBitmap`. Measured in headless Chromium 151. | OBS |
 
@@ -41,8 +41,9 @@ Decisions:
   with `clipboardWrite`. The last fallbacks are the numbered buttons (a trusted click) and the
   capture page.
 - Keep `clipboardWrite`. The worker fallback works in Chrome 158 (see the table), and the capture
-  page and the card use the permission for writes that have no click of their own. A browser that
-  refuses these writes leaves a tray that still works with clicks.
+  page uses the permission for writes that have no click of their own. The card of another tab
+  writes nothing before the user clicks a number there, and the worker writes for it only after
+  that click. A browser that refuses these writes leaves a tray that still works with clicks.
 - The tray writes the next screenshot 250 ms after the user's paste, never inside the paste. The
   page reads its own paste first, and the observation above shows that the paste in progress is not
   disturbed. The delay is a safety margin, not a measured limit.
@@ -111,7 +112,9 @@ Chromium 158, real key events, a local test page and not a real chat site):
 | A paste of text | The tray pauses. It does not copy the next screenshot. |
 | A page that blocks the clipboard | The numbers say "This page blocks copying. Open the capture page and copy there." |
 | A card that something covers | Nothing is fetched and nothing is written. |
-| A frame in the page | The numbers copy. The host page receives no paste event of Spool's making, because there is none. |
+| A frame in the page | The numbers copy. The host page receives no paste event of Spool's making, because there is none. The card says "Into a frame on <host>", and paste-to-advance starts off. |
+| A card that the user only opened, in a page that was granted `clipboard-read` and polls the clipboard | The page reads nothing, and no screenshot comes into it. After the click on 1 it can read screenshot 1 (`e2e/shelf-guard.spec.js`). |
+| Another tab was in front, and the user comes back and pastes | The tray loads nothing by itself: it let go of the clipboard when its tab was hidden. The user clicks the next number. UNVERIFIED in a real browser: only the unit tests cover it, because the test browser cannot hide a page (each page has its own window, and Playwright emulates the focus). |
 
 The tray learns that a paste happened from the `paste` event of the tab, in the capture phase. It
 reads `clipboardData.types` to tell an image paste from a text paste, and nothing else of the event.
@@ -217,6 +220,26 @@ the feature.
 | A window capture-phase page listener | It runs first and sees empty data. Clearing the items removes its data. It can only cancel the event. |
 | A main-world patch of `DataTransferItemList.add` | It does not see calls from the isolated world. |
 | A closed shadow root | `composedPath()` has no shadow nodes. The page sees only the host element. |
+
+## Hostile page styles
+
+What a page can pass into the host of a card through an ancestor, against `:host { all: initial
+!important }` in a closed shadow root in the top layer. Observed with the Chromium of Playwright 1.65
+(build 1255), headed, Windows 11, 2026-12-05, with IntersectionObserver v2 (`trackVisibility`) on
+the card. Test pages only.
+
+| Page style | Result | What Spool does |
+|---|---|---|
+| `html { zoom: 0.1 } body { zoom: 10 }` | The card renders 36 × 36 px, the page looks normal, and IntersectionObserver v2 says `isVisible: true`. `currentCSSZoom` of the card is 0.1. | The guard checks the size of the card: not ready, nothing fetched or written (`e2e/shelf-guard.spec.js`). |
+| `html { zoom: 2 }` | The card renders 720 × 720 px, still inside a 1000 × 800 window; `isVisible: true`. | The same. |
+| A zoom on the host element itself | `all: initial` and the inner `!important` win: zoom 1. | `zoom: 1 !important` on `:host` as well. |
+| `@property` / `CSS.registerProperty` for the names of the card's colours, with the syntax `<length>` | The card's values become invalid: transparent background, black text; `isVisible: true`. | The stylesheets use no custom property at run time. |
+| `html { direction: rtl }` | Reaches the host (`all` does not reset `direction`). | `direction: ltr; unicode-bidi: isolate` on the host. |
+| Plain custom properties on `html` | Inherited, but the card's own values replace them. | None needed; the card has none now. |
+| `-webkit-text-fill-color`, `-webkit-text-stroke`, `-webkit-text-security`, `writing-mode`, `color-scheme`, `forced-color-adjust`, `text-size-adjust`, `@font-face` for `system-ui` | Reset by `all: initial`, or no effect. | None. |
+| `html { content-visibility: hidden }` | The card is not rendered; IntersectionObserver says not intersecting, and its box is empty. | The guard counts it as covered. |
+| `inert` on `<html>` | The card takes no click. | Nothing reaches Spool: a page can always break its own copy of the card. |
+| The browser's page zoom (Ctrl and +), 125 % and 80 % | `currentCSSZoom` stays 1, the card keeps 360 × 360 CSS px. | The card works (`e2e/shelf-guard.spec.js`). |
 
 ## Other limits
 

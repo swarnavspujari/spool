@@ -89,6 +89,18 @@ export class FakeTarget {
   }
 }
 
+/** The box of an element that has no place: what `rect` starts as. */
+const NO_RECT = Object.freeze({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
+
+/**
+ * The boxes that a card has in a real window of 1000 × 800 CSS px, for an element whose `rect` a
+ * test did not set: the area of the host (`.root`) is the window, and a card (`.card`) is
+ * 360 × 360 px, 16 px from the right and the bottom edge. The guard of the card of Alt+Shift+V
+ * checks them (shelf.js `cardFits`). A test that moves or shrinks a card sets `rect`.
+ */
+export const WINDOW_BOX = Object.freeze({ top: 0, left: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
+export const CARD_BOX = Object.freeze({ top: 424, left: 624, right: 984, bottom: 784, width: 360, height: 360 });
+
 /** The inline style of a fake element. */
 class FakeStyle {
   /** @param {string} name @param {string} value */
@@ -121,7 +133,8 @@ export class FakeElement extends FakeTarget {
     this.offsetWidth = 100;
     this.offsetHeight = 40;
     /** What getBoundingClientRect gives. A test sets it for an element that has a place. */
-    this.rect = { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+    /** @type {{ top: number, bottom: number, left: number, right: number, width: number, height: number }} */
+    this.rect = NO_RECT;
     /** What `isContentEditable` says. */
     this.isContentEditable = false;
     this.width = 0;
@@ -178,6 +191,9 @@ export class FakeElement extends FakeTarget {
   }
 
   getBoundingClientRect() {
+    if (this.rect !== NO_RECT) return this.rect;
+    if (this.className === 'root') return WINDOW_BOX;
+    if (this.className === 'card') return CARD_BOX;
     return this.rect;
   }
 
@@ -192,6 +208,12 @@ export class FakeElement extends FakeTarget {
 
   focus() {
     this.focusCalls += 1;
+  }
+
+  /** True when `node` is this element or below it (not across a shadow root). @param {any} node */
+  contains(node) {
+    if (node === this) return true;
+    return this.children.some((c) => c && typeof c === 'object' && 'children' in c && c.contains(node));
   }
 
   /** @param {string} kind */
@@ -241,6 +263,33 @@ export class FakeIntersectionObserver {
   /** @param {{ isIntersecting: boolean, isVisible?: boolean }} entry */
   report(entry) {
     this.callback([{ target: this.targets[0], ...entry }]);
+  }
+}
+
+/**
+ * A fake ResizeObserver: the test calls `resize()` after it changed the box of a card, like the
+ * browser does before it paints a frame.
+ */
+export class FakeResizeObserver {
+  /** @param {(entries: any[]) => void} callback */
+  constructor(callback) {
+    this.callback = callback;
+    /** @type {{ target: any, options: any }[]} */
+    this.targets = [];
+    this.disconnected = false;
+  }
+
+  /** @param {any} target @param {any} [options] */
+  observe(target, options) {
+    this.targets.push({ target, options });
+  }
+
+  disconnect() {
+    this.disconnected = true;
+  }
+
+  resize() {
+    if (!this.disconnected) this.callback(this.targets.map(({ target }) => ({ target })));
   }
 }
 
@@ -407,6 +456,8 @@ export function setupCards({
   };
   /** @type {FakeIntersectionObserver[]} */
   const observers = [];
+  /** @type {FakeResizeObserver[]} */
+  const resizeObservers = [];
   const extension = { id: /** @type {string | undefined} */ ('ext-id') };
   const clipboard = {
     /** Every call of `clipboard.write`, in order. `image` is the promise that the page gave. */
@@ -536,6 +587,15 @@ export function setupCards({
   if (hostname !== undefined || href !== undefined) {
     globals['location'] = { hostname: hostname ?? '', href: href ?? '' };
   }
+  globals['ResizeObserver'] = class extends FakeResizeObserver {
+    /** @param {(entries: any[]) => void} callback */
+    constructor(callback) {
+      super(callback);
+      resizeObservers.push(this);
+    }
+  };
+  globals['addEventListener'] = win.addEventListener.bind(win);
+  globals['removeEventListener'] = win.removeEventListener.bind(win);
   if (intersection) {
     globals['IntersectionObserver'] = class extends FakeIntersectionObserver {
       /** @param {(entries: any[]) => void} callback @param {any} options */
@@ -568,6 +628,8 @@ export function setupCards({
     sent,
     /** The IntersectionObservers that the scripts made, oldest first. */
     observers,
+    /** The ResizeObservers that the scripts made, oldest first. */
+    resizeObservers,
     /** The fake `chrome.runtime`: a test can replace `sendMessage`. */
     runtime: /** @type {any} */ (globals['chrome'].runtime),
     created,

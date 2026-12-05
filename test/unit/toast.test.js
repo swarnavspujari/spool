@@ -203,6 +203,22 @@ describe('toast.js: short capture', () => {
     assert.equal(toast.note().dataset['level'], 'warn');
   });
 
+  it('"The full image is too large for most chats" shows only after a press on Copy full image', async () => {
+    const t = setup();
+    const tooLarge = 'The full image is too large for most chats. Use the AI screenshots.';
+    const many = 'This capture has 24 screenshots. Most AI chats take 20 in one message.';
+    const toast = show(t, summary({ heightPx: 7000, tileCount: 3, fitsOneImage: false, warnings: [many, tooLarge] }));
+    assert.equal(toast.noteText(), '', 'no standing warning under the title');
+    toast.button('Copy full image').dispatch('click');
+    assert.equal(toast.noteText(), tooLarge);
+    await flush();
+    assert.equal(toast.noteText(), tooLarge, 'it stays while the full image is on the clipboard');
+    assert.equal(toast.note().dataset['level'], 'warn');
+    // Another warning still shows at once.
+    const other = show(t, summary({ heightPx: 7000, tileCount: 3, fitsOneImage: false, warnings: [tooLarge, 'The page moved.'] }));
+    assert.equal(other.noteText(), 'The page moved.');
+  });
+
   it('Open asks the service worker for the capture page and closes the toast', async () => {
     const t = setup();
     const toast = show(t, summary());
@@ -228,8 +244,26 @@ describe('toast.js: short capture', () => {
     await flush();
     assert.equal(sentOf(t, MSG.PAGE_OPEN_RESULT).length, 1);
     assert.equal(t.hosts().length, 1);
-    assert.equal(toast.noteText(), 'This capture has expired. Capture again.');
+    // The words of the card, with the key: the worker's text names none.
+    assert.equal(toast.noteText(), 'This capture has expired. Capture again with Alt+Shift+S.');
     assert.equal(toast.note().dataset['level'], 'error');
+    assert.equal(toast.title(), 'This capture is gone');
+    assert.equal(toast.button('Open').disabled, true);
+    assert.equal(toast.button('Save').disabled, true);
+  });
+
+  it('every button of a short toast that finds the capture gone says it has ended, with the key (correctness 2)', async () => {
+    const nothing = 'Nothing to paste yet. Press Alt+Shift+S to spool a page.';
+    const refuse = () => ({ ok: false, error: { code: ERR.SESSION_NOT_FOUND, message: nothing } });
+    for (const label of ['Open', 'Save']) {
+      const t = setup({ [MSG.PAGE_OPEN_RESULT]: refuse, [MSG.PAGE_SAVE]: refuse });
+      const toast = show(t, summary());
+      toast.button(label).dispatch('click');
+      await flush();
+      await flush();
+      assert.equal(toast.noteText(), 'This capture has ended. Capture again with Alt+Shift+S.', label);
+      assert.ok(!toast.noteText().includes('Nothing to paste'), label);
+    }
   });
 
   it('Open with no answer from the extension says so', async () => {
@@ -320,7 +354,13 @@ describe('toast.js: long capture, the tray', () => {
     t.timers.advance(60 * 60 * 1000);
     assert.equal(t.hosts().length, 1);
     assert.equal(toast.root.dataset['closing'], undefined);
-    assert.deepEqual(toast.states(), ['clip', 'idle', 'idle', 'idle', 'idle'], 'and it keeps its state');
+    // It keeps its state, but not the clipboard: another tab may have written it meanwhile, so
+    // screenshot 1 shows as copied and the next number is the one to click.
+    assert.deepEqual(toast.states(), ['done', 'idle', 'idle', 'idle', 'idle']);
+    t.page.visibility = 'visible';
+    t.doc.dispatch('visibilitychange');
+    assert.equal(toast.title(), '5 screenshots ready');
+    assert.equal(toast.noteText(), 'Click 2 to copy the next one.');
   });
 
   it('`summary.teach` changes nothing: every long toast stays, and no short one does', () => {
@@ -417,8 +457,31 @@ describe('toast.js: long capture, the tray', () => {
     const toast = show(t, longSummary(), 'skipped');
     toast.chip(1).dispatch('click');
     await flush();
-    assert.equal(toast.noteText(), 'A newer capture replaced this one.');
+    assert.equal(toast.noteText(), 'A newer capture replaced this one. Press Alt+Shift+V to paste it.');
     assert.ok(toast.chips().every((c) => c.disabled));
+  });
+
+  it('Open, Desktop app, Save and Copy full image on a capture that is gone: the numbers go off, and the note says why with the key (correctness 2, 11)', async () => {
+    const nothing = 'Nothing to paste yet. Press Alt+Shift+S to spool a page.';
+    const refuse = () => ({ ok: false, error: { code: ERR.SESSION_NOT_FOUND, message: nothing } });
+    for (const label of ['Open', 'Desktop app', 'Save', 'Copy full image']) {
+      const t = setup({
+        [MSG.PAGE_OPEN_RESULT]: refuse,
+        [MSG.PAGE_OPEN_WINDOW]: refuse,
+        [MSG.PAGE_SAVE]: refuse,
+        [MSG.PAGE_GET_CLIPBOARD]: refuse,
+      });
+      const toast = show(t, longSummary());
+      toast.button(label).dispatch('click');
+      await flush();
+      await flush();
+      assert.equal(toast.noteText(), 'This capture has ended. Capture again with Alt+Shift+S.', label);
+      assert.equal(toast.title(), 'This capture is gone', label);
+      assert.ok(toast.chips().every((c) => c.disabled), `${label}: the numbers are off`);
+      for (const other of ['Open', 'Desktop app', 'Save', 'Copy full image']) {
+        assert.equal(toast.button(other).disabled, true, `${label}: ${other} is off`);
+      }
+    }
   });
 
   it('a blocked page tries the worker and then offers Open', async () => {

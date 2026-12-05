@@ -79,25 +79,27 @@ function shelfPage({ info = shelfSummary(), replies = {}, hostname = 'chat.examp
 
 /**
  * @param {ReturnType<typeof shelfPage>} t
- * @param {{ ready?: 'no' | 'ask' | 'auto' }} [options]  'no': no time has passed. 'ask' (default):
- *   the card is ready and asks for a click (the document had no focus). 'auto': the card is ready
- *   and tries the first screenshot.
+ * @param {{ ready?: 'no' | 'ask' | 'click' }} [options]  'no': no time has passed. 'ask' (default):
+ *   the card is ready and asks for a click on 1. 'click': the user then clicks 1.
  */
 async function openShelf(t, { ready = 'ask' } = {}) {
   t.ns.shelf.start();
   await flush();
   await flush();
   if (ready !== 'no') {
-    t.page.focused = ready === 'auto';
     t.observers.at(-1)?.report({ isIntersecting: true, isVisible: true });
     t.timers.advance(400);
     await flush();
     await flush();
-    t.page.focused = true;
   }
   const host = /** @type {FakeElement} */ (t.hosts().at(-1));
   assert.ok(host, 'a card is on screen');
   const root = t.rootOf(host);
+  if (ready === 'click') {
+    findAll(root, (e) => e.className === 'chip')[0]?.dispatch('click');
+    await flush();
+    await flush();
+  }
   return {
     root,
     text: () => textOf(root),
@@ -132,14 +134,17 @@ describe('which image bytes come into the page, and when', () => {
     const shelf = await openShelf(t, { ready: 'ask' });
     assert.equal(shelf.status(), 'Click 1 to start.');
     assert.deepEqual(itemsAsked(t), []);
+    t.timers.advance(60_000);
+    await flush();
+    assert.deepEqual(itemsAsked(t), [], 'and nothing later: a card that was only opened reads nothing');
     const noV2 = shelfPage({ v2: false });
-    await openShelf(noV2, { ready: 'auto' });
-    assert.deepEqual(itemsAsked(noV2), [], 'without a confirmed visible card nothing is read by itself');
+    await openShelf(noV2, { ready: 'ask' });
+    assert.deepEqual(itemsAsked(noV2), []);
   });
 
-  it('a visible, focused card reads screenshot 1 and the one after it: two, not all', async () => {
+  it('the click on 1 reads screenshot 1 and the one after it: two, not all', async () => {
     const t = shelfPage();
-    await openShelf(t, { ready: 'auto' });
+    await openShelf(t, { ready: 'click' });
     assert.deepEqual(itemsAsked(t), [0, 1]);
     t.timers.advance(60_000);
     await flush();
@@ -166,7 +171,7 @@ describe('which image bytes come into the page, and when', () => {
 
   it('each paste reads one more screenshot ahead, never the rest', async () => {
     const t = shelfPage({ info: shelfSummary({ tileCount: 6 }) });
-    await openShelf(t, { ready: 'auto' });
+    await openShelf(t, { ready: 'click' });
     assert.deepEqual(itemsAsked(t), [0, 1]);
     t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
     t.timers.advance(250);
@@ -176,7 +181,7 @@ describe('which image bytes come into the page, and when', () => {
 
   it('every read carries the token of this tab, and no session ID', async () => {
     const t = shelfPage();
-    const shelf = await openShelf(t, { ready: 'auto' });
+    const shelf = await openShelf(t, { ready: 'click' });
     shelf.button('Open').dispatch('click');
     await flush();
     for (const message of t.sent) {
@@ -209,8 +214,8 @@ describe('the card always names the source and the destination', () => {
     assert.deepEqual(lines(), both, 'before anything can be copied');
     for (const line of shelf.captions()) assert.notEqual(line.style['display'], 'none');
 
-    await openShelf(t, { ready: 'auto' });
-    const open = await openShelf(t, { ready: 'auto' });
+    await openShelf(t, { ready: 'click' });
+    const open = await openShelf(t, { ready: 'click' });
     assert.deepEqual(open.captions().map((e) => textOf(e)), both, 'with a screenshot on the clipboard');
 
     // Covered, paused, after a failure, and after the capture is gone: the lines stay.
@@ -354,7 +359,7 @@ describe('the card shows why a read was refused', () => {
 describe('the card writes nothing into the page and never reads a paste', () => {
   it('a paste event is only looked at: its types, and nothing else of it', async () => {
     const t = shelfPage();
-    await openShelf(t, { ready: 'auto' });
+    await openShelf(t, { ready: 'click' });
     let typeReads = 0;
     const event = t.win.dispatch('paste', {
       clipboardData: {
@@ -379,7 +384,7 @@ describe('the card writes nothing into the page and never reads a paste', () => 
     assert.equal(t.consoleErrors.length, 0);
   });
 
-  it('the focus can be anywhere, also in a frame: the card does not look at it and dispatches nothing', async () => {
+  it('the focus in a frame: the card says "Into a frame on <host>", dispatches nothing, and does not arm paste-to-advance (S3)', async () => {
     const t = shelfPage();
     const frame = new FakeElement('iframe');
     let events = 0;
@@ -388,17 +393,59 @@ describe('the card writes nothing into the page and never reads a paste', () => 
       return true;
     };
     t.page.activeElement = frame;
-    const shelf = await openShelf(t, { ready: 'auto' });
+    const shelf = await openShelf(t, { ready: 'ask' });
+    assert.equal(textOf(shelf.captions()[1]), 'Into a frame on chat.example.com');
+    const toggle = findOne(shelf.root, (e) => e.attributes.get('role') === 'switch', 'switch');
+    assert.equal(toggle.attributes.get('aria-checked'), 'false', 'paste-to-advance starts off');
+    assert.equal(textOf(findAll(shelf.root, (e) => e.className === 'small muted hintline')[0]), 'Then paste it, and click the next number.');
     shelf.chip(2).dispatch('click');
     await flush();
     assert.equal(events, 0);
     assert.equal(shelf.chip(2).dataset['state'], 'clip', 'a number copies as everywhere');
-    assert.ok(!/frame/i.test(shelf.text()), 'no word about frames: there is nothing to refuse');
+    // A paste that the page sees (in the page itself) does not load the next one by itself.
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    t.timers.advance(1000);
+    await flush();
+    assert.equal(itemsAsked(t).includes(3), false);
+  });
+
+  it('a frame inside an open shadow root of the page counts, and the line follows the focus', async () => {
+    const t = shelfPage();
+    const widget = new FakeElement('chat-widget');
+    const frame = new FakeElement('IFRAME');
+    /** @type {any} */ (widget).shadowRoot = { activeElement: frame };
+    t.page.activeElement = widget;
+    const shelf = await openShelf(t, { ready: 'ask' });
+    assert.equal(textOf(shelf.captions()[1]), 'Into a frame on chat.example.com');
+    // The focus comes back to the page: the line says so at the next focus event.
+    t.page.activeElement = new FakeElement('div');
+    t.doc.dispatch('focusin');
+    assert.equal(textOf(shelf.captions()[1]), 'Into chat.example.com');
+    // It goes into a frame: the window blurs, and a moment later the frame is the active element.
+    t.page.activeElement = new FakeElement('embed');
+    t.win.dispatch('blur');
+    t.timers.advance(0);
+    assert.equal(textOf(shelf.captions()[1]), 'Into a frame on chat.example.com');
+  });
+
+  it('a page without a web address with the focus in a frame says so too', async () => {
+    const t = shelfPage({ hostname: '', href: 'file:///C:/page.html' });
+    t.page.activeElement = new FakeElement('iframe');
+    const shelf = await openShelf(t, { ready: 'ask' });
+    assert.equal(textOf(shelf.captions()[1]), 'Into a frame on this page (no web address)');
+  });
+
+  it('the focus inside the card itself is not a frame', async () => {
+    const t = shelfPage();
+    const shelf = await openShelf(t, { ready: 'ask' });
+    t.page.activeElement = t.hosts().at(-1);
+    t.doc.dispatch('focusin');
+    assert.equal(textOf(shelf.captions()[1]), 'Into chat.example.com');
   });
 
   it('the page never learns the bytes through the card: they go to the clipboard API and nowhere else', async () => {
     const t = shelfPage();
-    const shelf = await openShelf(t, { ready: 'auto' });
+    const shelf = await openShelf(t, { ready: 'click' });
     shelf.chip(3).dispatch('click');
     await flush();
     // No element of the card holds image data: no <img>, no canvas beyond the thumbnail, no URL.

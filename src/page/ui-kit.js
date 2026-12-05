@@ -76,6 +76,13 @@
   const docElementsFromPoint = methodFrom(DocumentProto, 'elementsFromPoint');
   const elAppend = methodFrom(ElementProto, 'append');
   const shadowActiveElement = getterFrom(globalThis.ShadowRoot?.prototype, 'activeElement');
+  const docActiveElement = getterFrom(DocumentProto, 'activeElement');
+  const elTagName = getterFrom(ElementProto, 'tagName');
+  const elShadowRoot = getterFrom(ElementProto, 'shadowRoot');
+  const htmlFocus = methodFrom(globalThis.HTMLElement?.prototype, 'focus');
+
+  /** Elements that show another document: a paste with the focus there goes to that document. */
+  const FRAME_TAGS = Object.freeze(['iframe', 'frame', 'object', 'embed', 'fencedframe', 'portal']);
 
   /** @returns {import('../../types/page-globals.js').SpoolNamespace} */
   function sharedNamespace() {
@@ -113,11 +120,53 @@
     "Roboto, 'Helvetica Neue', Arial, sans-serif";
 
   /**
+   * The colours and curves of the cards. The stylesheets name them as `var(--name)`, and
+   * `resolveTokens` writes the values in before the sheet is made: the cards use NO custom property
+   * at run time. A page can register a custom property for the whole document (`@property`,
+   * `CSS.registerProperty`), shadow trees included, with a syntax that makes a value of ours
+   * invalid: `--graphite` as a `<length>` would turn the background of the card transparent, and
+   * `--text` would turn its words black, while the browser still reports the card as visible. A
+   * value that is written in cannot be changed that way.
+   */
+  const TOKENS = Object.freeze({
+    in: 'cubic-bezier(0, 0, 0, 1)',
+    out: 'cubic-bezier(1, 0, 1, 1)',
+    graphite: '#1C1D20',
+    line: '#2A2C30',
+    raised: '#26282C',
+    'raised-line': '#3A3C41',
+    text: '#EDEEF0',
+    muted: '#A1A4AA',
+    key: '#6E7178',
+    accent: '#FFB224',
+    'accent-text': '#FFC453',
+    'on-accent': '#1B1C1E',
+    error: '#FF9C94',
+  });
+
+  /**
+   * Writes the value of every `var(--name)` of `TOKENS` into a stylesheet text.
+   * @param {string} css
+   * @returns {string}
+   */
+  function resolveTokens(css) {
+    return css.replace(/var\(--([a-z-]+)\)/g, (whole, /** @type {string} */ name) =>
+      Object.hasOwn(TOKENS, name) ? TOKENS[/** @type {keyof typeof TOKENS} */ (name)] : whole,
+    );
+  }
+
+  /**
    * Styles of every card. Colours, type, motion (Fluent: 83, 167, 250 ms; enter
    * `cubic-bezier(0, 0, 0, 1)`, exit `cubic-bezier(1, 0, 1, 1)`), buttons, keycaps, chips. A card
    * adds its own rules after these.
+   *
+   * The host resets what an ancestor could pass into it. `all: initial` resets every property but
+   * `direction` and `unicode-bidi`, so these two are set as well (an inherited `rtl` would reorder
+   * the host names and the keys of the card). An inherited CSS `zoom` cannot be undone here: the
+   * zoom of the host multiplies the zoom of its ancestors. The card of Alt+Shift+V checks its own
+   * size before it acts (`watchVisibility` in shelf.js).
    */
-  const BASE_CSS = `
+  const BASE_CSS = resolveTokens(`
 :host {
   all: initial !important;
   position: fixed !important;
@@ -125,23 +174,14 @@
   z-index: 2147483647 !important;
   display: block !important;
   pointer-events: none !important;
+  zoom: 1 !important;
+  direction: ltr !important;
+  unicode-bidi: isolate !important;
 }
 *, *::before, *::after { box-sizing: border-box; }
 
 .root {
-  --in: cubic-bezier(0, 0, 0, 1);
-  --out: cubic-bezier(1, 0, 1, 1);
-  --graphite: #1C1D20;
-  --line: #2A2C30;
-  --raised: #26282C;
-  --raised-line: #3A3C41;
-  --text: #EDEEF0;
-  --muted: #A1A4AA;
-  --key: #6E7178;
-  --accent: #FFB224;
-  --accent-text: #FFC453;
-  --on-accent: #1B1C1E;
-  --error: #FF9C94;
+  direction: ltr; unicode-bidi: isolate;
   position: absolute; inset: 0; overflow: hidden; pointer-events: none;
   font: 400 14px/20px ${FONT}; letter-spacing: normal; text-transform: none; color: var(--text);
   -webkit-user-select: none; user-select: none;
@@ -198,6 +238,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .chip:hover:not(:disabled) { background: #30333A; }
 .chip .mark { position: absolute; top: 2px; right: 2px; }
 .chip[data-next] { box-shadow: 0 0 0 2px var(--graphite), 0 0 0 4px var(--accent); }
+.chip[data-invite] { border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 .chip[data-state='loading'] { border-style: dashed; border-color: var(--accent); }
 .chip[data-state='clip'], .chip[data-state='clip']:hover:not(:disabled) {
   border-color: var(--accent); background: var(--accent); color: var(--on-accent);
@@ -249,7 +290,7 @@ kbd {
   .chip[data-next] { outline: 2px solid Highlight; outline-offset: 1px; box-shadow: none; }
   button:focus-visible { outline: 2px solid Highlight; box-shadow: none; }
 }
-`;
+`);
 
   // ---- DOM helpers -------------------------------------------------------------------------
 
@@ -523,6 +564,42 @@ kbd {
   }
 
   /**
+   * True when the focus of this page is in a frame (an <iframe>, <frame>, <object>, <embed> or
+   * fenced frame), also one inside an open shadow root of the page: a paste goes into the document
+   * of that frame, which is often another site. False when the focus is on `own` (the host of a
+   * card) or anywhere else. The names are read through the prototypes (markup cannot shadow
+   * them). Never throws.
+   * @param {Element} own
+   * @returns {boolean}
+   */
+  function focusInFrame(own) {
+    try {
+      let node = docActiveElement(document);
+      for (let depth = 0; node && depth < 16; depth += 1) {
+        if (node === own) return false;
+        if (FRAME_TAGS.includes(String(elTagName(node)).toLowerCase())) return true;
+        const open = elShadowRoot(node);
+        node = open ? shadowActiveElement(open) : null;
+      }
+    } catch {
+      // Unreadable: not a frame that the card knows of.
+    }
+    return false;
+  }
+
+  /**
+   * Gives the focus back to an element of the page, without scrolling. Never throws.
+   * @param {Element} element
+   */
+  function focusPage(element) {
+    try {
+      htmlFocus(element, { preventScroll: true });
+    } catch {
+      // It cannot take the focus: the user clicks where they want to paste.
+    }
+  }
+
+  /**
    * Draws a PNG, given as base64, into a canvas: scaled to the canvas width, top of the image at
    * the top of the canvas (the rest is cut). It uses createImageBitmap, not an <img> or a blob
    * URL, so that the CSP of the page cannot block it. Never throws.
@@ -717,7 +794,7 @@ kbd {
     const host = el('div');
     const shadow = host.attachShadow({ mode: 'closed' });
     const sheet = new CSSStyleSheet();
-    sheet.replaceSync(BASE_CSS + css);
+    sheet.replaceSync(BASE_CSS + resolveTokens(css));
     shadow.adoptedStyleSheets = [sheet];
     const root = el('div', 'root');
     shadow.append(root);
@@ -930,22 +1007,25 @@ kbd {
   }
 
   /**
-   * The words of a card for a capture that is gone for good, from the code of an error reply:
-   *  - E_CAPTURE_EXPIRED: it existed and its 60 minutes passed (or memory ran out);
-   *  - E_CAPTURE_REPLACED: it existed and a newer capture took its place;
-   *  - E_SESSION_NOT_FOUND: this page cannot reach it any more, and the worker cannot say why
-   *    (the offscreen document started again, or the card's token or document is not known).
-   * The card has its own words for the first two. For the third it shows the message of the
-   * reply with the real keys ("This capture has expired here. Press Alt+Shift+V again."), and
-   * plain words that claim no cause when the reply has none. An empty string: the code does not
-   * say that the capture is gone.
+   * The words of a card for a capture that it showed and that is gone for good, from the code of
+   * an error reply:
+   *  - E_CAPTURE_EXPIRED: its 60 minutes passed (or memory ran out);
+   *  - E_CAPTURE_REPLACED: a newer capture took its place;
+   *  - E_SESSION_NOT_FOUND: this page cannot reach it any more. Once a card has shown a capture
+   *    this means that it ended: the offscreen document closes when the last capture expires and
+   *    nothing else is open, and the reasons it remembered go with it. The message of such a
+   *    reply is written for a card that never had a capture ("Nothing to paste yet."), so it is
+   *    not shown.
+   * Each text ends with the way forward, with the key of this browser: capture again, or (a newer
+   * capture exists) open the last capture again. An empty string: the code does not say that the
+   * capture is gone.
    * @param {PageConfig | undefined} config
    * @param {string} code
-   * @param {string} message  The message of the reply.
-   * @param {'toast' | 'shelf'} place  'shelf': the words name the key that opens the card again.
+   * @param {'toast' | 'shelf'} place  'shelf': the card was opened with the key, so the words say
+   *   "again".
    * @returns {string}
    */
-  function goneReason(config, code, message, place) {
+  function goneReason(config, code, place) {
     /** @param {string} lead */
     const again = (lead) => {
       const key = keysOf(config, 'start').text;
@@ -956,14 +1036,13 @@ kbd {
     }
     if (code === errorCode(config, 'CAPTURE_REPLACED', 'E_CAPTURE_REPLACED')) {
       const key = keysOf(config, 'insert').text;
-      return place === 'shelf' && key
+      if (!key) return TRAY_TEXT.replaced;
+      return place === 'shelf'
         ? `${TRAY_TEXT.replaced} Press ${key} again.`
-        : TRAY_TEXT.replaced;
+        : `${TRAY_TEXT.replaced} Press ${key} to paste it.`;
     }
     if (code === errorCode(config, 'SESSION_NOT_FOUND', 'E_SESSION_NOT_FOUND')) {
-      return message
-        ? withKeys(config, message.slice(0, MAX_ERROR_LENGTH))
-        : again('This capture has ended.');
+      return again('This capture has ended.');
     }
     return '';
   }
@@ -996,6 +1075,13 @@ kbd {
    *    anything else, a `copy` or a `cut` in the document, a cover over the card, or a refused
    *    write pauses it until the next click on a chip. It also pauses after the last image that a
    *    chat takes in one message (`limits.maxImagesPerMessage`).
+   *  - **Another tab or window may change the clipboard**: when the tab is hidden, or the window
+   *    loses the focus to another window, the tray lets go of the clipboard (the chip that was on
+   *    it shows as copied) and paste-to-advance waits for the next click on a chip. A paste after
+   *    the user comes back is not taken for a paste of Spool's screenshot.
+   *  - **The first write is the user's**: nothing is fetched and nothing is written before a
+   *    trusted click on a chip or on Copy full image (Enter or Space on a focused chip is a click as
+   *    well). Every automatic write (paste-to-advance) and the worker's fallback come after one.
    *
    * `ready` (the card of another tab passes its visibility guard) is asked in the same task
    * before anything brings bytes into the page or writes the clipboard: a click, the fetch ahead,
@@ -1024,7 +1110,7 @@ kbd {
     /**
      * @typedef {Object} Pending  A request that has not ended.
      * @property {TrayItem} item
-     * @property {'click' | 'first' | 'advance'} how
+     * @property {'click' | 'advance'} how
      * @property {{ state: ChipState, reason: string } | null} before  The chip before the request.
      * @property {boolean} fullWasClip  The full image was on the clipboard before the request.
      * @property {(() => void) | null} cancel  Rejects the image promise of the write.
@@ -1042,7 +1128,11 @@ kbd {
     let pending = null;
     /** @type {Flight | null} */
     let flight = null;
-    /** Ends when the last request to the worker (the fallback) was answered. */
+    /**
+     * Ends when the last request to the worker (the fallback) was answered. A write of the worker
+     * cannot be stopped, so a write of the page waits for it: the newest request is the last
+     * write on the clipboard.
+     */
     /** @type {Promise<void>} */
     let workerLine = Promise.resolve();
     /** What this card put on the clipboard last (and nothing took its place since), or null. */
@@ -1056,10 +1146,20 @@ kbd {
     let external = false;
     /** The user has used the tray (a click on a chip or on Copy full image). */
     let touched = false;
+    /** The card asked for the first click ("Click 1 to start."): the next chip stands out. */
+    let inviting = false;
+    /**
+     * The user's own action put something of this capture on the clipboard: a trusted click on
+     * the tray, or (the toast) the finish of the capture, whose copy the tray adopts. Before it,
+     * nothing writes by itself.
+     */
+    let consented = false;
     let advanceOn = options.advance === true;
     let paused = false;
     /** @type {ReturnType<typeof setTimeout> | null} */
     let advanceTimer = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let blurTimer = null;
     /** A warning that the next "on the clipboard" line must not hide. */
     let carry = '';
     /** The bytes that the card holds: the chip on the clipboard and the next one. */
@@ -1081,7 +1181,15 @@ kbd {
       chip.type = 'button';
       chips.push({ el: chip, state: 'idle', pasted: false, prior: 'idle', reason: '' });
       group.append(chip);
-      card.listen(chip, 'click', () => request(i, 'click'));
+      card.listen(chip, 'click', (event) => {
+        // Enter or Space on a focused button is a click with `detail` 0.
+        try {
+          options.onPress?.(event.detail === 0);
+        } catch (error) {
+          console.error('Spool:', error);
+        }
+        request(i, 'click');
+      });
     }
     const element = el('div', 'tray');
     element.append(group);
@@ -1134,6 +1242,8 @@ kbd {
         node.dataset['state'] = chip.state;
         if (index === next) node.dataset['next'] = '';
         else delete node.dataset['next'];
+        if (index === next && inviting && !touched) node.dataset['invite'] = '';
+        else delete node.dataset['invite'];
         const mark =
           chip.state === 'loading'
             ? icon('spinner', 'mark spin', 10)
@@ -1213,11 +1323,11 @@ kbd {
     /** @param {string} value */
     const capital = (value) => value.slice(0, 1).toUpperCase() + value.slice(1);
 
-    /** @param {string} code @param {string} message */
-    const goneText = (code, message) => goneReason(config, code, message, options.place);
+    /** @param {string} code */
+    const goneText = (code) => goneReason(config, code, options.place);
 
     /** @param {string} code */
-    const isGone = (code) => goneText(code, '') !== '';
+    const isGone = (code) => goneText(code) !== '';
 
     // ---- Bytes -------------------------------------------------------------------------------
     /**
@@ -1263,7 +1373,7 @@ kbd {
       if (!canWriteImage() || !ready()) return;
       blobFor(index).catch((error) => {
         const code = typeof error?.code === 'string' ? error.code : '';
-        if (!stopped && !gone && isGone(code)) becomeGone(code, String(error?.message ?? ''));
+        if (!stopped && !gone && isGone(code)) becomeGone(code);
       });
     }
 
@@ -1294,23 +1404,26 @@ kbd {
     }
 
     /**
-     * Starts a copy of one item. `how`: 'click' (a trusted click of the user), 'first' (the first
-     * screenshot when the card opens, without a click) or 'advance' (the next one after a paste).
+     * Starts a copy of one item. `how`: 'click' (a trusted click of the user) or 'advance' (the
+     * next one after a paste, which exists only after a click: `onClip` is set by a write that
+     * landed, and the first write is always a click).
      * @param {TrayItem} item
-     * @param {'click' | 'first' | 'advance'} how
+     * @param {'click' | 'advance'} how
      */
     function request(item, how) {
       if (stopped || gone || external) return;
       if (typeof item === 'number' && !(Number.isInteger(item) && item >= 0 && item < count)) return;
+      if (how !== 'click' && !consented) return;
       if (!ready()) {
         // Something covers the card, or it has only just appeared: no fetch and no write.
         if (how === 'click') emit({ kind: 'covered', level: 'error', text: TRAY_TEXT.covered });
-        else if (how === 'advance') pause();
-        else prompt();
+        else pause();
         return;
       }
       if (how === 'click') {
         touched = true;
+        consented = true;
+        inviting = false;
         paused = false;
         carry = '';
         stopAdvanceTimer();
@@ -1343,6 +1456,10 @@ kbd {
         return;
       }
       const source = blobFor(item);
+      // A request to the worker that was sent may still write (it cannot be stopped): the image
+      // of this write is handed over after it was answered, so this write lands last. The browser
+      // takes the clipboard item when its image arrives, so the write is still called now.
+      const workerDone = workerLine;
       const write = () => {
         if (pending !== mine || stopped) return;
         /** @type {Flight} */
@@ -1354,11 +1471,15 @@ kbd {
               cancelled = true;
               reject(SUPERSEDED);
             };
-            source.then((blob) => {
-              if (cancelled) return;
-              mark.delivered = true;
-              resolve(blob);
-            }, reject);
+            source.then(
+              (blob) =>
+                workerDone.then(() => {
+                  if (cancelled) return;
+                  mark.delivered = true;
+                  resolve(blob);
+                }),
+              reject,
+            );
           })
         );
         const result = writeImage(gate);
@@ -1424,7 +1545,7 @@ kbd {
       void answer.then((reply) => {
         if (reply === null || stopped || pending !== mine) return;
         if (reply.ok && reply.data['copied'] === true) landed(mine, true);
-        else if (!reply.ok && isGone(reply.code)) becomeGone(reply.code, reply.message);
+        else if (!reply.ok && isGone(reply.code)) becomeGone(reply.code);
         else refused(mine);
       });
     }
@@ -1465,12 +1586,13 @@ kbd {
         status.level = 'error';
         status.text = `${carry} ${line}`;
         carry = '';
-      } else if (mine.how === 'first' && count > 1) {
-        status.hint = 'Already pasted 1? Click 2.';
       }
       emit(status);
       repaint();
       if (typeof item === 'number' && !byWorker) fetchAhead(item + 1);
+      // It landed while the tab was hidden: another tab may write the clipboard before the user
+      // comes back.
+      if (pageHidden()) letGo();
     }
 
     /**
@@ -1483,14 +1605,10 @@ kbd {
         // An automatic write: nothing failed for the user. A click has the user's gesture, which
         // an automatic write has not, so the card asks for one.
         supersede();
-        if (how === 'advance') {
-          paused = true;
-          releaseClip();
-          const n = typeof item === 'number' ? num(item + 1) : '';
-          emit({ kind: 'next', level: 'info', text: `Click ${n} to copy the next one.` });
-        } else {
-          prompt();
-        }
+        paused = true;
+        releaseClip();
+        const n = typeof item === 'number' ? num(item + 1) : '';
+        emit({ kind: 'next', level: 'info', text: `Click ${n} to copy the next one.` });
         repaint();
         return;
       }
@@ -1510,7 +1628,7 @@ kbd {
       const code = typeof error?.code === 'string' ? error.code : '';
       const message = error?.fromReply === true ? String(error.message ?? '') : '';
       if (isGone(code)) {
-        becomeGone(code, message);
+        becomeGone(code);
         return;
       }
       pending = null;
@@ -1542,17 +1660,61 @@ kbd {
 
     /**
      * The capture is gone for good: every chip is off, and the card says why.
-     * @param {string} code @param {string} message
+     * @param {string} code
      */
-    function becomeGone(code, message) {
+    function becomeGone(code) {
       if (gone) return;
       supersede();
       gone = true;
       paused = true;
+      inviting = false;
       stopAdvanceTimer();
       cache.clear();
-      emit({ kind: 'gone', level: 'error', text: goneText(code, message) });
+      emit({ kind: 'gone', level: 'error', text: goneText(code) });
       repaint();
+    }
+
+    /**
+     * Another tab or window may write the clipboard now: the tray lets go of it. The chip that was
+     * on it shows as copied (it was on the clipboard, and the tray saw no paste of it), and
+     * paste-to-advance waits for the next click on a chip.
+     */
+    function letGo() {
+      if (stopped || gone) return;
+      const waiting = advanceTimer !== null || pending?.how === 'advance';
+      if (onClip === null && !waiting) return;
+      stopAdvanceTimer();
+      if (pending?.how === 'advance') supersede();
+      for (const chip of chips) if (chip.state === 'clip') chip.state = 'done';
+      if (full === 'clip') full = 'idle';
+      onClip = null;
+      carry = '';
+      if (advanceOn) paused = true;
+      const next = nextIndex();
+      emit(
+        next >= 0
+          ? { kind: 'next', level: 'info', text: `Click ${num(next + 1)} to copy the next one.` }
+          : { kind: 'clear', level: 'info', text: '' },
+      );
+      repaint();
+    }
+
+    /** The tab was hidden. */
+    function onVisibility() {
+      if (pageHidden()) letGo();
+    }
+
+    /**
+     * The window lost the focus. A frame of this page that takes the focus blurs the window as
+     * well, and then the document still has the focus: only a focus that left the document lets
+     * go. Asked a moment later, when the browser has moved the focus.
+     */
+    function onBlur() {
+      if (stopped || blurTimer !== null) return;
+      blurTimer = setTimeout(() => {
+        blurTimer = null;
+        if (!pageFocused()) letGo();
+      }, 0);
     }
 
     /** Auto-advance stops until the next click on a chip. */
@@ -1565,11 +1727,19 @@ kbd {
       repaint();
     }
 
-    /** Says which chip to click first. */
-    function prompt() {
+    /**
+     * Says which chip to click first, and makes it stand out.
+     * @param {string} [hint]  A second, quiet line.
+     */
+    function prompt(hint = '') {
       const next = nextIndex();
       if (gone || next < 0) return;
-      emit({ kind: 'start', level: 'info', text: `Click ${num(next + 1)} to start.` });
+      if (!touched) inviting = true;
+      /** @type {TrayStatus} */
+      const status = { kind: 'start', level: 'info', text: `Click ${num(next + 1)} to start.` };
+      if (hint) status.hint = hint;
+      emit(status);
+      repaint();
     }
 
     // ---- Paste-to-advance --------------------------------------------------------------------
@@ -1622,12 +1792,9 @@ kbd {
       }
       const done = index + 1;
       if (done >= count) {
-        emit({
-          kind: 'pasted',
-          level: 'ok',
-          text: count === 1 ? 'Pasted.' : `All ${num(count)} pasted.`,
-          item: index,
-        });
+        // The last number: "All 5 screenshots pasted." when every one is done, else this one.
+        const text = finishedText() || `Screenshot ${num(done)} pasted.`;
+        emit({ kind: 'pasted', level: 'ok', text, item: index });
       } else if (done % maxImages === 0) {
         paused = true;
         emit({
@@ -1661,19 +1828,35 @@ kbd {
       repaint();
     }
 
+    /**
+     * The line of the finished state, the same in the toast and the card: "All 5 screenshots
+     * pasted." when the tray saw a paste of each one, else "All 5 screenshots copied." One
+     * screenshot: "Pasted." or "Copied.". Empty while a screenshot is not done.
+     */
+    function finishedText() {
+      if (chips.some((chip) => chip.state !== 'done')) return '';
+      const all = chips.every((chip) => chip.pasted);
+      if (count === 1) return all ? 'Pasted.' : 'Copied.';
+      return `All ${num(count)} screenshots ${all ? 'pasted' : 'copied'}.`;
+    }
+
     card.listen(window, 'paste', onPaste, true);
     card.listen(window, 'copy', onCopy, true);
     card.listen(window, 'cut', onCopy, true);
+    card.listen(document, 'visibilitychange', onVisibility);
+    card.listen(window, 'blur', onBlur);
 
     repaint();
 
     return {
       element,
-      copy(item, how = 'click') {
-        request(item, how === 'first' ? 'first' : 'click');
+      copy(item) {
+        request(item, 'click');
       },
       adopt(index) {
         if (stopped || gone || !(index >= 0 && index < count)) return;
+        // The copy that finish made: the finish was the user's action.
+        consented = true;
         external = false;
         const chip = chipAt(index);
         replaceClip(index);
@@ -1695,6 +1878,12 @@ kbd {
         repaint();
       },
       prompt,
+      end(code) {
+        if (stopped || !isGone(code)) return false;
+        becomeGone(code);
+        return true;
+      },
+      finished: finishedText,
       setAdvance(on) {
         advanceOn = on === true;
         paused = false;
@@ -1714,6 +1903,7 @@ kbd {
           loading: pending ? pending.item : external ? 0 : null,
           next: nextIndex(),
           done: chips.filter((chip) => chip.state === 'done').length,
+          pasted: chips.filter((chip) => chip.pasted).length,
           full,
           gone,
           touched,
@@ -1724,6 +1914,8 @@ kbd {
       stop() {
         stopped = true;
         stopAdvanceTimer();
+        if (blurTimer !== null) clearTimeout(blurTimer);
+        blurTimer = null;
         supersede();
         cache.clear();
       },
@@ -1749,6 +1941,8 @@ kbd {
       copyImage,
       pageHidden,
       pageFocused,
+      focusInFrame,
+      focusPage,
       drawPng,
       exceedsClipboard,
       limitsOf,

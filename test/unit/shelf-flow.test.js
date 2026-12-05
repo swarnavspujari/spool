@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ERR, MSG, PROTOCOL_VERSION, TARGET } from '../../src/shared/protocol.js';
 import {
+  CARD_BOX,
   FakeElement,
   FakePopoverElement,
   findAll,
@@ -347,6 +348,198 @@ describe('shelf.js: one guard for the whole card', () => {
   });
 });
 
+describe('shelf.js: the card must be at its real size and wholly in the window (S1)', () => {
+  /** The box of a card shrunk by `html { zoom: 0.1 }` (the page undoes it for its own body). */
+  const SHRUNK = { left: 962.4, top: 762.4, right: 998.4, bottom: 798.4, width: 36, height: 36 };
+  /** The box of a card under `zoom: 2`: 720 px, still inside the window. */
+  const BLOWN_UP = { left: 248, top: 48, right: 968, bottom: 768, width: 720, height: 720 };
+
+  it('a card that an ancestor zoom shrank takes no click: the browser still says that it is visible', async () => {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    card.surface.rect = SHRUNK;
+    /** @type {any} */ (card.surface).currentCSSZoom = 0.1;
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(5000);
+    await flush();
+    assert.equal(card.status(), '', 'the card does not even ask for a click');
+    card.chip(1).dispatch('click');
+    card.button('Copy full image').dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), [], 'no screenshot came into the page');
+    assert.equal(t.clipboard.writes.length, 0);
+    assert.equal(card.status(), COVERED);
+  });
+
+  it('the box alone is enough: a browser without `currentCSSZoom` is guarded too', async () => {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    card.surface.rect = SHRUNK;
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), []);
+    assert.equal(card.status(), COVERED);
+  });
+
+  it('a zoom alone is enough: a zoom that the box hides from a test still counts', async () => {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    /** @type {any} */ (card.surface).currentCSSZoom = 1.5;
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), []);
+  });
+
+  it('a card blown up past its size, or pushed out of the window, takes no click', async () => {
+    for (const rect of [
+      BLOWN_UP,
+      { left: 824, top: 424, right: 1184, bottom: 784, width: 360, height: 360 },
+      { left: 624, top: 600, right: 984, bottom: 960, width: 360, height: 360 },
+    ]) {
+      const t = setup();
+      const card = await open(t, { ready: false });
+      card.surface.rect = rect;
+      observer(t).report({ isIntersecting: true, isVisible: true });
+      t.timers.advance(1000);
+      card.chip(1).dispatch('click');
+      await flush();
+      assert.deepEqual(itemsAsked(t), [], JSON.stringify(rect));
+    }
+  });
+
+  it('a host that the page moved into a small element of its own takes no click', async () => {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    // `position: fixed` inside an element with a transform or `contain`: the card shrinks to fit.
+    card.root.rect = { left: 100, top: 100, right: 300, bottom: 300, width: 200, height: 200 };
+    card.surface.rect = { left: 116, top: 116, right: 284, bottom: 284, width: 168, height: 168 };
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), []);
+  });
+
+  it('a small window gives a smaller card, and it still works (browser zoom, a narrow window)', async () => {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    t.context['innerWidth'] = 380;
+    t.context['innerHeight'] = 300;
+    card.root.rect = { left: 0, top: 0, right: 380, bottom: 300, width: 380, height: 300 };
+    card.surface.rect = { left: 16, top: 16, right: 364, bottom: 284, width: 348, height: 268 };
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    await flush();
+    assert.equal(card.status(), 'Click 1 to start.');
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(card.states(), ['clip', 'idle', 'idle', 'idle', 'idle']);
+  });
+
+  it('a box that is off by less than a pixel (layout snapping) is the real size', async () => {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    card.surface.rect = { left: 624.4, top: 424.2, right: 983.6, bottom: 783.8, width: 359.2, height: 359.6 };
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(card.states(), ['clip', 'idle', 'idle', 'idle', 'idle']);
+  });
+
+  it('a card that comes back to its size waits 400 ms again, also when the page restores it just before the click', async () => {
+    const t = setup();
+    const card = await open(t);
+    assert.equal(card.status(), 'Click 1 to start.');
+    // The page shrinks the card while the user aims at its own button, and restores it.
+    card.surface.rect = SHRUNK;
+    t.resizeObservers.at(-1)?.resize();
+    t.timers.advance(2000);
+    card.surface.rect = CARD_BOX;
+    t.resizeObservers.at(-1)?.resize();
+    t.timers.advance(100);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), [], 'restored 100 ms ago: not yet');
+    assert.equal(card.status(), COVERED);
+    t.timers.advance(300);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(card.states(), ['clip', 'idle', 'idle', 'idle', 'idle']);
+  });
+
+  it('a shrink that no observer reported is found by the click itself, and starts the wait again', async () => {
+    const t = setup();
+    const card = await open(t);
+    card.surface.rect = SHRUNK;
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), []);
+    card.surface.rect = CARD_BOX;
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), [], 'the 400 ms start when the size is right again');
+    t.timers.advance(400);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), [0, 1]);
+  });
+
+  it('a write after a paste does not run while the card is shrunk: it pauses', async () => {
+    const t = setup();
+    const card = await open(t);
+    card.chip(1).dispatch('click');
+    await flush();
+    const asked = itemsAsked(t).length;
+    paste(t);
+    card.surface.rect = SHRUNK;
+    t.timers.advance(250);
+    await flush();
+    assert.equal(itemsAsked(t).length, asked, 'nothing more came into the page');
+    assert.equal(t.clipboard.writes.length, 1);
+    assert.equal(card.status(), 'Paused. Click a number to go on.');
+  });
+
+  it('watches the device pixels of the card and the size of the window, and lets go of both when it closes', async () => {
+    const t = setup();
+    const card = await open(t);
+    const sizes = /** @type {NonNullable<ReturnType<typeof t.resizeObservers.at>>} */ (t.resizeObservers.at(-1));
+    assert.equal(sizes.targets[0]?.target, card.surface);
+    assert.equal(sizes.targets[0]?.options?.box, 'device-pixel-content-box');
+    assert.equal(t.win.listenerCount('resize'), 1);
+    card.button('Close (Esc)').dispatch('click');
+    assert.equal(sizes.disconnected, true);
+    assert.equal(t.win.listenerCount('resize'), 0);
+  });
+});
+
+describe('shelf.js: what an ancestor of the host can pass into the card (S1)', () => {
+  it('the stylesheet uses no custom property: a page that registers one cannot change a colour', () => {
+    const t = setup();
+    t.ns.shelf.start();
+    const host = /** @type {FakeElement} */ (t.hosts().at(-1));
+    const css = /** @type {any} */ (host.shadow).adoptedStyleSheets.map((/** @type {any} */ s) => s.text).join('\n');
+    assert.equal(/var\(/.test(css), false, 'no var(): every value is written in');
+    assert.equal(/--[a-z]/.test(css.replace(/<!--|-->/g, '')), false, 'and no custom property is declared');
+    assert.match(css, /background: #1C1D20/);
+  });
+
+  it('the host resets what `all: initial` leaves alone: direction, bidi and its own zoom', () => {
+    const t = setup();
+    t.ns.shelf.start();
+    const host = /** @type {FakeElement} */ (t.hosts().at(-1));
+    const css = /** @type {any} */ (host.shadow).adoptedStyleSheets[0].text;
+    const rule = /:host \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    for (const line of ['all: initial !important', 'zoom: 1 !important', 'direction: ltr !important', 'unicode-bidi: isolate !important']) {
+      assert.ok(rule.includes(line), line);
+    }
+  });
+});
+
 describe('shelf.js: the capture is gone while the card is open', () => {
   /** @param {string} code @param {string} [message] */
   const refuse = (code, message = 'x') => () => ({ ok: false, error: { code, message } });
@@ -363,7 +556,9 @@ describe('shelf.js: the capture is gone while the card is open', () => {
     assert.equal(t.hosts().length, 1, 'the card stays open with the reason');
     // Both ends are still named.
     assert.deepEqual(card.captions(), ['5 AI screenshots from github.com · just now', 'Into chat.example.com']);
-    // Open may still be tried (the worker answers for itself), and nothing else is sent.
+    // Open and Desktop app are off too, and nothing else is sent.
+    assert.equal(card.button('Open').disabled, true);
+    assert.equal(card.button('Desktop app').disabled, true);
     const sent = t.sent.length;
     card.chip(1).dispatch('click');
     card.button('Copy full image').dispatch('click');
@@ -382,33 +577,57 @@ describe('shelf.js: the capture is gone while the card is open', () => {
     assert.ok(card.chips().every((c) => c.disabled));
   });
 
-  it('a token that the offscreen document does not know turns the card off with its message', async () => {
-    const t = setup({
-      replies: {
-        [MSG.PAGE_SHELF_GET]: refuse(ERR.SESSION_NOT_FOUND, 'This capture has expired here. Press Alt+Shift+V again.'),
-      },
-    });
+  it('"not found" after the card showed a capture reads as ended, with the key: never "Nothing to paste yet"', async () => {
+    // The worker says "Nothing to paste yet." when the offscreen document closed after the
+    // capture expired: that text is for a card that never had a capture.
+    const nothing = 'Nothing to paste yet. Press Alt+Shift+S to spool a page.';
+    for (const press of ['number', 'full', 'open', 'window']) {
+      const t = setup({
+        replies: {
+          [MSG.PAGE_SHELF_GET]: refuse(ERR.SESSION_NOT_FOUND, nothing),
+          [MSG.PAGE_SHELF_OPEN]: refuse(ERR.SESSION_NOT_FOUND, nothing),
+        },
+      });
+      const card = await open(t);
+      const button =
+        press === 'number'
+          ? card.chip(1)
+          : card.button(press === 'full' ? 'Copy full image' : press === 'open' ? 'Open' : 'Desktop app');
+      button.dispatch('click');
+      await flush();
+      await flush();
+      assert.equal(card.status(), 'This capture has ended. Capture again with Alt+Shift+S.', press);
+      assert.equal(card.statusLevel(), 'error', press);
+      assert.ok(!card.text().includes('Nothing to paste yet'), press);
+      assert.ok(card.chips().every((c) => c.disabled), `${press}: the numbers are off`);
+      for (const label of ['Copy full image', 'Open', 'Desktop app']) {
+        assert.equal(card.button(label).disabled, true, `${press}: ${label} is off`);
+      }
+    }
+  });
+
+  it('Open and Desktop app on an expired or replaced capture say why with the key, and turn the numbers off', async () => {
+    for (const [code, words] of [
+      [ERR.CAPTURE_EXPIRED, 'This capture has expired. Capture again with Alt+Shift+S.'],
+      [ERR.CAPTURE_REPLACED, 'A newer capture replaced this one. Press Alt+Shift+V again.'],
+    ]) {
+      const t = setup({ replies: { [MSG.PAGE_SHELF_OPEN]: refuse(code, 'Capture again.') } });
+      const card = await open(t);
+      card.button('Desktop app').dispatch('click');
+      await flush();
+      await flush();
+      assert.equal(card.status(), words);
+      assert.ok(card.chips().every((c) => c.disabled));
+    }
+  });
+
+  it('expiry found by the first click: the card says why at once', async () => {
+    const t = setup({ replies: { [MSG.PAGE_SHELF_GET]: refuse(ERR.CAPTURE_EXPIRED) } });
     const card = await open(t);
     card.chip(1).dispatch('click');
     await flush();
-    assert.equal(card.status(), 'This capture has expired here. Press Alt+Shift+V again.');
+    assert.equal(card.status(), 'This capture has expired. Capture again with Alt+Shift+S.');
     assert.ok(card.chips().every((c) => c.disabled));
-  });
-
-  it('expiry found by the first screenshot: the card says why at once', async () => {
-    const t = setup({ replies: { [MSG.PAGE_SHELF_GET]: refuse(ERR.CAPTURE_EXPIRED) } });
-    t.ns.shelf.start();
-    await flush();
-    await flush();
-    t.observers.at(-1)?.report({ isIntersecting: true, isVisible: true });
-    t.timers.advance(400);
-    await flush();
-    const root = t.rootOf(/** @type {FakeElement} */ (t.hosts().at(-1)));
-    assert.equal(
-      textOf(findAll(root, (e) => e.className === 'status')[0]),
-      'This capture has expired. Capture again with Alt+Shift+S.',
-    );
-    assert.ok(findAll(root, (e) => e.className === 'chip').every((c) => c.disabled));
   });
 
   it('expiry found by a write after a paste: the chip that was pasted stays marked', async () => {
