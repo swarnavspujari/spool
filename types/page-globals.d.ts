@@ -14,7 +14,6 @@ export type {
   CardHost,
   CopyState,
   IconName,
-  PasteTargetKind,
   Reply,
   ShelfModule,
   ToastHandle,

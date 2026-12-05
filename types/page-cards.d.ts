@@ -18,10 +18,9 @@ export type Reply =
  * State of the copy that finish makes, as the toast shows it. Version 2: the copy is AI
  * screenshot 1 (tile 0; for a capture that fits one image that is the image), so 'copied' means
  * "screenshot 1 is on the clipboard". 'skipped': the setting `copyOnDone` is off, so nothing is
- * copied. 'toolarge': version 1 only (the full image was too large to copy); a tile is never too
- * large, so the version 2 agent does not send it. The toast keeps accepting it.
+ * copied.
  */
-export type CopyState = 'pending' | 'copied' | 'failed' | 'skipped' | 'toolarge';
+export type CopyState = 'pending' | 'copied' | 'failed' | 'skipped';
 
 export interface ToastHandle {
   /**
@@ -82,12 +81,6 @@ export interface CardHost {
   destroy(): void;
   isDestroyed(): boolean;
 }
-
-/**
- * Version 1 only (the place of the synthetic paste). Nothing uses it; it stays because
- * page-globals.d.ts exports it again. The last cleanup removes both.
- */
-export type PasteTargetKind = 'focused' | 'composer' | 'other' | 'none';
 
 /** What `ui.writeImage` resolves to. `name`: the name of the browser's error, or ''. */
 export type WriteResult =
@@ -203,7 +196,6 @@ export interface UiKit {
   glyph(): Element;
   num(n: number): string;
   sizeText(widthPx: number, heightPx: number): string;
-  tileFileName(index: number, count: number): string;
   contextValid(): boolean;
   /** Sends a message to the service worker. `key` is a name in `config.msg`. Never throws. */
   send(config: PageConfig, key: string, fields?: Record<string, unknown>): Promise<Reply>;

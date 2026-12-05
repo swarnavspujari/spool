@@ -519,7 +519,6 @@
       if (state === 'pending') return 'Copying…';
       if (state === 'copied') return 'Copied';
       if (state === 'failed') return 'Not copied';
-      if (state === 'toolarge') return 'Too tall to copy.';
       return 'Ready';
     }
 
@@ -582,7 +581,7 @@
       iconSlot.replaceChildren(
         busy
           ? ui.icon('spinner', 'spin')
-          : failedNow || state === 'toolarge'
+          : failedNow
             ? ui.icon('warn')
             : ui.icon('check'),
       );
@@ -606,7 +605,7 @@
       if (trayStatus) lines.push(trayStatus.text);
       else if (state === 'failed' && !s?.touched) {
         lines.push(detail || (long ? 'Click 1 to try again.' : 'Use Open to copy it.'));
-      } else if (state === 'toolarge' && !long) lines.push('Open the capture to copy or save it.');
+      }
       if (saveNote) lines.push(saveNote);
       if (actionMessage) lines.push(actionMessage);
       if (warning) lines.push(warning);

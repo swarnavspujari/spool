@@ -299,8 +299,13 @@ describe('the card always names the source and the destination', () => {
 });
 
 describe('the card shows why a read was refused', () => {
-  const NEWER = 'A newer capture exists. Press Alt+Shift+V again.';
-  const refused = () => ({ ok: false, error: { code: ERR.SESSION_NOT_FOUND, message: NEWER } });
+  // What the offscreen document sends for a token of a capture that a newer one replaced. The
+  // card has its own words for it.
+  const refused = () => ({
+    ok: false,
+    error: { code: ERR.CAPTURE_REPLACED, message: 'A newer capture exists. Press Alt+Shift+V again.' },
+  });
+  const NEWER = 'A newer capture replaced this one. Press Alt+Shift+V again.';
 
   it('shows the message when the summary is refused', async () => {
     const t = shelfPage({ replies: { [MSG.PAGE_SHELF_INFO]: refused } });

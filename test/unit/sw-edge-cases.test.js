@@ -2,8 +2,8 @@
 /**
  * Tests added by mutation testing for the service
  * worker modules: each one pins behaviour that a mutation run showed to be unchecked by the older
- * tests. The router, the summary check, the capture queue, the downloader, the starter, the
- * capturing badge and the first-save question.
+ * tests. The router, the summary check, the capture queue, the downloader, the starter and the
+ * capturing badge.
  */
 
 import assert from 'node:assert/strict';
@@ -18,11 +18,6 @@ import {
   CAPTURING_BADGE_TEXT_COLOR,
   setCapturing,
 } from '../../src/sw/capturing.js';
-import {
-  LEGACY_FIRST_SAVE_KEY,
-  SAVE_ASKS_KEY,
-  takeFirstSaveQuestion,
-} from '../../src/sw/first-save.js';
 import { createRouter } from '../../src/sw/router.js';
 import { BADGE_COLOR, createStarter } from '../../src/sw/start.js';
 import { parseSummary } from '../../src/sw/summary.js';
@@ -493,7 +488,7 @@ describe('starter', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Capturing badge and first-save question
+// Capturing badge
 // ---------------------------------------------------------------------------------------------
 
 describe('capturing state of the toolbar button', () => {
@@ -535,28 +530,5 @@ describe('capturing state of the toolbar button', () => {
     assert.equal(fake.argsOf('action.setBadgeText').length, 1);
     await setCapturing(-1, true);
     assert.equal(fake.argsOf('action.setBadgeText').length, 1);
-  });
-});
-
-describe('first-save question: what is stored', () => {
-  it('reads the count "saveFolderAsks" (and the old flag), writes the count, and nothing else', async () => {
-    assert.equal(SAVE_ASKS_KEY, 'saveFolderAsks');
-    assert.equal(LEGACY_FIRST_SAVE_KEY, 'firstSavePrompted');
-    /** @type {unknown[]} */
-    const gets = [];
-    /** @type {unknown[]} */
-    const sets = [];
-    const area = /** @type {any} */ ({
-      async get(/** @type {unknown} */ key) {
-        gets.push(key);
-        return {};
-      },
-      async set(/** @type {unknown} */ items) {
-        sets.push(items);
-      },
-    });
-    assert.equal(await takeFirstSaveQuestion(area), true);
-    assert.deepEqual(gets, [['saveFolderAsks', 'firstSavePrompted']]);
-    assert.deepEqual(sets, [{ saveFolderAsks: 1 }]);
   });
 });

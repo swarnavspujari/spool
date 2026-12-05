@@ -106,7 +106,6 @@ const CONTRACT = {
     from: ['content'],
     fields: () => ({ sessionId: SESSION_ID }),
   },
-  'page/open-options': { target: 'sw', from: ['content'], fields: () => ({ section: 'save' }) },
   'page/show-in-folder': {
     target: 'sw',
     from: ['content'],
@@ -1416,42 +1415,6 @@ describe('page/show-in-folder', () => {
         kind,
       );
     }
-  });
-});
-
-describe('page/open-options: the sections of the options page', () => {
-  const open = (/** @type {unknown} */ section) =>
-    routeCheck(makeMessage('page/open-options', { section }), senderOf('content'), TARGET.SW, ENV);
-
-  it('accepts save, setup and reconnect', () => {
-    for (const section of ['save', 'setup', 'reconnect']) {
-      assert.deepEqual(open(section), { ok: true, type: 'page/open-options', kind: 'content' }, section);
-    }
-  });
-
-  it('accepts nothing else: not another page of the extension, not a script, not a type', () => {
-    const refused = errorResponse(ERR.BAD_MESSAGE, 'Bad field: section');
-    for (const section of [
-      'welcome', // Only the worker opens it, on install.
-      'Save',
-      'save ',
-      '#save',
-      '../result/result.html',
-      'javascript:alert(1)',
-      '',
-      7,
-      null,
-      undefined,
-      ['save'],
-      { toString: () => 'save' },
-    ]) {
-      assert.deepEqual(open(section), refused, JSON.stringify(section));
-    }
-  });
-
-  it('OPTIONS_SECTIONS lists exactly these three', async () => {
-    const { OPTIONS_SECTIONS } = await import('../../src/shared/constants.js');
-    assert.deepEqual([...OPTIONS_SECTIONS].sort(), ['reconnect', 'save', 'setup']);
   });
 });
 

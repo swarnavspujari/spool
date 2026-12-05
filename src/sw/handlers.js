@@ -75,7 +75,6 @@ const MSG_NOT_VISIBLE = 'Go back to this tab to continue.';
 const MSG_SESSION_ENDED = 'This capture has ended. Start a new capture.';
 const MSG_FORBIDDEN = 'Sender not allowed.';
 const MSG_RESULT_FAILED = 'Could not open the capture page. Try again.';
-const MSG_OPTIONS_FAILED = 'Could not open Settings. Try again.';
 const MSG_NO_FOLDER_TO_SHOW = 'Spool cannot show these files. Open your Downloads folder.';
 const MSG_FILE_GONE = 'Spool cannot find the saved files. Open your Downloads folder.';
 const MSG_NOTHING_YET = 'Nothing to paste yet. Press Alt+Shift+S to spool a page.';
@@ -507,16 +506,6 @@ export function createHandlers(deps = {}) {
       const found = await searchDownloads({ id, state: 'complete', exists: true, limit: 1 });
       if (found[0]?.id !== id) throw new SpoolError(ERR.SESSION_NOT_FOUND, MSG_FILE_GONE);
       showDownload(id);
-      return {};
-    },
-
-    [MSG.PAGE_OPEN_OPTIONS]: async (msg, sender) => {
-      const target = senderTab(sender);
-      await openNextTo(
-        target,
-        `${chrome.runtime.getURL(PATHS.options)}#${msg.section}`,
-        MSG_OPTIONS_FAILED,
-      );
       return {};
     },
 

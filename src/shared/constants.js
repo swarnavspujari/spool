@@ -58,13 +58,6 @@ export const MAX_CLIPBOARD_BITMAP_BYTES = 256 * 1024 * 1024;
 export const MAX_SOURCE_HOST_LENGTH = 253;
 
 /**
- * The toast of a long capture stays until the user dismisses it for this many captures. It teaches
- * the keys (Ctrl+V for the full image, the shelf key for the screenshots), and a toast that
- * hides after 6 s teaches nothing to a person who looks at the page.
- */
-export const MAX_STICKY_LONG_TOASTS = 3;
-
-/**
  * Every value of `SeamStatus` (types.js). The service worker passes only these on to the page.
  */
 export const SEAM_STATUSES = Object.freeze([
@@ -169,12 +162,6 @@ export const MAX_DOWNLOAD_FILES = 1000;
 /** Longest relative download path (characters) and most folder levels in it. */
 export const MAX_DOWNLOAD_PATH_LENGTH = 400;
 export const MAX_DOWNLOAD_PATH_SEGMENTS = 4;
-
-/**
- * Sections of the options page that the page agent may open (the URL hash). `save`: the Save
- * location group. `setup`: pick a folder. `reconnect`: the browser dropped access to the folder.
- */
-export const OPTIONS_SECTIONS = Object.freeze(['save', 'setup', 'reconnect']);
 
 /**
  * How the capture page opens (docs/contracts.md section 8). `page`: a tab. `window`: a small

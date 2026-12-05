@@ -13,7 +13,6 @@ import {
   MAX_DOWNLOAD_PATH_LENGTH,
   MAX_DOWNLOAD_PATH_SEGMENTS,
   MAX_SOURCE_HOST_LENGTH,
-  OPTIONS_SECTIONS,
   PATHS,
   RESULT_VIEWS,
   SAVE_ITEM_ALL,
@@ -40,7 +39,6 @@ export const MSG = Object.freeze({
   PAGE_CLIPBOARD_FALLBACK: 'page/clipboard-fallback',
   PAGE_GET_TILE: 'page/get-tile',
   PAGE_OPEN_RESULT: 'page/open-result',
-  PAGE_OPEN_OPTIONS: 'page/open-options',
   PAGE_SHOW_IN_FOLDER: 'page/show-in-folder',
   PAGE_SHELF_INFO: 'page/shelf-info',
   PAGE_SHELF_GET: 'page/shelf-get',
@@ -226,10 +224,6 @@ export function isSourceHost(v) {
 function isBoolean(v) {
   return typeof v === 'boolean';
 }
-/** @param {unknown} v @returns {v is string} */
-function isOptionsSection(v) {
-  return typeof v === 'string' && OPTIONS_SECTIONS.includes(v);
-}
 /**
  * The root folder of the downloads (`Settings.folderName`): one clean path segment, 1 to 40
  * characters. Settings are normalized before they are used, so a valid value is unchanged.
@@ -391,11 +385,6 @@ const SPEC = Object.freeze({
     target: TARGET.SW,
     from: ['content'],
     fields: { sessionId: isSessionId },
-  },
-  [MSG.PAGE_OPEN_OPTIONS]: {
-    target: TARGET.SW,
-    from: ['content'],
-    fields: { section: isOptionsSection },
   },
   [MSG.PAGE_SHOW_IN_FOLDER]: {
     target: TARGET.SW,

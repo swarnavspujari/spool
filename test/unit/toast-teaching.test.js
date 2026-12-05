@@ -48,7 +48,7 @@ function longSummary(more = {}) {
 
 /**
  * @param {{ cfg?: Record<string, unknown>, info?: Record<string, unknown>,
- *   copy?: 'pending' | 'copied' | 'failed' | 'skipped' | 'toolarge',
+ *   copy?: 'pending' | 'copied' | 'failed' | 'skipped',
  *   replies?: Record<string, (msg: any) => unknown>, platform?: string }} [options]
  */
 function show({ cfg = {}, info = longSummary(), copy = 'copied', replies = {}, platform } = {}) {
@@ -165,7 +165,7 @@ describe('the words of version 1 are gone from the toast', () => {
 
   it('no "insert", no "tile", no drag hint and no folder of the files, in any state', () => {
     for (const save of saves) {
-      for (const copy of /** @type {const} */ (['pending', 'copied', 'failed', 'skipped', 'toolarge'])) {
+      for (const copy of /** @type {const} */ (['pending', 'copied', 'failed', 'skipped'])) {
         for (const tileCount of [1, 5, 26]) {
           const toast = show({
             info: longSummary({ save, tileCount }),
@@ -192,13 +192,5 @@ describe('the words of version 1 are gone from the toast', () => {
       const source = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
       assert.equal(/TILES_FOLDER|Spool for AI/.test(source), false, file);
     }
-  });
-
-  it('a capture that version 1 called too tall to copy: the screenshots are ready, and nothing claims a copy', () => {
-    const toast = show({ copy: 'toolarge' });
-    assert.equal(toast.title(), '5 screenshots ready');
-    assert.equal(toast.byClass('chip').length, 5);
-    assert.ok(toast.hint().startsWith('Click 1, paste it, then click the next number.'));
-    assert.ok(!toast.text().includes('on your clipboard'));
   });
 });

@@ -83,7 +83,7 @@ function setup(replies = {}) {
  * Shows a toast and returns the pieces of its card.
  * @param {ReturnType<typeof setup>} t
  * @param {Record<string, unknown>} info
- * @param {'pending' | 'copied' | 'failed' | 'skipped' | 'toolarge'} [copy]
+ * @param {'pending' | 'copied' | 'failed' | 'skipped'} [copy]
  * @param {Record<string, unknown>} [cfg]
  */
 function show(t, info, copy = 'copied', cfg = config()) {
@@ -194,13 +194,6 @@ describe('toast.js: short capture', () => {
     assert.equal(toast.title(), 'Ready');
     assert.equal(findOne(toast.root, (e) => e.className === 'paste small').style['display'], 'none');
     assert.equal(toast.noteText(), '');
-  });
-
-  it('still takes the state of version 1 for an image that is too tall to copy', () => {
-    const t = setup();
-    const toast = show(t, summary(), 'toolarge');
-    assert.equal(toast.title(), 'Too tall to copy.');
-    assert.equal(toast.noteText(), 'Open the capture to copy or save it.');
   });
 
   it('shows the first warning of the capture', () => {
@@ -858,7 +851,7 @@ describe('toast.js: what finish saved (the setting `autoSave`)', () => {
       'Saved',
     ];
     for (const save of saves) {
-      for (const copy of /** @type {const} */ (['pending', 'copied', 'failed', 'skipped', 'toolarge'])) {
+      for (const copy of /** @type {const} */ (['pending', 'copied', 'failed', 'skipped'])) {
         for (const cfg of [config(), AUTO]) {
           for (const info of [summary({ save }), longSummary({ save })]) {
             const toast = show(t, info, copy, cfg);
@@ -883,7 +876,7 @@ describe('toast.js: what finish saved (the setting `autoSave`)', () => {
       }
       await flush();
     }
-    assert.equal(sentOf(t, MSG.PAGE_OPEN_OPTIONS).length, 0);
+    assert.equal(t.sent.some((/** @type {any} */ m) => m.type === 'page/open-options'), false);
   });
 });
 

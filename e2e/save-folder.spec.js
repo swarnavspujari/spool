@@ -600,7 +600,6 @@ test('done: with auto-save on and no folder chosen, the files go to Downloads â€
   const result = await waitForResult(context);
   const summary = await result.offscreenSummary();
   expect(summary.save).toMatchObject({ location: 'downloads', label: 'Downloads/Spool', needsPermission: false });
-  expect(summary.save.askFolder, 'no first-save question any more').toBeUndefined();
   expect(await savedFileProblems(context, result, { title: PAGE_TITLE, notBefore: startedAt }), 'saved files').toEqual(
     [],
   );

@@ -1,10 +1,9 @@
 // @ts-check
 /**
  * Tests for the feedback of a capture that the service worker gives (src/sw/start.js,
- * src/sw/capturing.js, src/sw/first-save.js, src/sw/handlers.js):
+ * src/sw/capturing.js, src/sw/handlers.js):
  *  - the real shortcut keys go into the config of a capture and of a shelf;
- *  - the toolbar button shows a dot while a capture is open;
- *  - the first save with no folder asks "Save to a folder?" a few times.
+ *  - the toolbar button shows a dot while a capture is open.
  * Split out of capture-session-feedback.test.js.
  */
 import assert from 'node:assert/strict';
@@ -18,13 +17,6 @@ import {
   CAPTURING_TITLE,
   setCapturing,
 } from '../../src/sw/capturing.js';
-import {
-  MAX_SAVE_ASKS,
-  SAVE_ASKS_KEY,
-  savedToDownloadsByDefault,
-  takeFirstSaveQuestion,
-  withFirstSaveQuestion,
-} from '../../src/sw/first-save.js';
 import { DEFAULT_SHORTCUTS, createStarter, readShortcuts } from '../../src/sw/start.js';
 import { flush } from '../helpers/agent-page.js';
 import { installFakeChrome } from '../helpers/fake-chrome.js';
@@ -198,15 +190,12 @@ describe('setCapturing', () => {
 });
 
 /**
- * Worker handlers with a fake offscreen document, and a spy for the badge. `asked` stays empty:
- * version 2 asks no first-save question.
+ * Worker handlers with a fake offscreen document, and a spy for the badge.
  * @param {{ summary?: unknown, finishError?: Error }} [options]
  */
 function workerPage(options = {}) {
   /** @type {Array<[number, boolean]>} */
   const badge = [];
-  /** @type {any[]} */
-  const asked = [];
   const offscreen = /** @type {any} */ ({
     offscreenExists: async () => true,
     ensureAndSend: async () => ({}),
@@ -234,7 +223,7 @@ function workerPage(options = {}) {
       /** @type {any} */ ({ tab: { id: 7, windowId: 1 }, frameId: 0, documentId: DOC }),
     );
   };
-  return { call, badge, asked };
+  return { call, badge };
 }
 
 describe('the badge follows the session', () => {
@@ -285,103 +274,5 @@ describe('the badge follows the session', () => {
       /** @type {any} */ ({ tab: { id: 7, windowId: 1 }, frameId: 0, documentId: DOC }),
     );
     assert.deepEqual(reply, {});
-  });
-});
-
-// ---------------------------------------------------------------------------------------------
-// The first save with no folder asks once
-// ---------------------------------------------------------------------------------------------
-
-/** A storage area for the flag. @returns {any} */
-function memoryArea() {
-  /** @type {Record<string, unknown>} */
-  const data = {};
-  return {
-    data,
-    get: async (/** @type {string | string[]} */ key) =>
-      Object.fromEntries(
-        (Array.isArray(key) ? key : [key]).filter((k) => Object.hasOwn(data, k)).map((k) => [k, data[k]]),
-      ),
-    set: async (/** @type {Record<string, unknown>} */ items) => void Object.assign(data, items),
-  };
-}
-
-describe('savedToDownloadsByDefault', () => {
-  /** @param {Record<string, unknown>} [save] @param {string[]} [warnings] */
-  const s = (save = {}, warnings = []) =>
-    /** @type {any} */ (summary({ save: { location: 'downloads', label: 'Downloads/Spool', files: 4, needsPermission: false, ...save }, warnings }));
-
-  it('is true for files in Downloads with no folder problem', () => {
-    assert.equal(savedToDownloadsByDefault(s()), true);
-  });
-
-  it('is false when a folder is chosen (it saved there), needs permission, or failed', () => {
-    assert.equal(savedToDownloadsByDefault(s({ location: 'folder', label: 'Pics' })), false);
-    assert.equal(savedToDownloadsByDefault(s({ needsPermission: true })), false);
-    assert.equal(
-      savedToDownloadsByDefault(s({}, ['Could not write to the chosen folder. Saved to Downloads instead.'])),
-      false,
-    );
-  });
-
-  it('is false when nothing was saved or the save had an error', () => {
-    assert.equal(savedToDownloadsByDefault(s({ location: 'none', files: 0 })), false);
-    assert.equal(savedToDownloadsByDefault(s({ files: 0 })), false);
-    assert.equal(savedToDownloadsByDefault(s({ error: 'Some files could not be saved.' })), false);
-  });
-});
-
-describe('the question is taken a few times, then never', () => {
-  it('takeFirstSaveQuestion is true for the first three captures and false after', async () => {
-    const area = memoryArea();
-    for (let n = 1; n <= MAX_SAVE_ASKS; n += 1) {
-      assert.equal(await takeFirstSaveQuestion(area), true, `ask ${n}`);
-      assert.equal(area.data[SAVE_ASKS_KEY], n);
-    }
-    assert.equal(await takeFirstSaveQuestion(area), false);
-    assert.equal(await takeFirstSaveQuestion(area), false);
-    assert.equal(area.data[SAVE_ASKS_KEY], MAX_SAVE_ASKS, 'the count stops');
-  });
-
-  it('a storage that fails never asks', async () => {
-    const broken = {
-      get: async () => {
-        throw new Error('no');
-      },
-      set: async () => {},
-    };
-    assert.equal(await takeFirstSaveQuestion(broken), false);
-    const noSet = { get: async () => ({}), set: async () => { throw new Error('no'); } };
-    assert.equal(await takeFirstSaveQuestion(noSet), false);
-  });
-
-  it('withFirstSaveQuestion marks the summary of the first three eligible captures only', async () => {
-    const area = memoryArea();
-    for (let n = 1; n <= MAX_SAVE_ASKS; n += 1) {
-      const asked = await withFirstSaveQuestion(/** @type {any} */ (summary()), area);
-      assert.equal(asked.save.askFolder, true, `capture ${n}`);
-    }
-    const fourth = await withFirstSaveQuestion(/** @type {any} */ (summary()), area);
-    assert.equal(fourth.save.askFolder, undefined);
-  });
-
-  it('an eligible capture that is not eligible does not use up the question', async () => {
-    const area = memoryArea();
-    const folder = await withFirstSaveQuestion(
-      /** @type {any} */ (summary({ save: { location: 'folder', label: 'Pics', files: 1, needsPermission: false } })),
-      area,
-    );
-    assert.equal(folder.save.askFolder, undefined);
-    assert.equal(area.data[SAVE_ASKS_KEY], undefined, 'no ask was used');
-    const later = await withFirstSaveQuestion(/** @type {any} */ (summary()), area);
-    assert.equal(later.save.askFolder, true);
-  });
-
-  it('page/finish no longer asks the question (version 2: first-save.js stays only for Options)', async () => {
-    const w = workerPage();
-    const reply = /** @type {any} */ (await w.call(MSG.PAGE_FINISH, { sessionId: SESSION }));
-    assert.equal(w.asked.length, 0);
-    assert.equal(reply.summary.sessionId, SESSION);
-    assert.equal(reply.summary.save.askFolder, undefined);
   });
 });
