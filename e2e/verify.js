@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 import { DEFAULT_SETTINGS } from '../src/shared/settings.js';
 import { BAND_CSS, analyzeColumn, describeResult, verifyBands } from './bands.js';
 import { workerEvents } from './fixtures.js';
-import { seamProblems } from './save-check.js';
+import { boxReduce, meanAbsDifference, seamProblems } from './save-check.js';
 
 /**
  * Limits of the image tiers, written out here on purpose: they come from the vision docs of the
@@ -86,6 +86,24 @@ function firstTileMismatch(full, tile, srcY) {
     }
   }
   return null;
+}
+
+/** Largest mean difference (0-255) of a scaled tile from a box reduction of its rows. */
+const MAX_SCALED_TILE_DIFF = 12;
+
+/**
+ * Box reduction of the rows `[srcY, srcY + srcHeight)` of an image to `width` x `height` (RGB).
+ * @param {DecodedPng} full
+ * @param {number} srcY
+ * @param {number} srcHeight
+ * @param {number} width
+ * @param {number} height
+ * @returns {Uint8Array}
+ */
+function reduceRows(full, srcY, srcHeight, width, height) {
+  const rowBytes = full.width * full.channels;
+  const rows = { ...full, height: srcHeight, data: full.data.subarray(srcY * rowBytes, (srcY + srcHeight) * rowBytes) };
+  return boxReduce(rows, srcHeight, width, height);
 }
 
 /**
@@ -251,6 +269,12 @@ export async function checkCapture(result, expected) {
     }
     if (cur.srcY <= prev.srcY) problems.push(`tile ${cur.index} does not start below tile ${prev.index}`);
   }
+  // Compact detail is the default: a capture that needs more than one tile at device px is cut at
+  // 1 image px per CSS px (the full image always keeps device px). At a scale of 1 the two are the
+  // same. Every tile of one capture has the same width.
+  const compactAllowed = DEFAULT_SETTINGS.tileDetail === 'compact' && scale > 1;
+  const compactWidth = Math.round(full.width / scale);
+  const tileWidth = firstTile?.outWidth ?? full.width;
   for (const plan of tilePlan) {
     const tile = await result.decodeTile(plan.index);
     const label = `tile ${plan.index + 1}/${tilePlan.length}`;
@@ -262,11 +286,28 @@ export async function checkCapture(result, expected) {
     }
     const patches = Math.ceil(tile.width / PATCH_PX) * Math.ceil(tile.height / PATCH_PX);
     if (patches > tier.maxPatches) problems.push(`${label}: ${patches} patches > ${tier.maxPatches}`);
+    if (tile.width !== tileWidth) {
+      problems.push(`${label}: width ${tile.width}; the other tiles are ${tileWidth} px wide`);
+    }
     if (tile.width === full.width && plan.srcY + tile.height <= full.height) {
       const bad = firstTileMismatch(full, tile, plan.srcY);
       if (bad) problems.push(`${label}: row ${bad.row} (image row ${plan.srcY + bad.row}): ${bad.why}`);
-    } else if (tile.width !== full.width) {
-      problems.push(`${label}: width ${tile.width} differs from the full image width ${full.width} (no scaling expected here)`);
+    } else if (compactAllowed && Math.abs(tile.width - compactWidth) <= 1) {
+      // Compact detail: the rows of the tile, scaled to 1 image px per CSS px. The renderer filters
+      // the pixels, so the tile is compared with a box reduction of its rows, with a tolerance: a
+      // shifted, blank or wrong tile is far above it, the filter at the 8 px band edges far below.
+      const diff = meanAbsDifference(tile, reduceRows(full, plan.srcY, plan.srcHeight, tile.width, tile.height));
+      if (diff > MAX_SCALED_TILE_DIFF) {
+        problems.push(
+          `${label}: differs from rows ${plan.srcY}-${plan.srcY + plan.srcHeight} of the full image, scaled ` +
+            `(mean difference ${diff.toFixed(1)} > ${MAX_SCALED_TILE_DIFF})`,
+        );
+      }
+    } else {
+      problems.push(
+        `${label}: width ${tile.width}; expected ${full.width} (device px)` +
+          (compactAllowed ? ` or ${compactWidth} (compact: 1 image px per CSS px)` : ' (no scaling expected here)'),
+      );
     }
   }
 

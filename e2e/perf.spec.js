@@ -442,11 +442,10 @@ ${note}
       message: 'the offscreen document did not close after it held nothing',
     });
 
-    // What the user sees: the shelf has nothing to insert any more.
+    // What the user sees: the shelf has nothing to paste any more.
     await page.bringToFront();
     await startShelf(page);
-    // Version 2 says "paste" (the worker's text); version 1 said "insert".
-    await waitForText(page, /^Nothing to (insert|paste) yet\. Press Alt\+Shift\+S to spool a page\.$/);
+    await waitForText(page, /^Nothing to paste yet\. Press Alt\+Shift\+S to spool a page\.$/);
     await dismissToast(page);
   },
 );
