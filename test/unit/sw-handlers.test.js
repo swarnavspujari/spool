@@ -9,7 +9,6 @@ import { createHandlers, dropTabSessions } from '../../src/sw/handlers.js';
 import {
   closeIfIdle,
   ensureAndSend,
-  ensureOffscreen,
   offscreenExists,
   sendToOffscreen,
 } from '../../src/sw/offscreen-client.js';
@@ -1549,7 +1548,15 @@ describe('offscreen client', () => {
     });
   });
 
-  describe('ensureOffscreen', () => {
+  describe('ensureAndSend: the document', () => {
+    it('is the one way to make the document (no ensureOffscreen that nothing calls)', async () => {
+      const client = await import('../../src/sw/offscreen-client.js');
+      assert.equal('ensureOffscreen' in client, false);
+    });
+
+    /** Creates the document when needed (and sends a ping, which the fake answers). */
+    const ensureOffscreen = () => ensureAndSend(MSG.OFF_PING).then(() => undefined);
+
     it('creates the document with the documented parameters', async () => {
       await ensureOffscreen();
       assert.deepEqual(fake.argsOf('offscreen.createDocument'), [

@@ -13,7 +13,6 @@ import { describe, it } from 'node:test';
 import {
   allowFolder,
   chooseFolder,
-  permissionOf,
   useDownloads,
 } from '../../src/options/save-actions.js';
 import { SETUP_PICKER_OPTIONS, chooseScreenshotsFolder } from '../../src/ui/folder-store.js';
@@ -285,9 +284,8 @@ describe('useDownloads', () => {
     assert.doesNotMatch(source, /first-save|silenceSaveQuestion|Reconnects/);
   });
 
-  it('permissionOf: no folder means nothing to ask', async () => {
-    assert.equal(await permissionOf(null, async () => 'granted'), 'prompt');
-    const t = { handle: fakeDir('Pictures'), subPath: [] };
-    assert.equal(await permissionOf(t, async () => 'denied'), 'denied');
+  it('has no export that nothing calls (permissionOf: the page reads folderState)', async () => {
+    const actions = await import('../../src/options/save-actions.js');
+    assert.equal('permissionOf' in actions, false);
   });
 });

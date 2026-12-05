@@ -16,14 +16,12 @@ import {
   chooseScreenshotsFolder,
   clearSaveFolder,
   ensureSubPath,
-  folderPermission,
   pickSaveFolder,
   requestFolderAccess,
   setSaveFolder,
 } from '../ui/folder-store.js';
 
 /** @typedef {import('../ui/folder-store.js').SaveTarget} SaveTarget */
-/** @typedef {import('../ui/folder-store.js').FolderPermission} FolderPermission */
 
 /**
  * @typedef {{ status: 'saved', handle: FileSystemDirectoryHandle, subPath: string[] }
@@ -113,12 +111,3 @@ export async function useDownloads(deps = {}) {
   await (deps.clear ?? clearSaveFolder)();
 }
 
-/**
- * The permission of a stored target, for the page. A missing target is `prompt`: nothing to ask.
- * @param {SaveTarget | null} target
- * @param {(handle: FileSystemDirectoryHandle) => Promise<FolderPermission>} [read]
- * @returns {Promise<FolderPermission>}
- */
-export async function permissionOf(target, read = folderPermission) {
-  return target === null ? 'prompt' : read(target.handle);
-}

@@ -19,9 +19,6 @@
  * @property {string} reason   The reason of the last failure ('' when the state is not 'failed').
  */
 
-/** The default keys of the two commands, as the texts below write them. */
-export const DEFAULT_KEYS = Object.freeze({ start: 'Alt+Shift+S', insert: 'Alt+Shift+V' });
-
 /**
  * The keys of the two commands as the browser has them now, in one piece ("Alt+Shift+S", or
  * "⌃⇧S" on a Mac). An empty string: the command has no key.

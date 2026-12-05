@@ -20,7 +20,8 @@ import {
   startSave,
   windowSubtitle,
 } from '../../src/result/save-plan.js';
-import { DEFAULT_KEYS } from '../../src/result/tray-model.js';
+/** The default keys of the two commands (the page reads the real ones from the browser). */
+const DEFAULT_KEYS = Object.freeze({ start: 'Alt+Shift+S', insert: 'Alt+Shift+V' });
 
 /** @typedef {import('../../src/result/save-plan.js').SaveDeps} SaveDeps */
 

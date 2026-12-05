@@ -9,7 +9,6 @@ import { describe, it } from 'node:test';
 
 import {
   CANCELLED,
-  DEFAULT_KEYS,
   RETURN_GUARD_MS,
   chipName,
   copyFailureReason,
@@ -26,7 +25,17 @@ import {
   returnCopyTarget,
 } from '../../src/result/tray-model.js';
 
+/** The default keys of the two commands (the page reads the real ones from the browser). */
+const DEFAULT_KEYS = Object.freeze({ start: 'Alt+Shift+S', insert: 'Alt+Shift+V' });
+
 /** @typedef {import('../../src/result/tray-model.js').QueueEvent} QueueEvent */
+
+describe('tray-model: no export that nothing calls', () => {
+  it('has no DEFAULT_KEYS: the page reads the keys from the browser', async () => {
+    const model = await import('../../src/result/tray-model.js');
+    assert.equal('DEFAULT_KEYS' in model, false);
+  });
+});
 /** @typedef {import('../../src/result/tray-model.js').CopyTarget} CopyTarget */
 /** @typedef {import('../../src/result/tray-model.js').Tray} Tray */
 
