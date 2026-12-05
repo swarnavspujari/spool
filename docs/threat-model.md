@@ -180,16 +180,22 @@ or to get the clipboard without any press. The card guards against this:
     see a CSS `zoom`: the host inherits the zoom of `<html>`, and `all: initial` cannot undo it. A
     page that set `html { zoom: 0.1 }` and undid it for its own body shrank the card to 36 px, and v2
     still said "visible". The card checks its effective zoom (`currentCSSZoom` is 1; the browser's
-    own page zoom is not part of it), that the box of its host is the window, and that the card is
-    360 × 360 CSS px (or as large as a small window lets it be) inside the window, each within 1 px.
-    Anything else counts as covered. A `ResizeObserver` on the device pixels of the card (which the
+    own page zoom is not part of it), that the box of its host is the window less its scroll bars,
+    and that the card is 360 × 360 CSS px (or as large as a small window lets it be) inside what the
+    user can see, each within 1 px. The window and what is in sight are read from
+    `visualViewport`, which a page cannot make larger than the screen: a scroll bar that it styles
+    only takes room, and `documentElement.clientWidth`, which a quirks-mode page sets through the
+    width of `<html>`, is not used. Anything else counts as covered. A `ResizeObserver` on the device pixels of the card (which the
     browser reports before it paints) and a resize of the window start the 400 ms again when the size
     comes back, so a page cannot shrink the card while the user aims and restore it for the click.
 - **Every action that brings bytes into the page or writes the clipboard asks the guard first, in the
   same task:** a click on a number, **Copy full image**, each write after a paste, and the fetch of
   the next screenshot. When the guard is not ready, nothing is fetched and nothing is written, and the
-  card says "Something on this page covers Spool. Click again in a moment." **Open** and **Desktop
-  app** bring nothing into the page and need no guard.
+  card says "Something on this page covers Spool. Click again in a moment." When waiting cannot help
+  (a CSS zoom or a card that is not at its size: "This page changes the size of Spool, so it cannot
+  copy here. Use Open or Desktop app."; a window too small for the card: "The window is too small for
+  Spool to copy. Make it larger, or use Open or Desktop app."), it says that instead. **Open** and
+  **Desktop app** bring nothing into the page and need no guard.
 - The card puts itself back above what covers it, at most once a second.
 - **The card names both ends in every state:** "5 AI screenshots from github.com" and "Into
   chat.example.com". It reads the destination from `location.hostname`, which markup cannot replace.

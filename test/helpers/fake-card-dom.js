@@ -492,6 +492,8 @@ export function setupCards({
     window: win,
     innerWidth: 1000,
     innerHeight: 800,
+    /** The window less its scroll bars (none here), no pinch zoom. A test may replace it. */
+    visualViewport: { width: 1000, height: 800, offsetLeft: 0, offsetTop: 0, scale: 1 },
     devicePixelRatio: 2,
     document: Object.assign(doc, {
       documentElement,

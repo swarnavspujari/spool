@@ -1188,8 +1188,9 @@ The card of the last capture, in any tab ("shelf" is the name in the code only; 
   `IntersectionObserver` v2 (`trackVisibility: true`, `delay: 100`) on the card (not on a button: a disabled button is drawn at
   45% opacity, which counts as not visible), **and the size of the card** (`cardFits`): its `currentCSSZoom` is 1 (where the
   browser has it; it leaves out the browser's own page zoom), the box of the host (`.root`, fixed, `inset: 0`) is the window
-  less at most 24 px of scroll bars, and the card is 360 × 360 CSS px (or `min(360, window − 32)` in a small window, not below
-  160) and wholly inside the window, each within 1 CSS px (pixel snapping; a zoom that moves a 360 px edge by less than 1 px
+  less its scroll bars (`visualViewport` width and height times its `scale`), and the card is 360 × 360 CSS px (or
+  `min(360, window − 32)` in a small window, not below 160) and wholly inside the host and the visual viewport (what is in
+  sight), each within 1 CSS px (pixel snapping; a zoom that moves a 360 px edge by less than 1 px
   changes nothing a user sees). Ready only 400 ms after both became true. The size is checked in the task of every question,
   and also on a `ResizeObserver` of the card's `device-pixel-content-box` (a zoom changes it, and the browser reports it before
   it paints), a `resize` of the window and each answer of the IntersectionObserver: a card that comes back to its size waits
@@ -1197,7 +1198,9 @@ The card of the last capture, in any tab ("shelf" is the name in the code only; 
   **Every** action that brings bytes into the page or writes the clipboard asks `guard.ready()` in the same task first: a click
   on a chip, Copy full image, each write after a paste, the fetch ahead. Not ready: no `page/shelf-get`, no write, and the status says
   "Something on this page covers Spool. Click again in a moment." (the line goes when the card is ready again); a write after a
-  paste pauses instead. **Open** and **Desktop app** bring nothing into the page and need no guard. The card names both ends
+  paste pauses instead. When the check of the size failed for a reason that waiting does not clear (`guard.lasting()`), a click
+  gets "This page changes the size of Spool, so it cannot copy here. Use Open or Desktop app." (a CSS zoom, a card not at its
+  size) or "The window is too small for Spool to copy. Make it larger, or use Open or Desktop app." instead. **Open** and **Desktop app** bring nothing into the page and need no guard. The card names both ends
   instead of asking twice: a second prompt would show every time and turn into a reflex.
 - **Nothing before the user's action.** The card offers pixels of another site to the page it is in, so nothing goes on the
   clipboard and no screenshot comes into the page until one trusted action on the card itself: a click on a number, or Enter or

@@ -34,7 +34,8 @@
  *    window, and 400 ms after both. EVERYTHING that brings bytes into this page or writes the
  *    clipboard asks the guard first, in the same task: a click on a number, Copy full image, each
  *    write after a paste, the fetch ahead. Not ready: no fetch and no write. "Open" and "Desktop
- *    app" bring nothing into the page and need no guard.
+ *    app" bring nothing into the page and need no guard, so they are the way out when the page
+ *    keeps the card from its size (a zoom of its own) or the window is too small: the card says so.
  *  - The card has ONE size in every state (loading, nothing to paste, a capture of 2 or of 60
  *    screenshots, an expired capture). A page can find the outline of the card with hit tests, so
  *    an outline that followed the content would tell it whether a capture exists and how long it
@@ -105,14 +106,32 @@
    * that a user could see.
    */
   const FIT_TOLERANCE_PX = 1;
-  /**
-   * The most room that the browser's own scroll bars take from the window, in CSS px. A box of the
-   * host that is smaller than the window by more is not the window: the host was moved into an
-   * element of the page.
-   */
-  const SCROLLBAR_ROOM_PX = 24;
   /** A window so small that the card would be smaller than this does not get a usable card. */
   const MIN_CARD_PX = 160;
+
+  /**
+   * Reads a property through the getter of the prototype that defines it, as ui-kit.js does: an
+   * own property of the object, or a named element of the page, cannot stand in for it.
+   * @param {object | undefined} proto
+   * @param {string} name
+   * @returns {(self: any) => any}
+   */
+  function getterFrom(proto, name) {
+    const get = proto ? Object.getOwnPropertyDescriptor(proto, name)?.get : undefined;
+    return get ? (self) => get.call(self) : (self) => self[name];
+  }
+
+  // `visualViewport` is an own accessor of the window (a [Global] interface), else on its prototype.
+  const windowVisualViewport = getterFrom(
+    Object.getOwnPropertyDescriptor(globalThis, 'visualViewport')?.get ? globalThis : globalThis.Window?.prototype,
+    'visualViewport',
+  );
+  const VisualViewportProto = globalThis.VisualViewport?.prototype;
+  const viewportWidth = getterFrom(VisualViewportProto, 'width');
+  const viewportHeight = getterFrom(VisualViewportProto, 'height');
+  const viewportLeft = getterFrom(VisualViewportProto, 'offsetLeft');
+  const viewportTop = getterFrom(VisualViewportProto, 'offsetTop');
+  const viewportScale = getterFrom(VisualViewportProto, 'scale');
 
   const TEXT = Object.freeze({
     empty: 'Nothing to paste yet. Press Alt+Shift+S to spool a page.', // The keys: ui.withKeys.
@@ -124,6 +143,9 @@
     thenAdvance: 'Then each paste here loads the next one.',
     thenClick: 'Then paste it, and click the next number.',
     consent: 'Nothing is copied before you click.',
+    // The guard refuses for a reason that waiting does not clear (see `watchVisibility`).
+    resized: 'This page changes the size of Spool, so it cannot copy here. Use Open or Desktop app.',
+    tooSmall: 'The window is too small for Spool to copy. Make it larger, or use Open or Desktop app.',
   });
 
   // The card has one height for every state: see "ONE size" in the file comment.
@@ -289,51 +311,91 @@
   }
 
   /**
-   * True when the card is at its real size and wholly inside the window: what the user sees is
-   * the card as it was built. IntersectionObserver v2 does not see a CSS `zoom` of an ancestor:
-   * the host inherits it (`all: initial` cannot undo it), and a page can shrink the card to a few
-   * pixels (or blow it up past the edges of the window) while the browser still reports it as
-   * visible. So the card checks its own box:
+   * What the user can see of the page, in the coordinates of `getBoundingClientRect`: the visual
+   * viewport. Null when the browser does not say (then nothing fits).
+   *
+   * Why this source: the visual viewport is the part of the window that the browser draws the page
+   * into, less its scroll bars, in CSS px at the browser's page zoom. A page cannot make it larger
+   * than what is on screen: a scroll bar that the page styles (`::-webkit-scrollbar`,
+   * `scrollbar-width`, `scrollbar-gutter`) only takes room from it, pinch zoom only makes it
+   * smaller, and no box of the page (`<html>` included) is part of it. A CSS `zoom` on `<html>` is
+   * refused before this is read. Unlike `innerWidth` it leaves out the scroll bars, whatever their
+   * width at a low browser zoom (a 17 px scroll bar is 51 CSS px at 33 %). Unlike
+   * `documentElement.clientWidth` it does not depend on the page: in quirks mode (a page without a
+   * doctype) that is the width of `<html>`, which the page sets.
+   * @returns {{ left: number, top: number, right: number, bottom: number,
+   *   layoutWidth: number, layoutHeight: number } | null}  `layoutWidth` and `layoutHeight`: the
+   *   window less its scroll bars, without pinch zoom (the box that a fixed `inset: 0` host fills).
+   */
+  function visibleArea() {
+    const view = windowVisualViewport(globalThis);
+    if (!view || typeof view !== 'object') return null;
+    const width = Number(viewportWidth(view));
+    const height = Number(viewportHeight(view));
+    const left = Number(viewportLeft(view));
+    const top = Number(viewportTop(view));
+    const scale = Number(viewportScale(view));
+    if (![width, height, left, top, scale].every(Number.isFinite)) return null;
+    if (width <= 0 || height <= 0 || scale <= 0) return null;
+    return {
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      layoutWidth: width * scale,
+      layoutHeight: height * scale,
+    };
+  }
+
+  /**
+   * Whether the card is at its real size and wholly in sight: what the user sees is the card as it
+   * was built. IntersectionObserver v2 does not see a CSS `zoom` of an ancestor: the host inherits
+   * it (`all: initial` cannot undo it), and a page can shrink the card to a few pixels (or blow it
+   * up past the edges of the window) while the browser still reports it as visible. So the card
+   * checks its own box:
    *  - its effective CSS zoom (`currentCSSZoom`, without the browser's page zoom) is 1;
-   *  - the box of the host (fixed, `inset: 0`) is the window, less the browser's scroll bars:
+   *  - the box of the host (fixed, `inset: 0`) is the window less its scroll bars (`visibleArea`):
    *    the host was not moved into an element of the page;
    *  - the card is 360 × 360 CSS px, or as large as the window lets it be (`max-width` and
-   *    `max-height` of the card), and wholly inside the window.
-   * Anything else counts as covered.
+   *    `max-height` of the card), and wholly inside the host and inside what the user can see.
+   * The answer says why not, because some reasons do not go away by waiting:
+   *  - '' it fits;
+   *  - 'zoom' a CSS zoom, 'size' the card is not at the size it was built for (a transform, for
+   *    one), 'small' the window is too small for a usable card: these stay until the page or the
+   *    window changes;
+   *  - 'place' the host or the card is not where it belongs (the host moved into an element of the
+   *    page, the card moving in, a part of it out of sight). It counts as covered.
    * @param {Element} card
    * @param {Element} area  The box that fills the host (`.root`).
-   * @returns {boolean}
+   * @returns {'' | 'zoom' | 'size' | 'small' | 'place'}
    */
   function cardFits(card, area) {
     try {
       const zoom = /** @type {{ currentCSSZoom?: unknown }} */ (card).currentCSSZoom;
-      if (typeof zoom === 'number' && Math.abs(zoom - 1) > 1e-6) return false;
-      const width = Number(globalThis.innerWidth);
-      const height = Number(globalThis.innerHeight);
+      if (typeof zoom === 'number' && Math.abs(zoom - 1) > 1e-6) return 'zoom';
+      const view = visibleArea();
+      if (!view) return 'place';
       const box = area.getBoundingClientRect();
       const tol = FIT_TOLERANCE_PX;
       const isWindow =
         Math.abs(box.left) <= tol &&
         Math.abs(box.top) <= tol &&
-        box.right <= width + tol &&
-        box.bottom <= height + tol &&
-        box.right >= width - SCROLLBAR_ROOM_PX &&
-        box.bottom >= height - SCROLLBAR_ROOM_PX;
-      if (!isWindow) return false;
+        Math.abs(box.right - view.layoutWidth) <= tol &&
+        Math.abs(box.bottom - view.layoutHeight) <= tol;
+      if (!isWindow) return 'place';
       const wantWidth = Math.min(CARD_PX, box.width - 2 * CARD_MARGIN_PX);
       const wantHeight = Math.min(CARD_PX, box.height - 2 * CARD_MARGIN_PX);
-      if (wantWidth < MIN_CARD_PX || wantHeight < MIN_CARD_PX) return false;
+      if (wantWidth < MIN_CARD_PX || wantHeight < MIN_CARD_PX) return 'small';
       const r = card.getBoundingClientRect();
-      return (
-        Math.abs(r.width - wantWidth) <= tol &&
-        Math.abs(r.height - wantHeight) <= tol &&
-        r.left >= box.left - tol &&
-        r.top >= box.top - tol &&
-        r.right <= box.right + tol &&
-        r.bottom <= box.bottom + tol
-      );
+      if (Math.abs(r.width - wantWidth) > tol || Math.abs(r.height - wantHeight) > tol) return 'size';
+      const inside =
+        r.left >= Math.max(box.left, view.left) - tol &&
+        r.top >= Math.max(box.top, view.top) - tol &&
+        r.right <= Math.min(box.right, view.right) + tol &&
+        r.bottom <= Math.min(box.bottom, view.bottom) + tol;
+      return inside ? '' : 'place';
     } catch {
-      return false;
+      return 'place';
     }
   }
 
@@ -367,8 +429,10 @@
     let observer = null;
     /** @type {ResizeObserver | null} */
     let sizes = null;
+    /** Why the card did not fit when it was last checked ('' : it fitted). */
+    let misfit = cardFits(element, area);
     /** The card was at its real size when it was last checked. */
-    let fit = cardFits(element, area);
+    let fit = misfit === '';
     /** @param {Event} event */
     const onResize = (event) => {
       if (event.isTrusted === true) checkFit();
@@ -394,7 +458,8 @@
      */
     function checkFit() {
       if (stopped) return false;
-      const now = cardFits(element, area);
+      misfit = cardFits(element, area);
+      const now = misfit === '';
       if (now !== fit) {
         fit = now;
         if (now) restart();
@@ -483,6 +548,17 @@
       /** True when the browser says that something covers the card, or it is not at its size. */
       covered() {
         return !visible || !fit;
+      },
+      /**
+       * Why the card cannot take a click until the page or the window changes, as of the last
+       * check: 'resized' (a CSS zoom, or the card is not at its size) or 'small' (the window).
+       * Empty when waiting may be enough (a cover, the 400 ms, the card out of place).
+       * @returns {'' | 'resized' | 'small'}
+       */
+      lasting() {
+        if (stopped) return '';
+        if (misfit === 'zoom' || misfit === 'size') return 'resized';
+        return misfit === 'small' ? 'small' : '';
       },
       stop() {
         stopped = true;
@@ -762,7 +838,10 @@
       /** @param {TrayStatus} s */
       function onStatus(s) {
         coveredShown = s.kind === 'covered';
-        say(s.text, s.level, s.hint ?? '');
+        // "Click again in a moment" would not be true when waiting cannot help: say what can.
+        const lasting = coveredShown ? watch.lasting() : '';
+        const text = lasting === 'resized' ? TEXT.resized : lasting === 'small' ? TEXT.tooSmall : s.text;
+        say(text, s.level, s.hint ?? '');
         // The page blocks the clipboard: the capture page is the way, so Open stands out.
         openButton.className = s.kind === 'blocked' ? 'btn primary' : 'btn';
         if (s.kind === 'clear') return;

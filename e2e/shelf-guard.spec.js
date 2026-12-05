@@ -10,6 +10,11 @@
  *  - S1: a page that registers the custom properties of the card (`CSS.registerProperty` with a
  *    syntax that our values do not match) cannot turn the card transparent: the card has none.
  *  - The browser's own page zoom (Ctrl and +) is not a CSS zoom: the card works at 125 % and 80 %.
+ *  - The scroll bars: a scroll bar keeps its device pixels, so at 50 % and 33 % it is wider than any
+ *    fixed allowance in CSS px. The card measures the room (the visual viewport) and works there,
+ *    and beside a 300 px scroll bar that the page styles. A quirks-mode page that takes the host out
+ *    of the top layer into a `<html>` wider than the window (so `documentElement.clientWidth` says
+ *    the window is that wide) gets no click on the card that sticks out of the window.
  *  - S2: a page that may read the clipboard (the user granted it `clipboard-read`) and polls it
  *    gets nothing from a card that the user only opened. Only the click on a number shares a
  *    screenshot with it, which is the residual risk that docs/threat-model.md describes.
@@ -29,6 +34,8 @@ import { decodePng } from '../test/helpers/png-decode.js';
 /** @typedef {import('@playwright/test').BrowserContext} BrowserContext */
 
 const COVERED = 'Something on this page covers Spool. Click again in a moment.';
+/** What a click gets on a card that the page keeps from its size: waiting would not help. */
+const RESIZED = 'This page changes the size of Spool, so it cannot copy here. Use Open or Desktop app.';
 const PASTE_KEY = process.platform === 'darwin' ? '⌘V' : 'Ctrl+V';
 const PASTE_PRESS = process.platform === 'darwin' ? 'Meta+V' : 'Control+V';
 /** @param {number} n */
@@ -145,9 +152,9 @@ for (const [name, css] of [
     await tab.waitForTimeout(1500);
     expect(await statusTexts(tab), 'the card does not ask for a click').not.toContain('Click 1 to start.');
 
-    // The page asks the user to click where number 1 is.
+    // The page asks the user to click where number 1 is. The card says that waiting will not help.
     await pressCardButton(tab, 'Copy screenshot 1');
-    await waitForText(tab, COVERED);
+    await waitForText(tab, RESIZED);
     await tab.waitForTimeout(800);
     expect(await servedToCards(context), 'no screenshot came into the page, nothing was written').toEqual({
       get: 0,
@@ -326,4 +333,128 @@ test('shelf guard: Tab reaches number 1, Enter copies it, and the focus goes bac
   const image = decodePng(base64ToBytes(pasted.base64[0]));
   expect(describeImageDifference(image, await result.decodeTile(0)), 'the paste is screenshot 1').toBe('');
   await waitForText(tab, onClipboard(2));
+});
+
+test.describe('shelf guard: the room of the scroll bars', () => {
+  test.use({ showScrollbars: true });
+
+  /** A page taller than the window: it has a vertical scroll bar. @param {Page} tab */
+  const tall = (tab) => tab.addStyleTag({ content: 'body::after { content: ""; display: block; height: 3000px; }' });
+
+  /** @param {Page} tab */
+  const metrics = (tab) =>
+    tab.evaluate(() => ({
+      inner: innerWidth,
+      client: document.documentElement.clientWidth,
+      view: Number(visualViewport?.width),
+    }));
+
+  test('shelf guard: a page with a scroll bar at a browser zoom of 50 % and 33 %: the card becomes ready and copies', async ({
+    page,
+    context,
+    server,
+  }) => {
+    await makeLongCapture(page, server);
+    const sw = await findServiceWorker(context);
+    for (const zoom of [0.5, 0.33]) {
+      const tab = await context.newPage();
+      await tab.goto(server.url('/shelf-editor.html'));
+      await tab.bringToFront();
+      await tall(tab);
+      await sw.evaluate(async (factor) => {
+        const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        await chrome.tabs.setZoom(/** @type {number} */ (active?.id), factor);
+      }, zoom);
+      await pollUntil(async () => Math.abs((await tab.evaluate(() => devicePixelRatio)) - zoom) < 0.01, {
+        timeoutMs: 5000,
+        message: `the page zoom did not become ${zoom}`,
+      });
+      const m = await metrics(tab);
+      // The case of the finding: the scroll bar takes more than 24 CSS px.
+      expect(m.inner - m.client, `the scroll bar at ${zoom} (${JSON.stringify(m)})`).toBeGreaterThan(24);
+      await tab.click('#editor');
+      await startShelf(tab);
+      await shownScreenshots(tab);
+      await waitForText(tab, 'Click 1 to start.');
+      await pressCardButton(tab, 'Copy screenshot 1');
+      await waitForText(tab, onClipboard(1));
+      await tab.close();
+    }
+  });
+
+  test('shelf guard: a 300 px scroll bar that the page styles leaves the card wholly in sight: it works', async ({
+    page,
+    context,
+    server,
+  }) => {
+    await makeLongCapture(page, server);
+    const tab = await openCard(context, server, async (t) => {
+      await tall(t);
+      await t.addStyleTag({ content: '::-webkit-scrollbar { width: 300px; background: #c00; }' });
+    });
+    const m = await metrics(tab);
+    expect(m.inner - m.client, `the page's scroll bar (${JSON.stringify(m)})`).toBeGreaterThanOrEqual(299);
+    await waitForText(tab, 'Click 1 to start.');
+    await pressCardButton(tab, 'Copy screenshot 1');
+    await waitForText(tab, onClipboard(1));
+  });
+
+  test('shelf guard: a quirks-mode page that widens <html> and keeps the host out of the top layer gets no click', async ({
+    page,
+    context,
+    server,
+  }) => {
+    await makeLongCapture(page, server);
+    const tab = await context.newPage();
+    await tab.goto(server.url('/shelf-editor.html'));
+    await tab.bringToFront();
+    // No doctype: quirks mode, where `documentElement.clientWidth` is the width of <html>, which
+    // the page sets. The transform makes <html> the box of a fixed element that is not in the top
+    // layer, so the host reaches far past the right edge of the window, and so does the card.
+    // `clientWidth` (1200 here) says that the window reaches at least as far, so a check against it
+    // would pass the host.
+    await tab.evaluate(() => {
+      document.open();
+      document.write(
+        '<html><head><style>html { transform: translateX(0); width: calc(100vw + 200px); height: 100vh; overflow: hidden; }' +
+          ' body { margin: 24px; }</style></head><body><div id="editor" contenteditable="true">x</div></body></html>',
+      );
+      document.close();
+      const loop = () => {
+        const host = document.querySelector('[popover]');
+        if (host instanceof HTMLElement && host.matches(':popover-open')) host.hidePopover();
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
+    await tab.click('#editor');
+    await startShelf(tab);
+    await shownScreenshots(tab);
+    await tab.waitForTimeout(1500);
+    const state = await tab.evaluate(() => {
+      const host = document.querySelector('[popover]');
+      return {
+        mode: document.compatMode,
+        inner: innerWidth,
+        client: document.documentElement.clientWidth,
+        hostRight: host ? host.getBoundingClientRect().right : 0,
+        open: host ? host.matches(':popover-open') : true,
+      };
+    });
+    // The page did what the attack needs: otherwise this test would prove nothing.
+    expect(state.mode, JSON.stringify(state)).toBe('BackCompat');
+    expect(state.open, JSON.stringify(state)).toBe(false);
+    // `clientWidth` says the window is as wide as <html>: it covers the host that sticks out.
+    expect(state.client, JSON.stringify(state)).toBeGreaterThanOrEqual(state.hostRight);
+    expect(state.hostRight, JSON.stringify(state)).toBeGreaterThan(state.inner + 100);
+
+    expect(await statusTexts(tab), 'the card does not ask for a click').not.toContain('Click 1 to start.');
+    await pressCardButton(tab, 'Copy screenshot 1');
+    await waitForText(tab, COVERED);
+    await tab.waitForTimeout(800);
+    expect(await servedToCards(context), 'no screenshot came into the page, nothing was written').toEqual({
+      get: 0,
+      fallback: 0,
+    });
+  });
 });

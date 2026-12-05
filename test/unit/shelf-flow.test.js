@@ -27,6 +27,9 @@ const TOKEN = '22222222-2222-4222-8222-222222222222';
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const PNG_BASE64 = 'iVBORw0KGgo=';
 const COVERED = 'Something on this page covers Spool. Click again in a moment.';
+/** What a click on a card that the page keeps from its size gets: waiting would not help. */
+const RESIZED = 'This page changes the size of Spool, so it cannot copy here. Use Open or Desktop app.';
+const TOO_SMALL = 'The window is too small for Spool to copy. Make it larger, or use Open or Desktop app.';
 
 /** @param {Record<string, unknown>} [more] */
 function config(more = {}) {
@@ -368,7 +371,7 @@ describe('shelf.js: the card must be at its real size and wholly in the window (
     await flush();
     assert.deepEqual(itemsAsked(t), [], 'no screenshot came into the page');
     assert.equal(t.clipboard.writes.length, 0);
-    assert.equal(card.status(), COVERED);
+    assert.equal(card.status(), RESIZED, 'not "in a moment": waiting does not undo the zoom');
   });
 
   it('the box alone is enough: a browser without `currentCSSZoom` is guarded too', async () => {
@@ -380,7 +383,7 @@ describe('shelf.js: the card must be at its real size and wholly in the window (
     card.chip(1).dispatch('click');
     await flush();
     assert.deepEqual(itemsAsked(t), []);
-    assert.equal(card.status(), COVERED);
+    assert.equal(card.status(), RESIZED);
   });
 
   it('a zoom alone is enough: a zoom that the box hides from a test still counts', async () => {
@@ -422,6 +425,7 @@ describe('shelf.js: the card must be at its real size and wholly in the window (
     card.chip(1).dispatch('click');
     await flush();
     assert.deepEqual(itemsAsked(t), []);
+    assert.equal(card.status(), COVERED, 'the keep-on-top puts it back: this one can pass by waiting');
   });
 
   it('a small window gives a smaller card, and it still works (browser zoom, a narrow window)', async () => {
@@ -429,6 +433,7 @@ describe('shelf.js: the card must be at its real size and wholly in the window (
     const card = await open(t, { ready: false });
     t.context['innerWidth'] = 380;
     t.context['innerHeight'] = 300;
+    t.context['visualViewport'] = { width: 380, height: 300, offsetLeft: 0, offsetTop: 0, scale: 1 };
     card.root.rect = { left: 0, top: 0, right: 380, bottom: 300, width: 380, height: 300 };
     card.surface.rect = { left: 16, top: 16, right: 364, bottom: 284, width: 348, height: 268 };
     observer(t).report({ isIntersecting: true, isVisible: true });
@@ -514,6 +519,152 @@ describe('shelf.js: the card must be at its real size and wholly in the window (
     card.button('Close (Esc)').dispatch('click');
     assert.equal(sizes.disconnected, true);
     assert.equal(t.win.listenerCount('resize'), 0);
+  });
+});
+
+describe('shelf.js: the room that the scroll bars take is measured, not assumed', () => {
+  /**
+   * Opens a card in a window of `inner` (innerWidth × innerHeight) whose visual viewport is
+   * `view`; the host and the card have the boxes that the browser gives them there.
+   * @param {{ inner: [number, number], view: Record<string, number>, root: [number, number],
+   *   card: { left: number, top: number, width: number, height: number } }} at
+   */
+  async function openIn({ inner, view, root, card: place }) {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    t.context['innerWidth'] = inner[0];
+    t.context['innerHeight'] = inner[1];
+    t.context['visualViewport'] = { offsetLeft: 0, offsetTop: 0, scale: 1, ...view };
+    card.root.rect = { left: 0, top: 0, right: root[0], bottom: root[1], width: root[0], height: root[1] };
+    card.surface.rect = {
+      ...place,
+      right: place.left + place.width,
+      bottom: place.top + place.height,
+    };
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    await flush();
+    return { t, card };
+  }
+
+  /** The card in its corner of a host box of `w` × `h`. @param {number} w @param {number} h */
+  const corner = (w, h) => ({ left: w - 16 - 360, top: h - 16 - 360, width: 360, height: 360 });
+
+  it('a scroll bar that is wider than 24 CSS px at a low browser zoom: the card works (50 % and 33 %)', async () => {
+    // A 15 px scroll bar is 30 CSS px at 50 %; a 17 px one is 51 CSS px at 33 %. Both directions.
+    for (const [inner, bar] of /** @type {[[number, number], number][]} */ ([
+      [[2000, 1600], 30],
+      [[3030, 2424], 51],
+    ])) {
+      const w = inner[0] - bar;
+      const h = inner[1] - bar;
+      const { t, card } = await openIn({ inner, view: { width: w, height: h }, root: [w, h], card: corner(w, h) });
+      assert.equal(card.status(), 'Click 1 to start.', `${inner[0]}: ready`);
+      card.chip(1).dispatch('click');
+      await flush();
+      assert.deepEqual(card.states(), ['clip', 'idle', 'idle', 'idle', 'idle'], `${inner[0]}: copied`);
+      assert.deepEqual(itemsAsked(t).slice(0, 1), [0]);
+    }
+  });
+
+  it('a very wide scroll bar that the page styles, with the card wholly beside it: the card works', async () => {
+    const { card } = await openIn({ inner: [1000, 800], view: { width: 700, height: 800 }, root: [700, 800], card: corner(700, 800) });
+    assert.equal(card.status(), 'Click 1 to start.');
+  });
+
+  it('a host that reaches under a wide scroll bar of the page takes no click: the card is partly hidden', async () => {
+    // The page styled a 300 px scroll bar and took the host out of the top layer into a box as wide
+    // as the whole window: the card would be under the scroll bar, which the page draws. The box is
+    // inside `innerWidth`, so a check against `innerWidth` alone would pass it.
+    const { t, card } = await openIn({ inner: [1000, 800], view: { width: 700, height: 800 }, root: [1000, 800], card: corner(1000, 800) });
+    assert.equal(card.status(), '');
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), []);
+    assert.equal(card.status(), COVERED);
+  });
+
+  it('a card that pinch zoom puts out of sight takes no click', async () => {
+    const { t, card } = await openIn({
+      inner: [1000, 800],
+      view: { width: 500, height: 400, scale: 2 },
+      root: [1000, 800],
+      card: corner(1000, 800),
+    });
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), []);
+  });
+
+  it('a browser that does not say what is in sight gets no click', async () => {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    t.context['visualViewport'] = null;
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), []);
+  });
+});
+
+describe('shelf.js: a refusal that waiting does not clear says what to do instead', () => {
+  it('a card blown up by the page: the words name Open and Desktop app, and both still work', async () => {
+    const t = setup({ replies: { [MSG.PAGE_SHELF_OPEN]: () => ({ ok: true }) } });
+    const card = await open(t, { ready: false });
+    card.surface.rect = { left: 248, top: 48, right: 968, bottom: 768, width: 720, height: 720 };
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.equal(card.status(), RESIZED);
+    assert.equal(card.statusLevel(), 'error');
+    card.button('Open').dispatch('click');
+    card.button('Desktop app').dispatch('click');
+    await flush();
+    await flush();
+    const opened = t.sent.filter((m) => m.type === MSG.PAGE_SHELF_OPEN).map((m) => m.view);
+    assert.deepEqual(opened.slice(0, 1), ['page'], 'Open is sent without the guard');
+    assert.deepEqual(itemsAsked(t), []);
+  });
+
+  it('a window too small for the card says so', async () => {
+    const t = setup();
+    const card = await open(t, { ready: false });
+    t.context['innerWidth'] = 180;
+    t.context['visualViewport'] = { width: 180, height: 800, offsetLeft: 0, offsetTop: 0, scale: 1 };
+    card.root.rect = { left: 0, top: 0, right: 180, bottom: 800, width: 180, height: 800 };
+    card.surface.rect = { left: 16, top: 424, right: 164, bottom: 784, width: 148, height: 360 };
+    observer(t).report({ isIntersecting: true, isVisible: true });
+    t.timers.advance(1000);
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.deepEqual(itemsAsked(t), []);
+    assert.equal(card.status(), TOO_SMALL);
+  });
+
+  it('the words go when the page lets go and the card is ready again', async () => {
+    const t = setup();
+    const card = await open(t);
+    /** @type {any} */ (card.surface).currentCSSZoom = 0.9;
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.equal(card.status(), RESIZED);
+    /** @type {any} */ (card.surface).currentCSSZoom = 1;
+    t.resizeObservers.at(-1)?.resize();
+    t.timers.advance(400);
+    assert.equal(card.status(), '');
+    card.chip(1).dispatch('click');
+    await flush();
+    assert.equal(card.chip(1).dataset['state'], 'clip');
+  });
+
+  it('a cover still gets "in a moment"', async () => {
+    const t = setup();
+    const card = await open(t);
+    observer(t).report({ isIntersecting: true, isVisible: false });
+    card.chip(1).dispatch('click');
+    assert.equal(card.status(), COVERED);
   });
 });
 

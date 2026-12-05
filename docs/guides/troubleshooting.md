@@ -175,6 +175,13 @@ screenshot.
 - **"Something on this page covers Spool. Click again in a moment."** A page element sits over the
   card, or the card has only just appeared. Spool ignores the click on purpose, because a page could
   use that to trick you. Wait a moment and click again.
+- **"This page changes the size of Spool, so it cannot copy here. Use Open or Desktop app."** The page
+  zooms or scales its own content, and the card with it. Spool takes a click only on a card at its real
+  size, so that a page cannot trick you with a shrunk or stretched card, and waiting does not change
+  that. Click **Open** and copy on the capture page, or **Desktop app** and copy from the small window.
+- **"The window is too small for Spool to copy. Make it larger, or use Open or Desktop app."** The
+  window, at its zoom, has no room for a usable card. Make the window larger or zoom out, or click
+  **Open** or **Desktop app**.
 - **"This page blocks copying. Open the capture page and copy there."** The page forbids the
   clipboard. Click **Open** on the card, or **Desktop app**, and copy there.
 - **"Screenshot 3 was not copied: ..."** The reason follows. Click the number again.
