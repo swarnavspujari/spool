@@ -17,9 +17,10 @@ Spool copies first. When you finish a capture, Spool:
 3. Writes no files. Press **Save** when you want files.
 
 For a long capture, paste screenshot 1, and Spool puts screenshot 2 on the clipboard after the
-paste. Press Ctrl+V once for each screenshot. This works in the tab you captured, and in any other
-browser tab after you press Alt+Shift+V. For a desktop app or a terminal, click **Desktop app** on
-the numbered row. It opens a small window with the same numbers.
+paste. Press Ctrl+V once for each screenshot. This works in the tab you captured. In any other
+browser tab, press Alt+Shift+V, click 1, then paste once for each screenshot. For a desktop app or
+a terminal, click **Desktop app** on the numbered row. It opens a small window with the same
+numbers.
 
 Spool needs Chrome 120 or later, or another Chromium browser such as Brave, Edge or Perplexity
 Comet. It has no account, no server and no network access.
@@ -67,8 +68,10 @@ The [install guide](docs/guides/install.md) has every click for Windows, Mac and
 3. Click **Copy** (or press Enter). Screenshot 1 is on your clipboard.
 4. Paste it into your chat with Ctrl+V. For a long capture, press Ctrl+V once more for each
    screenshot. Spool loads the next one after each paste.
-5. In another browser tab, press Alt+Shift+V first. It opens the same numbered row there. In a desktop
-   app or a terminal, click **Desktop app** on the row, and use the small window.
+5. In another browser tab, press Alt+Shift+V first. It opens the same numbered row there and copies
+   nothing until you click 1, so a page cannot receive a screenshot you did not choose. Then paste
+   once for each screenshot. In a desktop app or a terminal, click **Desktop app** on the row, and
+   use the small window.
 6. To keep files, press **Save**.
 
 The [usage guide](docs/guides/using-spool.md) covers scrolling up, floating bars, long captures and

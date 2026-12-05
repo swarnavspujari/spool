@@ -115,12 +115,14 @@ wake the worker on every load in every tab. A page that unloads makes the page a
   blocks `<style>` elements.
 - A page can still style what the host inherits. `:host { all: initial !important }` resets every
   property except `direction`, `unicode-bidi` and custom properties, and it cannot undo a CSS `zoom`
-  of an ancestor. The host of the toast and of the card also sets `zoom: 1`, `direction: ltr` and
-  `unicode-bidi: isolate`. Their stylesheets use no custom property at run time, because a page can
-  register a custom property for the whole document (`@property`) with a syntax that makes the card's
-  value invalid: in a test that turned the card transparent with black text while the browser still
-  reported it as visible. An inherited zoom is checked by the card guard. The probe of each of these is
-  in [browser-behavior.md](browser-behavior.md#hostile-page-styles).
+  of an ancestor. The host of the overlay, the toast and the card also sets `zoom: 1`,
+  `direction: ltr` and `unicode-bidi: isolate`. Their stylesheets use no custom property at run
+  time, because a page can register a custom property for the whole document (`@property`) with a
+  syntax that makes the card's value invalid: in a test that turned the card transparent with black
+  text while the browser still reported it as visible. For the overlay the risk is a page that
+  hides or distorts the capture controls, not a leak of data. An inherited zoom is checked by the
+  card guard. The probe of each of these is in
+  [browser-behavior.md](browser-behavior.md#hostile-page-styles).
 - During a capture, page scripts receive no image data. The service worker sends each frame to the
   offscreen document. The agent gets only numbers: counts, heights and a seam status.
 - After the finish, the page renderer of the captured tab receives the user's own capture bytes:

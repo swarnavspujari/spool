@@ -160,11 +160,14 @@ Turn on "Save every capture" in Settings. That is what 1.1.0 did.
 
 Press the "Paste the last capture" shortcut (**Alt+Shift+V**, or **Control+Shift+V** on a Mac) in any
 browser tab. A card shows the last capture and its numbers. Each number copies one AI screenshot.
+Nothing is on the clipboard until you click a number, so click **1**, then paste once for each
+screenshot.
 
 - **"Nothing to paste yet. Press Alt+Shift+S to spool a page."** You have no capture, or it is more
   than 60 minutes old. Make a new capture. A new capture also replaces the old one.
-- **"Click 1 to start."** The browser did not show the card as visible and focused, so Spool did not
-  copy screenshot 1 by itself. Click **1**.
+- **"Click 1 to start."** This is how the card opens. It copies nothing until you click a number, so
+  that a page cannot receive a screenshot without a deliberate action of yours. Click **1**, then
+  paste.
 - **"A newer capture exists. Press Alt+Shift+V again."** You captured again after you opened the
   card. Press the shortcut again.
 - **"This capture has expired here. Press Alt+Shift+V again."** The capture is older than 60 minutes,

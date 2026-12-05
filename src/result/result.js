@@ -1196,7 +1196,7 @@ async function loadKeys() {
 }
 
 /**
- * "In a chat tab: press Alt+Shift+V, then paste once per screenshot. In a desktop app or a
+ * "In a chat tab: press Alt+Shift+V, click 1, then paste once per screenshot. In a desktop app or a
  * terminal: use this page, or press Desktop app." The key is the one that the browser has for the
  * paste command. "Desktop app" is the button that opens the small window, named as on the cards.
  */
@@ -1209,7 +1209,7 @@ function showInsertHint() {
   ui.insertHint.replaceChildren(
     'In a chat tab: press ',
     ...keycaps(keys.insertParts),
-    `, then paste once per screenshot. ${desktop}`,
+    `, click 1, then paste once per screenshot. ${desktop}`,
   );
 }
 

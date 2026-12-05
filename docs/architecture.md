@@ -736,8 +736,8 @@ value stays. The mark is written in the same storage call as the values, and the
 the migration before it first reads the settings, so a stop part-way is finished at the next start.
 The Settings page saves only the values that changed in its form and follows the storage while it
 is open, so a switch turned on the capture page meanwhile is not undone. The Welcome page shows three steps (start with the key and choose
-the area, press the finish button, paste), then "For the rest, press Alt+Shift+V there and paste
-once per screenshot", a note that Ctrl+Shift+V pastes text only, and one quiet line that leads to
+the area, press the finish button, paste), then "For the rest, press Alt+Shift+V there, click 1, then
+paste once per screenshot", a note that Ctrl+Shift+V pastes text only, and one quiet line that leads to
 the folder setting in Settings. It asks for no folder, and says nothing that the browser has not
 confirmed. Spool has no save question, no counters and no teaching toast: the toast of a long
 capture always stays until the user closes it.
@@ -770,7 +770,7 @@ The **toast** (`toast.js`) is the tray in the captured tab. A short capture show
 "Copied", the size, **Save**, **Open** and a reminder to paste. It hides after 6 seconds, and hover,
 focus and a running request hold it. A long capture never hides by itself: the user pastes, comes
 back and clicks the next number. It shows what is on the clipboard, the route ("Paste it, then
-click 2 for the next one. In another tab: press Alt+Shift+V, then paste once per screenshot."), one
+click 2 for the next one. In another tab: press Alt+Shift+V, click 1, then paste once per screenshot."), one
 numbered button for each screenshot, **Save**, **Open**, **Desktop app** and the link **Copy full
 image**. **Show in folder** shows for a save in Downloads, because the browser cannot reveal a folder
 that the user picked. It reveals the file whose download ID the service worker kept in
@@ -794,9 +794,11 @@ injects the page scripts with `config.mode = 'shelf'`.
    the host name of the captured page, the thumbnail. It names both ends in every state: "5 AI
    screenshots from github.com · 4 min ago" and "Into chat.example.com". A page with no host name
    (a `blob:` or a local page) says "Into this page (no web address)".
-4. The first screenshot goes on the clipboard when the card opens, without a click, only when the
-   browser has confirmed that the card is visible and the document has the focus. Otherwise the card
-   says "Click 1 to start."
+4. The card puts nothing on the clipboard when it opens. It says "Click 1 to start." and number 1
+   stands out. The first screenshot comes only after the user's own action on the card (a click on
+   a number, or Enter or Space on a focused number), which is the consent to share this capture
+   with this page. A page could otherwise receive a screenshot from another site without a
+   deliberate action of the user.
 5. The numbers, **Copy full image**, **Open** and **Desktop app** work as on the toast, with
    `page/shelf-get`, `page/shelf-clipboard-fallback` and `page/shelf-open`. The card writes nothing
    into the page. There is no synthetic paste and no search for a message box. The user pastes with
@@ -804,8 +806,8 @@ injects the page scripts with `config.mode = 'shelf'`.
 
 One guard watches the card from the moment it opens (`IntersectionObserver` v2, 400 ms after it
 became visible and still). Every action that brings bytes into the page or writes the clipboard asks
-the guard first, in the same task: a click on a number, **Copy full image**, the first screenshot,
-each write after a paste, and the fetch ahead. When the card is new or something covers it, nothing
+the guard first, in the same task: a click on a number, **Copy full image**, each write after a
+paste, and the fetch ahead. When the card is new or something covers it, nothing
 is fetched and nothing is written, and the card says "Something on this page covers Spool. Click
 again in a moment." **Open** and **Desktop app** bring nothing into the page and need no guard. The
 card has one size in every state (loading, empty, a capture of 2 or of 60 screenshots, expired),

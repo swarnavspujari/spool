@@ -110,7 +110,7 @@ close it, because you come back to it for the next number. It shows:
 - a title that says what is on the clipboard, such as "Screenshot 1 of 12 is on your clipboard",
 - the count and the size, such as "12 AI screenshots · 1,152 × 60,000 px",
 - a block that says what to do next: "Paste it, then click 2 for the next one. In another tab: press
-  Alt+Shift+V, then paste once per screenshot.",
+  Alt+Shift+V, click 1, then paste once per screenshot.",
 - one numbered button for each screenshot,
 - **Save**, **Open** and **Desktop app**, the link **Copy full image**, and **Show in folder** when
   a save went to Downloads.
@@ -158,9 +158,11 @@ message. Then click 21, and go on.
 
 **In another browser tab.** Press **Alt+Shift+V** (**Control+Shift+V** on a Mac) in that tab. A
 card opens with the same numbers. It names where the pictures come from ("5 AI screenshots from
-github.com") and which page it is in ("Into chat.example.com"). Screenshot 1 goes on the clipboard
-by itself when the browser shows the card as visible, and says "Click 1 to start." when it does not.
-Press Ctrl+V in the message box. After each image paste, the next screenshot is on the clipboard.
+github.com") and which page it is in ("Into chat.example.com"). It opens with "Click 1 to start."
+and puts nothing on the clipboard until you click a number (or press Enter or Space on a focused
+one). That click is on purpose: without it, a page could receive a screenshot from another site
+without a deliberate action of yours. Click **1**, then press Ctrl+V in the message box. After each
+image paste, the next screenshot is on the clipboard.
 The card also has **Copy full image**, **Open** and **Desktop app**, and a switch "Load the next one
 after each paste". Esc closes it while the pointer is over it.
 

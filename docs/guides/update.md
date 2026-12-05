@@ -122,8 +122,8 @@ Spool 2.0 copies first. After you reload:
 - Finishing a capture writes no files any more. Press **Save** on the toast when you want files, or
   turn on "Save every capture" in Settings to get the 1.x behaviour back. It is off, also for an
   existing install.
-- "Insert N screenshots" is gone. Press Alt+Shift+V in a tab to open the numbered row, and press
-  Ctrl+V once for each screenshot.
+- "Insert N screenshots" is gone. Press Alt+Shift+V in a tab to open the numbered row, click 1,
+  and press Ctrl+V once for each screenshot.
 - The defaults for the overlap (160 px) and the maximum length (100,000 px) are new. A value that
   you chose yourself stays.
 

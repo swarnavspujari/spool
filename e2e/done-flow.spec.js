@@ -146,7 +146,7 @@ test('done-flow: a long capture puts screenshot 1 on the clipboard and shows a n
     'Shift',
     '+',
     'V',
-    ', then paste once per screenshot.',
+    ', click 1, then paste once per screenshot.',
   ]);
 
   // The numbered tray: screenshot 1 is on the clipboard, the others wait.

@@ -295,7 +295,7 @@ describe('toast.js: long capture, the tray', () => {
     const hint = findOne(toast.root, (e) => e.className === 'hint', 'hint');
     assert.equal(
       textOf(hint),
-      'Paste it, then click 2 for the next one. In another tab: press Alt+Shift+V, then paste once per screenshot.',
+      'Paste it, then click 2 for the next one. In another tab: press Alt+Shift+V, click 1, then paste once per screenshot.',
     );
     assert.deepEqual(findAll(hint, (e) => e.tagName === 'KBD').map(textOf), ['Alt', 'Shift', 'V']);
     assert.deepEqual(toast.chips().map(textOf), ['1', '2', '3', '4', '5']);

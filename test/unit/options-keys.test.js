@@ -32,7 +32,7 @@ describe('the keys that the welcome page names', () => {
     assert.ok(view.steps[0]?.startsWith('Press **⌃⇧S** '));
     assert.equal(
       view.rest,
-      `For the rest, press **${defaultShortcut('mac', 'insert')}** there and paste once per screenshot.`,
+      `For the rest, press **${defaultShortcut('mac', 'insert')}** there, click 1, then paste once per screenshot.`,
     );
     assert.ok(view.rest.includes('**⌃⇧V**'));
     assert.equal(view.note, 'Paste with ⌘V. ⌘⇧V pastes text only, so the image would vanish.');
@@ -62,7 +62,7 @@ describe('the keys that the welcome page names', () => {
     assert.equal(
       view.rest,
       'For the rest, set a key for Paste last capture in Settings. ' +
-        'Press it in your chat and paste once per screenshot.',
+        'Press it in your chat, click 1, then paste once per screenshot.',
     );
   });
 });

@@ -47,8 +47,8 @@ The store shows the manifest `description` (121 characters, limit 132):
 >    files.
 > 4. Paste with Ctrl+V (Cmd+V on a Mac). After each paste, Spool puts the next screenshot on the
 >    clipboard, so you press Ctrl+V once for each screenshot. To paste in another browser tab,
->    press Alt+Shift+V (Control+Shift+V on a Mac) there first. For a desktop app, click Desktop
->    app and use the small window.
+>    press Alt+Shift+V (Control+Shift+V on a Mac) there, click 1, then paste once for each
+>    screenshot. For a desktop app, click Desktop app and use the small window.
 > 5. Press Save when you want files.
 >
 > Private by design
@@ -115,7 +115,7 @@ code.**
 > Ctrl+V in any text field, and paste again for screenshot 2. Press Save on the card to write the
 > files to Downloads/Spool, or choose a folder first in the settings page (right-click the icon,
 > then Options). For a long capture, press Alt+Shift+V in another tab with a text field to open
-> the same numbers there. The extension has no host permissions, no content scripts and no network
+> the same numbers there, click 1, then paste. The extension has no host permissions, no content scripts and no network
 > access (Content Security Policy `connect-src 'none'`).
 
 ## Asset checklist

@@ -243,21 +243,21 @@ describe('the toast and the card show the real keys', () => {
   it('the toast hint names the key from the config', () => {
     assert.equal(
       toastText({ start: 'Ctrl+Shift+Y', insert: 'Ctrl+Shift+I' }),
-      'Paste it, then click 2 for the next one. In another tab: press Ctrl+Shift+I, then paste once per screenshot.',
+      'Paste it, then click 2 for the next one. In another tab: press Ctrl+Shift+I, click 1, then paste once per screenshot.',
     );
   });
 
   it('the toast hint keeps the manifest key when the config has no keys', () => {
     assert.equal(
       toastText(undefined),
-      'Paste it, then click 2 for the next one. In another tab: press Alt+Shift+V, then paste once per screenshot.',
+      'Paste it, then click 2 for the next one. In another tab: press Alt+Shift+V, click 1, then paste once per screenshot.',
     );
   });
 
   it('the toast hint names no key when the command has none', () => {
     const text = toastText({ start: 'Alt+Shift+S', insert: '' });
     assert.ok(!text.includes('Alt+Shift+V'));
-    assert.ok(text.includes('set a shortcut for Spool in your browser, then use it to paste the rest.'));
+    assert.ok(text.includes('set a shortcut for Spool in your browser, press it, click 1, then paste the rest.'));
   });
 
   /**

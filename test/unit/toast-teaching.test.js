@@ -85,7 +85,7 @@ describe('the long toast teaches the route into a chat', () => {
     const toast = show();
     assert.equal(
       toast.hint(),
-      'Paste it, then click 2 for the next one. In another tab: press Alt+Shift+V, then paste once per screenshot.',
+      'Paste it, then click 2 for the next one. In another tab: press Alt+Shift+V, click 1, then paste once per screenshot.',
     );
     const hint = findOne(toast.root, (e) => e.className === 'hint', 'hint');
     assert.equal(hint.tagName, 'P');
@@ -104,7 +104,7 @@ describe('the long toast teaches the route into a chat', () => {
     assert.deepEqual(toast.caps(), ['⌃', '⇧', 'V']);
     assert.equal(
       toast.hint(),
-      'Paste it, then click 2 for the next one. In another tab: press ⌃⇧V, then paste once per screenshot.',
+      'Paste it, then click 2 for the next one. In another tab: press ⌃⇧V, click 1, then paste once per screenshot.',
     );
   });
 
@@ -118,7 +118,7 @@ describe('the long toast teaches the route into a chat', () => {
     assert.equal(
       toast.hint(),
       'Paste it, then click 2 for the next one. In another tab: set a shortcut for Spool in your ' +
-        'browser, then use it to paste the rest.',
+        'browser, press it, click 1, then paste the rest.',
     );
     assert.deepEqual(toast.caps(), []);
   });

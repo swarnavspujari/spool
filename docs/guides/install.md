@@ -144,7 +144,7 @@ If you want files, you can choose a folder in Settings. Right-click the Spool ic
    numbers.
 5. Paste into your chat with **Ctrl+V** (Windows, Linux) or **Cmd+V** (Mac). For a long capture,
    press Ctrl+V again for the next screenshot. Spool loads it after each paste. To paste in another
-   browser tab, press **Alt+Shift+V** there first.
+   browser tab, press **Alt+Shift+V** there, click **1**, then paste once for each screenshot.
 6. To keep files, press **Save** on the card.
 
 Use Ctrl+V, not Ctrl+Shift+V. Ctrl+Shift+V pastes plain text, so an image pastes nothing.

@@ -15,7 +15,7 @@
  * other case the page gets Esc), or when a new capture starts.
  *   - "Screenshot 1 of N is on your clipboard", "N AI screenshots · 1,152 × 60,000 px".
  *   - A tinted block with the route: "Paste it, then click 2 for the next one. In another tab:
- *     press [Alt]+[Shift]+[V], then paste once per screenshot."
+ *     press [Alt]+[Shift]+[V], click 1, then paste once per screenshot."
  *   - One numbered button for each AI screenshot (`ui.createTray`): the state of each stays for
  *     the life of the card, one clipboard queue, the reason of a failure in the note, and
  *     paste-to-advance when the user pastes in this tab.
@@ -591,13 +591,13 @@
         say.replaceChildren(
           ui.text(`${here} In another tab: press `),
           keycaps(insertKeys),
-          ui.text(', then paste once per screenshot.'),
+          ui.text(', click 1, then paste once per screenshot.'),
         );
       } else {
         say.replaceChildren(
           ui.text(
-            `${here} In another tab: set a shortcut for Spool in your browser, then use it to ` +
-              'paste the rest.',
+            `${here} In another tab: set a shortcut for Spool in your browser, press it, click 1, ` +
+              'then paste the rest.',
           ),
         );
       }

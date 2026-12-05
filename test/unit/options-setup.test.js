@@ -57,7 +57,7 @@ describe('describeWelcome', () => {
     assert.ok(view.steps[1]?.startsWith(`Press **${copy}**.`));
     assert.equal(
       view.rest,
-      'For the rest, press **Alt+Shift+V** there and paste once per screenshot.',
+      'For the rest, press **Alt+Shift+V** there, click 1, then paste once per screenshot.',
     );
     // One quiet line about files, and it leads to Settings: the page has no folder button.
     assert.deepEqual(view.files, {

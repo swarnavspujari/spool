@@ -20,11 +20,21 @@ is a button you press.
   updated from 1.1.0. With it on and a folder chosen, Spool never falls back to Downloads: if the
   folder is not allowed right now, the toast says so, nothing is written, and **Save** finishes
   the job with one click.
-- **One Ctrl+V for each screenshot.** Press Alt+Shift+V (Control+Shift+V on a Mac) in any browser
-  tab to open the numbered row in that tab. After you paste an image there, Spool puts the next
-  screenshot on the clipboard, so you press Ctrl+V once for each screenshot. The toast in the tab
-  you captured works the same way. Most chats take 20 images in a message, and Spool stops after 20
-  until you send.
+- **One Ctrl+V for each screenshot.** In another browser tab, press Alt+Shift+V (Control+Shift+V
+  on a Mac) to open the numbered row in that tab, click **1**, then paste. After you paste an
+  image there, Spool puts the next screenshot on the clipboard, so you press Ctrl+V once for each
+  screenshot. The toast in the tab you captured works the same way, and screenshot 1 is already on
+  the clipboard there. Most chats take 20 images in a message, and Spool stops after 20 until you
+  send.
+- **The card in another tab waits for your click.** It opens with "Click 1 to start." and copies
+  nothing until you click a number (or press Enter or Space on a focused number). The card shows
+  a capture of another site, so this click is your consent to share it with the page you are in.
+  Without it, a page that may read the clipboard could receive a screenshot from another site
+  without a deliberate action of yours.
+- **The card ignores a click when it is covered, zoomed or off the screen.** If a page element
+  covers the card, the page zooms or shrinks it, or part of it is outside the window, Spool
+  copies nothing and says "Something on this page covers Spool. Click again in a moment." This
+  stops a page from drawing its own button over the card to collect your click.
 - **Desktop apps and terminals.** The toast and the Alt+Shift+V card have a **Desktop app**
   button. It opens the capture page as a small window. Press a digit key to copy that screenshot,
   or Space for the next one. When you come back to the window after pasting, it copies the next one
@@ -40,7 +50,8 @@ is a button you press.
   bands. **Auto** starts by itself when you choose the area, and it goes down and then up. Pressed
   again after you stopped it or switched tabs, it goes on where content is still missing. The
   default overlap is 160 px (it was 80) and the default maximum length is 100,000 px (it was
-  40,000). If 1.1.0 stored exactly the old defaults, Spool moves them to the new ones once.
+  40,000). If 1.1.0 stored exactly the old defaults (an overlap of 80 px, a maximum length of
+  40,000 px), Spool moves each one to the new default once. A value that you chose yourself stays.
 - **A quieter first run.** The Welcome tab no longer asks you to choose a folder. It shows three
   steps. A folder is a choice in Settings, and Settings says what it knows: ready, allowed only
   after you click, blocked or missing.
@@ -153,7 +164,11 @@ is a button you press.
   send, and nothing happens, because Spool has no external listener.
 - The card in another tab has no synthetic paste, no search for a message box and no cross-site
   paste surface. One guard watches the whole card: nothing is fetched or copied while the card is
-  new or covered. The card has one size in every state.
+  new, covered, zoomed or partly off the screen. The card has one size in every state.
+- The card copies nothing and fetches no screenshot before your click on a number.
+- The colours of the card and of the control bar are written into their style sheets, and both
+  hosts reset `direction` and `zoom`, so a page cannot change how they look by registering a CSS
+  property or by setting `direction` on an ancestor.
 - The card says where the pixels come from and where they go, also for pages with no host name.
 - "Copy screenshot 1 when you finish" is enforced by the page script. The service worker cannot
   see a click, so it does not enforce it. The threat model says so.

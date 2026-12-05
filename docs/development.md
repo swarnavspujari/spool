@@ -245,8 +245,8 @@ change to the list of forbidden keys needs its own review.
   Where a behaviour depends on them (the first write of the card, the copy on return), the specs say
   what they could not cover, and [browser-behavior.md](browser-behavior.md) lists the checks that a
   person does by hand.
-- A page script writes the clipboard in a trusted gesture. The exceptions are the first screenshot
-  of a visible card and the next one after a trusted image paste. Never read the clipboard, and never
+- A page script writes the clipboard in a trusted gesture. The exception is the next screenshot
+  after a trusted image paste, and only after the user clicked a number on that card. Never read the clipboard, and never
   make a `ClipboardEvent`, a `DragEvent` or a `DataTransfer` in `src/`: the policy check allows it in
   no file.
 - A save never goes to Downloads while a folder may be chosen. The save step reads the target with

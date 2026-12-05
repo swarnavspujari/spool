@@ -202,7 +202,7 @@ test('options: the welcome page teaches the two keys and does not ask for a fold
   if (start !== '') await expect(steps.nth(0)).toContainText(`Press ${start} and choose the area.`);
   if (insert !== '') {
     await expect(page.locator('#welcome-rest')).toHaveText(
-      `For the rest, press ${insert} there and paste once per screenshot.`,
+      `For the rest, press ${insert} there, click 1, then paste once per screenshot.`,
     );
   }
   // Nothing about folders, and no "You're set", except one quiet line that leads to Settings.

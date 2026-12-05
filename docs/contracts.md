@@ -954,7 +954,10 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
   custom property for the whole document (`@property`, `CSS.registerProperty`) with a syntax that makes a value of ours invalid
   (`--graphite` as a `<length>` turns a background transparent while IntersectionObserver v2 still reports it visible). The
   countdown bar of the toast gets its length as an inline `animation-duration`, not through a property. An inherited zoom is
-  checked by the card of the last capture itself (`shelf.js`, the guard).
+  checked by the card of the last capture itself (`shelf.js`, the guard). The selection overlay and its control bar
+  (`overlay.js`) have their own sheet and do the same: `resolveTokens` with its own `TOKENS`, and `zoom: 1`,
+  `direction: ltr` and `unicode-bidi: isolate` on the host (`direction` and `unicode-bidi` on `.root` as well), so a page
+  cannot hide or distort the controls with a registered property or an inherited `direction`.
 - `closeOnEscape(surface, close, persistent)`: one `keydown` listener on the window, in the capture phase. A card that hides by
   itself (`persistent` false: the short toast) takes every plain Esc, closes, and the page does not get the key. A card that
   **stays** (`persistent` true: the long toast, the card of the last capture) takes Esc **only while the pointer is over
@@ -1085,9 +1088,9 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
     tray: "Copying screenshot 3…", "Screenshot 3 of N is on your clipboard", "The full image is on your clipboard", the
     finished line of the tray ("All N screenshots pasted." / "All N screenshots copied."), "This capture is gone".
   - Caption: "N AI screenshots · 1,152 × 60,000 px" with the save state.
-  - A tinted block with the route: "Paste it, then click 2 for the next one. In another tab: press [Alt]+[Shift]+[V], then paste
-    once per screenshot." (the key is `config.keys.insert`, one keycap for each key, with a "+" between them except for the
-    glyphs of a Mac; with no key: "… In another tab: set a shortcut for Spool in your browser, then use it to paste the rest.").
+  - A tinted block with the route: "Paste it, then click 2 for the next one. In another tab: press [Alt]+[Shift]+[V], click 1,
+    then paste once per screenshot." (the key is `config.keys.insert`, one keycap for each key, with a "+" between them except for the
+    glyphs of a Mac; with no key: "… In another tab: set a shortcut for Spool in your browser, press it, click 1, then paste the rest.").
     The first sentence follows the tray: the next number, "Paste it." for the last one, "Click 1, paste it, then click the next
     number." when nothing is on the clipboard.
   - The chips: `ui.createTray` with `load` = `page/get-tile { sessionId, index }` (`page/get-clipboard` for `'full'`), `fallback`
@@ -1504,7 +1507,7 @@ people" layout).
   screenshot 1), unless the page was opened to save.
 - Full page in a tab: app bar, title, "Nov 6, 2026, 10:42 AM · 1,500 × 11,980 px", the switch
   **For AI** | **For people**, warnings, the tray and Save, the hint "In a chat tab: press
-  Alt+Shift+V, then paste once per screenshot. In a desktop app or a terminal: use this page, or
+  Alt+Shift+V, click 1, then paste once per screenshot. In a desktop app or a terminal: use this page, or
   press Desktop app." with the button **Desktop app** (it opens the small window; tooltip "A small
   window with the numbers, for apps outside the browser", the name and the tooltip of the toast and
   the card), then the grid (preview, "Screenshot 2 of 5 ·
@@ -1660,8 +1663,8 @@ browser has not confirmed.
 - Welcome page (`setup-ui.js`, the words in `describeWelcome`). It shows the flow and the two keys, and
   says nothing about folders. Heading "Welcome to Spool"; a numbered list: "1. Press Alt+Shift+S and choose
   the area. Spool scrolls it for you." "2. Press Copy. Screenshot 1 is on your clipboard." "3. Paste it in
-  your chat."; then "For the rest, press Alt+Shift+V there and paste once per screenshot."; a quiet note about
-  the paste key ("Paste with Ctrl+V. Ctrl+Shift+V pastes text only, so the image would vanish."); and one quiet
+  your chat."; then "For the rest, press Alt+Shift+V there, click 1, then paste once per screenshot."; a quiet
+  note about the paste key ("Paste with Ctrl+V. Ctrl+Shift+V pastes text only, so the image would vanish."); and one quiet
   line, "Want files as well? Choose a folder in Settings.", whose link opens `#save`. The keys are those of
   `chrome.commands.getAll()`, written for the system (a Mac gets glyphs); a command with no key says to click the
   toolbar button (start) or to set a key in Settings (paste). Step 2 names the finish button as the control
@@ -1700,7 +1703,7 @@ needs this section and every user of the message.
    it; Esc closes it). A capture of more AI screenshots: the **tray**, which never hides by itself. "Screenshot 1 of N is on
    your clipboard", one numbered button for each AI screenshot (a click calls `clipboard.write` with a promise of
    `page/get-tile`; the buttons keep their state; one clipboard queue), the hint "Paste it, then click 2 for the next one. In
-   another tab: press Alt+Shift+V, then paste once per screenshot." (a Mac: ⌃⇧V), **Save** (`page/save`), **Open**,
+   another tab: press Alt+Shift+V, click 1, then paste once per screenshot." (a Mac: ⌃⇧V), **Save** (`page/save`), **Open**,
    **Desktop app** (`page/open-window`) and the link **Copy full image** (`page/get-clipboard`). When the user pastes in the
    captured tab, the toast loads the next screenshot after each image paste (step 5). Nothing is saved unless the setting
    `autoSave` is on; a save that finish made and that did not work shows as a warning with **Save** as the main button.

@@ -161,8 +161,8 @@ In a fresh profile, with the zip build:
 - A capture of a long page puts screenshot 1 on the clipboard and writes no file. Ctrl+V (Cmd+V)
   pastes it. The toast stays, and each number copies its screenshot and keeps its state.
 - In a real chat site, logged in (claude.ai, chatgpt.com, gemini), with the composer focused and
-  unfocused, and after you start a new chat: press Alt+Shift+V, paste with Ctrl+V once for each
-  screenshot, and check that each paste loads the next one. Nobody has done this yet. Record what
+  unfocused, and after you start a new chat: press Alt+Shift+V, click 1, paste with Ctrl+V once
+  for each screenshot, and check that each paste loads the next one. Nobody has done this yet. Record what
   each site does.
 - **Desktop app.** Click **Desktop app**, press a digit key, switch to a desktop app and a
   terminal, and paste. Switch back and check that the next screenshot was copied.

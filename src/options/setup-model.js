@@ -68,8 +68,8 @@ export function describeWelcome({ platform, startKey, insertKey }) {
   const rest =
     insert === ''
       ? 'For the rest, set a key for Paste last capture in Settings. ' +
-        'Press it in your chat and paste once per screenshot.'
-      : `For the rest, press ${bold(insert)} there and paste once per screenshot.`;
+        'Press it in your chat, click 1, then paste once per screenshot.'
+      : `For the rest, press ${bold(insert)} there, click 1, then paste once per screenshot.`;
   return {
     heading: 'Welcome to Spool',
     steps: [
