@@ -260,7 +260,8 @@ test.describe('performance of a long capture', () => {
 
         // The title of a long capture shows when the copy is done, after the finalize.
         await waitForText(page, COPIED_TITLE, 300_000);
-        await waitForText(page, /\d+ AI screenshots ready · /, 30_000);
+        // Auto-save is on here: the caption names the place of the files.
+        await waitForText(page, /^\d+ AI screenshots · [\d,]+ × [\d,]+ px · Saved to Downloads › Spool$/, 30_000);
 
         const status = await offscreenStatus(context);
         const events = await workerEvents(context);
