@@ -205,7 +205,6 @@ describe('checkJs: runtime message listeners (result and options pages)', () => 
     'chrome.runtime?.onMessage.addListener(handler);',
     'chrome . runtime . onMessage . addListener(handler);',
     'chrome.runtime\n  .onMessage\n  .addListener(handler);',
-    'chrome.runtime.onMessageExternal.addListener(handler);',
     "chrome.runtime['onMessage'].addListener(handler);",
     'const { onMessage } = chrome.runtime;',
   ];
@@ -261,6 +260,108 @@ describe('checkJs: runtime message listeners (result and options pages)', () => 
   it('ignores a listener that appears only in a comment', () => {
     const code = '// chrome.runtime.onMessage.addListener(h)\n/* runtime.onMessage */';
     assert.deepEqual(checkJs('src/options/options.js', code), []);
+  });
+});
+
+describe('checkJs: external messages and the main world', () => {
+  const externalMessage =
+    'runtime.onMessageExternal and runtime.onConnectExternal are forbidden: no other ' +
+    'extension may send Spool messages';
+  const mainWorldMessage =
+    "world: 'MAIN' is forbidden: page scripts run in the isolated world, never in the page's own";
+
+  it('refuses runtime.onMessageExternal and onConnectExternal in src', () => {
+    const code = [
+      'chrome.runtime.onMessageExternal.addListener(handler);',
+      'chrome.runtime.onConnectExternal.addListener(handler);',
+      'browser.runtime?.onMessageExternal.addListener(handler);',
+      'chrome.runtime\n  .onConnectExternal\n  .addListener(handler);',
+      "chrome.runtime['onMessageExternal'].addListener(handler);",
+      'const { onMessageExternal } = chrome.runtime;',
+      'const { onConnectExternal: on } = chrome.runtime;',
+    ];
+    const folders = [
+      'src/sw/a.js',
+      'src/offscreen/a.js',
+      'src/page/a.js',
+      'src/ui/a.js',
+      'src/lib/a.js',
+      'src/result/a.js',
+      'src/options/a.js',
+      'src\\sw\\a.js',
+    ];
+    for (const file of folders) {
+      for (const line of code) {
+        const findings = checkJs(file, line);
+        assert.deepEqual(
+          findings.map((finding) => finding.message),
+          [externalMessage],
+          `${file}: ${line}`,
+        );
+      }
+    }
+    assert.equal(checkSourceFile('src/sw/a.mjs', `// @ts-check\n${code[0]}`).length, 1);
+  });
+
+  it('reports the line of an external listener and each one', () => {
+    const source = 'a();\nchrome.runtime.onMessageExternal.addListener(a);\nb();\nonConnectExternal();';
+    assert.deepEqual(linesOf(checkJs('src/sw/a.js', source)), [2, 4]);
+  });
+
+  it('allows names that only contain the external event names, and comments', () => {
+    const code = [
+      'chrome.runtime.onMessageExternalX = 1;',
+      'const myonMessageExternal = 1;',
+      'const onConnectExternalCount = 2;',
+      'chrome.runtime.onMessage.addListener(router);',
+      'chrome.runtime.onConnect.addListener(router);',
+      '// chrome.runtime.onMessageExternal.addListener(h)',
+      '/* onConnectExternal */',
+    ].join('\n');
+    assert.deepEqual(checkJs('src/sw/a.js', code), []);
+  });
+
+  it('refuses the main world in src', () => {
+    const code = [
+      "chrome.scripting.executeScript({ target, files, world: 'MAIN' });",
+      'chrome.scripting.executeScript({ target, files, world: "MAIN" });',
+      'chrome.scripting.executeScript({ target, files, world: `MAIN` });',
+      "chrome.scripting.executeScript({ target, files, world:'MAIN' });",
+      "chrome.scripting.executeScript({ target, files, world : 'MAIN' });",
+      'chrome.scripting.executeScript({ target, files, world:\n  "MAIN" });',
+      '{ "world": "MAIN" }',
+      "{ 'world': 'MAIN' }",
+      "const options = { world: 'MAIN', files };",
+    ];
+    for (const file of ['src/sw/a.js', 'src/page/a.js', 'src/lib/a.js', 'src/ui/a.js']) {
+      for (const line of code) {
+        assert.deepEqual(
+          checkJs(file, line).map((finding) => finding.message),
+          [mainWorldMessage],
+          `${file}: ${line}`,
+        );
+      }
+    }
+  });
+
+  it('allows the isolated world and words that only look like the main world', () => {
+    const code = [
+      "chrome.scripting.executeScript({ target, files, world: 'ISOLATED' });",
+      'chrome.scripting.executeScript({ target, files });',
+      "const mainWorld = 'MAIN';",
+      "const hello = { world: 'MAINTENANCE' };",
+      "const hello = { world: 'main' };",
+      "const hello = { myworld: 'MAIN' };",
+      "const world = 'MAIN';",
+      "// chrome.scripting.executeScript({ world: 'MAIN' })",
+      "/* world: 'MAIN' */",
+    ].join('\n');
+    assert.deepEqual(checkJs('src/sw/a.js', code), []);
+  });
+
+  it('reports the line of a main world option', () => {
+    const source = "a();\nb();\nrun({ world: 'MAIN' });\n";
+    assert.deepEqual(linesOf(checkJs('src/sw/a.js', source)), [3]);
   });
 });
 
