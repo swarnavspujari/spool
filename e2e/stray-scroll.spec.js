@@ -22,6 +22,11 @@ import {
 import { CHAT_HEADER_CSS, PANEL, chatForeignProblems, panelBox, panelClickPoint } from './scenarios.js';
 import { checkCapture, expectNoProblems } from './verify.js';
 
+// This spec steps by hand: Auto must not start by itself (the setting autoStart is on by default).
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
+
 /**
  * Moves the panel like a wheel notch that reached the page would: instantly, by `delta` CSS px.
  * @param {import('@playwright/test').Page} page

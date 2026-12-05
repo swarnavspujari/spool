@@ -124,17 +124,20 @@
   const DOWN_TIP = 'Scroll down (Space or Down arrow)';
   const UP_ARIA = 'Scroll up (Shift+Space)';
   const UP_TIP = 'Scroll up (Up arrow or Shift+Space)';
-  /** The finish button names what it does: it copies and saves, or only saves (copy is off). */
-  const DONE_TEXT_COPY = 'Copy & save';
-  const DONE_TEXT_SAVE = 'Save';
-  const DONE_ARIA_COPY = 'Copy and save (Enter)';
-  const DONE_ARIA_SAVE = 'Save (Enter)';
-  /** Shown on the finish button from the press until the toast takes over (or the finish fails). */
-  const DONE_TEXT_BUSY = 'Finishing…';
-  const DONE_ARIA_BUSY = 'Finishing';
+  /**
+   * The finish button names what it does, from the settings `copyOnDone` and `autoSave`: its
+   * label, its accessible name, and the label and the name while it works (from the press until
+   * the toast takes over, or the finish fails). Copy only is the default.
+   */
+  const DONE_LABELS = Object.freeze({
+    copySave: { text: 'Copy & save', aria: 'Copy and save (Enter)', busy: 'Saving and copying…', busyAria: 'Saving and copying' },
+    copy: { text: 'Copy', aria: 'Copy (Enter)', busy: 'Copying…', busyAria: 'Copying' },
+    save: { text: 'Save', aria: 'Save (Enter)', busy: 'Saving…', busyAria: 'Saving' },
+    finish: { text: 'Finish', aria: 'Finish (Enter)', busy: 'Finishing…', busyAria: 'Finishing' },
+  });
   const AUTO_ARIA_OFF = 'Auto scroll (A)';
   const AUTO_ARIA_ON = 'Stop auto (A)';
-  const AUTO_TIP_OFF = 'Scroll down automatically (A)';
+  const AUTO_TIP_OFF = 'Scroll through the panel automatically (A)';
   const AUTO_TIP_ON = 'Stop auto scroll (A or Space)';
   /** The HUD buttons, left to right. @type {OverlayCommand[]} */
   const HUD_ORDER = ['down', 'up', 'auto', 'done', 'cancel'];
@@ -719,13 +722,25 @@ button:disabled { opacity: 0.45; cursor: default; }
    *   onRegion(rect: Rect): void,
    *   onCommand(cmd: OverlayCommand): void,
    *   copyOnDone?: boolean,
-   * }} opts  `copyOnDone`: false when the setting is off, so the finish button says "Save"
-   *   (default: true, "Copy & save").
+   *   autoSave?: boolean,
+   * }} opts  `copyOnDone` (default true) and `autoSave` (default false) are the settings of the
+   *   same names. The finish button says "Copy & save" (both), "Copy" (copy only, the default),
+   *   "Save" (save only) or "Finish" (neither).
    * @returns {OverlayHandle}
    */
-  function createOverlay({ onRegion, onCommand, copyOnDone = true }) {
-    const DONE_TEXT = copyOnDone ? DONE_TEXT_COPY : DONE_TEXT_SAVE;
-    const DONE_ARIA = copyOnDone ? DONE_ARIA_COPY : DONE_ARIA_SAVE;
+  function createOverlay({ onRegion, onCommand, copyOnDone = true, autoSave = false }) {
+    const label =
+      copyOnDone && autoSave
+        ? DONE_LABELS.copySave
+        : copyOnDone
+          ? DONE_LABELS.copy
+          : autoSave
+            ? DONE_LABELS.save
+            : DONE_LABELS.finish;
+    const DONE_TEXT = label.text;
+    const DONE_ARIA = label.aria;
+    const DONE_TEXT_BUSY = label.busy;
+    const DONE_ARIA_BUSY = label.busyAria;
     // An orphan from an earlier injection (the extension was reloaded while a capture was up) is
     // found by the set of hosts that the namespace keeps, not by an attribute of the host.
     const hosts = (ns.overlayHosts ??= new Set());

@@ -48,14 +48,25 @@ export interface StyleJar {
   readonly size: number;
 }
 
-/** Why an element stays at the same place on screen while the page scrolls. */
-export type PinnedKind = 'fixed' | 'sticky';
+/**
+ * What is painted over the capture area and is not scrolled content:
+ * - 'overlay': outside the scroll target (and not an ancestor of it), whatever its position;
+ * - 'fixed': a fixed element inside the scroll target;
+ * - 'sticky': a sticky element inside the scroll target that sticks (a block inset is not auto).
+ */
+export type PinnedKind = 'fixed' | 'sticky' | 'overlay';
 export type PinnedElement = { el: Element; kind: PinnedKind };
 
 export interface OverlayScanner {
-  /** Fixed and sticky elements that cover part of `rect` (viewport coordinates), now. */
+  /** What covers part of `rect` (viewport coordinates) now, with its kind. */
   collect(rect: Rect): PinnedElement[];
 }
+
+/** An element of the content and the top of its box (viewport, CSS px) when it was picked. */
+export type Anchor = { el: Element; top: number };
+
+/** The range of `scrollTop`: `min` is the top (negative for a column-reverse scroller). */
+export type ScrollRange = { min: number; max: number };
 
 export interface PageLib {
   findScrollTarget(rect: Rect): ScrollTarget;
@@ -66,7 +77,17 @@ export interface PageLib {
   maxScrollTop(t: ScrollTarget): number;
   setScrollTop(t: ScrollTarget, top: number): void;
   contentYOf(t: ScrollTarget, rect: Rect): number;
+  /** The real range of the scroll position (column-reverse: negative to 0). */
+  scrollRange?(t: ScrollTarget): ScrollRange;
+  /** The visible box of the target now (null when nothing of it is on screen). */
+  targetBox?(t: ScrollTarget): Rect | null;
+  /** True when the vertical scrollbar of `el` takes room beside the content (a classic one). */
+  scrollbarTakesSpace?(el: Element): boolean;
   createOverlayScanner(ignore: Element | null, target: ScrollTarget): OverlayScanner;
+  /** Up to three elements of the content inside `band`, with their top now. */
+  pickAnchors?(t: ScrollTarget, band: Rect, maxHeight?: number): Anchor[];
+  /** How far the content moved up since the anchors were picked (median), or null. */
+  anchorShift?(anchors: readonly Anchor[]): number | null;
   createStyleJar(): StyleJar;
   nextFrames(n?: number): Promise<void>;
   sleep(ms: number): Promise<void>;
@@ -89,8 +110,10 @@ export interface OverlayModule {
   createOverlay(opts: {
     onRegion(rect: Rect): void;
     onCommand(cmd: OverlayCommand): void;
-    /** False when the setting is off: the finish button says "Save". Default: true. */
+    /** The setting `copyOnDone` (default true): the finish button names the copy. */
     copyOnDone?: boolean;
+    /** The setting `autoSave` (default false): the finish button names the save. */
+    autoSave?: boolean;
   }): OverlayHandle;
 }
 

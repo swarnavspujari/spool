@@ -829,16 +829,18 @@ describe('overlay: focus', () => {
 // The Done button, the end-of-panel description, the hover label and the HUD button names
 // ---------------------------------------------------------------------------------------------
 
-describe('overlay: the Done button says "Finishing…"', () => {
-  it('says Done until Done is pressed, then Finishing… while the agent is busy', () => {
+// Version 2: with the default settings (copy, no auto-save) the button says "Copy" and, while it
+// works, "Copying…". overlay.test.js covers the other settings.
+describe('overlay: the Done button says what it does while it works', () => {
+  it('says Copy until Done is pressed, then Copying… while the agent is busy', () => {
     const t = session();
     const done = t.find('done');
-    assert.equal(textOf(done), 'Copy & saveEnter');
+    assert.equal(textOf(done), 'CopyEnter');
     t.find('done').dispatch('click');
     t.overlay.setBusy(true); // the agent starts to finish
-    assert.equal(textOf(done), 'Finishing…Enter');
+    assert.equal(textOf(done), 'Copying…Enter');
     assert.equal('finishing' in t.root.dataset, true, 'the stylesheet swaps the check for a spinner');
-    assert.equal(done.attributes.get('aria-label'), 'Finishing');
+    assert.equal(done.attributes.get('aria-label'), 'Copying');
     assert.equal(done.attributes.get('aria-disabled'), 'true');
   });
 
@@ -848,25 +850,25 @@ describe('overlay: the Done button says "Finishing…"', () => {
     t.overlay.setBusy(true);
     t.overlay.setBusy(false);
     t.overlay.setStatus(status({ level: 'error', message: 'Could not finish.' }));
-    assert.equal(textOf(t.find('done')), 'Copy & saveEnter');
+    assert.equal(textOf(t.find('done')), 'CopyEnter');
     assert.equal('finishing' in t.root.dataset, false);
-    assert.equal(t.find('done').attributes.get('aria-label'), 'Copy and save (Enter)');
+    assert.equal(t.find('done').attributes.get('aria-label'), 'Copy (Enter)');
     assert.equal(t.find('done').attributes.has('aria-disabled'), false);
     // A new press works and shows it again.
     t.find('done').dispatch('click');
     t.overlay.setBusy(true);
-    assert.equal(textOf(t.find('done')), 'Finishing…Enter');
+    assert.equal(textOf(t.find('done')), 'Copying…Enter');
   });
 
   it('does not say it for a busy step that Done did not ask for, nor before the agent is busy', () => {
     const t = session();
     t.overlay.setBusy(true);
-    assert.equal(textOf(t.find('done')), 'Copy & saveEnter');
+    assert.equal(textOf(t.find('done')), 'CopyEnter');
     const u = session({ auto: true });
     u.find('done').dispatch('click'); // Done during Auto: the agent stops after the step first
-    assert.equal(textOf(u.find('done')), 'Copy & saveEnter');
+    assert.equal(textOf(u.find('done')), 'CopyEnter');
     u.overlay.setBusy(true);
-    assert.equal(textOf(u.find('done')), 'Finishing…Enter');
+    assert.equal(textOf(u.find('done')), 'Copying…Enter');
   });
 
   it('starts clean when the selection starts again', () => {
@@ -874,9 +876,9 @@ describe('overlay: the Done button says "Finishing…"', () => {
     t.find('done').dispatch('click');
     t.overlay.setBusy(true);
     t.overlay.beginSelect();
-    assert.equal(textOf(t.find('done')), 'Copy & saveEnter');
+    assert.equal(textOf(t.find('done')), 'CopyEnter');
     t.overlay.showSession(SESSION_RECT);
-    assert.equal(textOf(t.find('done')), 'Copy & saveEnter');
+    assert.equal(textOf(t.find('done')), 'CopyEnter');
   });
 });
 
@@ -905,7 +907,7 @@ describe('overlay: the end-of-panel description and the button names', () => {
       'Scroll down (Space)',
       'Scroll up (Shift+Space)',
       'Auto scroll (A)',
-      'Copy and save (Enter)',
+      'Copy (Enter)',
       'Cancel (Esc)',
     ]);
     assert.equal(t.find('up').title, 'Scroll up (Up arrow or Shift+Space)');

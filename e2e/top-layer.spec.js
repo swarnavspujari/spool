@@ -25,6 +25,11 @@ import { pollUntil } from './util.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
 
+// This spec steps by hand: Auto must not start by itself (the setting autoStart is on by default).
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
+
 /**
  * The topmost element at the middle of the viewport, as the page's own hit test sees it. The
  * overlay is the element with `popover="manual"` that has no id (the test's own elements have one).

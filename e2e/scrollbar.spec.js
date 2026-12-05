@@ -36,6 +36,11 @@ import { checkCapture, expectNoProblems } from './verify.js';
 
 test.use({ showScrollbars: true, extraBrowserArgs: ['--enable-features=OverlayScrollbar'] });
 
+// This spec steps by hand: Auto must not start by itself (the setting autoStart is on by default).
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
+
 test('scrollbar: the browser draws an overlay scrollbar (the setup of this spec works)', async ({
   page,
   server,
