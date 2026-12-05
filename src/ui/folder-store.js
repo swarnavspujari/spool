@@ -17,8 +17,10 @@
  * Spool tab closes (unless the user chose "Allow on every visit"), so a state of `prompt` is normal
  * and the pages say so plainly.
  *
- * `getSaveFolder`, `getSaveTarget` and `folderPermission` never throw. The pipeline treats a
- * failure as "no folder". The functions that change something (`setSaveFolder`, `clearSaveFolder`,
+ * `getSaveFolder`, `getSaveTarget` and `folderPermission` never throw: a page that only shows the
+ * folder treats a failure as "no folder". The save pipeline reads with `readSaveTarget`, which
+ * tells "no folder chosen" (null) from "could not read" (it throws): a save must not go to
+ * Downloads when a folder may be chosen. The functions that change something (`setSaveFolder`, `clearSaveFolder`,
  * `pickSaveFolder`, `chooseScreenshotsFolder`) do throw, so the options page can tell the user.
  *
  * `createFolderStore` takes its environment as arguments, so Node tests can use a fake
@@ -190,25 +192,35 @@ export function createFolderStore(env = {}) {
 
   /**
    * The folder to write in: the picked handle and its `subPath`, from one transaction. A handle
-   * without a stored `subPath` gives `[]`. Null when there is no folder, the stored value is
-   * not a handle, or the database fails. Never throws.
+   * without a stored `subPath` gives `[]`. Null when there is no folder or the stored value is
+   * not a handle. Throws when the database fails: then nobody knows whether a folder is chosen.
+   * @returns {Promise<SaveTarget | null>}
+   */
+  async function readSaveTarget() {
+    const [value, path] = await withStore('readonly', (store) => [
+      store.get(KEY),
+      store.get(SUBPATH_KEY),
+    ]);
+    return isHandle(value)
+      ? { handle: /** @type {FileSystemDirectoryHandle} */ (value), subPath: cleanSubPath(path) }
+      : null;
+  }
+
+  /**
+   * Like `readSaveTarget`, and null when the database fails. Never throws. For a page that shows
+   * the folder; a save uses `readSaveTarget`.
    * @returns {Promise<SaveTarget | null>}
    */
   async function getSaveTarget() {
     try {
-      const [value, path] = await withStore('readonly', (store) => [
-        store.get(KEY),
-        store.get(SUBPATH_KEY),
-      ]);
-      return isHandle(value)
-        ? { handle: /** @type {FileSystemDirectoryHandle} */ (value), subPath: cleanSubPath(path) }
-        : null;
+      return await readSaveTarget();
     } catch {
       return null;
     }
   }
 
   return {
+    readSaveTarget,
     getSaveTarget,
 
     /**
@@ -257,6 +269,11 @@ export function getSaveFolder() {
 /** @returns {Promise<SaveTarget | null>} */
 export function getSaveTarget() {
   return store.getSaveTarget();
+}
+
+/** @returns {Promise<SaveTarget | null>} Throws when the folder store cannot be read. */
+export function readSaveTarget() {
+  return store.readSaveTarget();
 }
 
 /**

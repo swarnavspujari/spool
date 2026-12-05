@@ -76,6 +76,8 @@ export async function recallSaveDownload(area) {
  * @property {number} saved        Files that are complete.
  * @property {number} rejected     Files that Chrome refused to start.
  * @property {number} interrupted  Files that started and did not finish (also a timeout).
+ * @property {boolean[]} done      For each file, in order: true when it is complete. A retry of a
+ *   save that stopped part-way downloads only the files that are not.
  */
 
 /**
@@ -110,7 +112,7 @@ export function createDownloader(options = {}) {
       };
 
       /** @type {DownloadOutcome} */
-      const outcome = { saved: 0, rejected: 0, interrupted: 0 };
+      const outcome = { saved: 0, rejected: 0, interrupted: 0, done: /** @type {boolean[]} */ ([]) };
 
       /**
        * @param {number} id
@@ -155,9 +157,12 @@ export function createDownloader(options = {}) {
             });
           } catch {
             outcome.rejected += 1;
+            outcome.done.push(false);
             continue;
           }
-          if ((await stateOf(id)) === 'complete') {
+          const complete = (await stateOf(id)) === 'complete';
+          outcome.done.push(complete);
+          if (complete) {
             outcome.saved += 1;
             try {
               onComplete?.(id);

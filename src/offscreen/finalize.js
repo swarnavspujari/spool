@@ -195,7 +195,8 @@ export function createFinalizer(deps) {
     } finally {
       pipeline.dispose();
     }
-    // From the plan the tiles were built from (the cuts in blank rows may add one tile).
+    // From the plan that the tiles were built from (the cuts in blank rows move the cuts, not the
+    // count).
     const tileCount = tilePlans.length;
 
     /** @type {FinishSummary} */
@@ -246,6 +247,7 @@ export function createFinalizer(deps) {
         tiles,
         full,
         ...(request.autoSave === undefined ? {} : { autoSave: request.autoSave }),
+        captureId: sessionId,
         saveTiles: request.saveTiles,
         saveFull: request.saveFull,
         folderName: request.folderName,

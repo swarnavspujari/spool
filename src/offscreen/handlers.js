@@ -148,6 +148,7 @@ export function createOffscreenHandler(deps) {
       tiles: entry.tiles,
       full: entry.full,
       ...(only === undefined ? {} : { only }),
+      captureId: entry.sessionId,
       saveTiles: settings.saveTiles,
       saveFull: settings.saveFull,
       folderName: settings.folderName,

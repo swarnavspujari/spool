@@ -664,6 +664,13 @@ describe('finalize: what version 2 adds to the summary and to the save request',
     await old.finalizer.finalize(old.request);
     assert.equal(Object.hasOwn(old.saving.requests[0], 'autoSave'), false);
   });
+
+  it('names the capture in the save request, so a later save of it goes on in the same set', async () => {
+    const off = setup();
+    await capture(off.store, { frames: 1 });
+    await off.finalizer.finalize(off.request);
+    assert.equal(off.saving.requests[0].captureId, off.request.sessionId);
+  });
 });
 
 describe('finalize: the real tile plan (compact detail, balanced heights, cuts in blank rows)', () => {

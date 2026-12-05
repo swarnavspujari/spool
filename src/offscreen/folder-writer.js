@@ -96,6 +96,21 @@ export async function pickFreeBase(root, wanted, makeFiles) {
 }
 
 /**
+ * True when a file (or a folder) exists at the place of one of `files`. A save that goes on with
+ * the base name of an earlier save of the same capture checks this first: it never replaces a
+ * file that it did not write.
+ * @param {FileSystemDirectoryHandle} root
+ * @param {readonly CaptureFile[]} files
+ * @returns {Promise<boolean>}
+ */
+export async function someFileExists(root, files) {
+  for (const file of files) {
+    if (await pathExists(root, file.path)) return true;
+  }
+  return false;
+}
+
+/**
  * Removes a file, and ignores every failure (best effort).
  * @param {FileSystemDirectoryHandle} dir
  * @param {string} name
