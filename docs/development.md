@@ -106,7 +106,7 @@ cancelled.
 | Job | Name on GitHub | What it does |
 |---|---|---|
 | `verify` | Verify | Checks the lock file, builds the zip twice and compares the two, installs the tools, checks the npm signatures, and runs `npm run check`. |
-| `e2e` | E2E (scale-1), E2E (scale-1.25), E2E (scale-1.5), E2E (scale-2), E2E (perf) | One job for each Playwright project. |
+| `e2e` | E2E (scale-1, shard 1 of 5) to E2E (scale-1, shard 5 of 5), E2E (scale-1.25), E2E (scale-1.5), E2E (scale-2), E2E (perf) | One job for each Playwright project. `scale-1` runs every spec, so Playwright's `--shard` splits it into five jobs. |
 | `gate` | **CI result** | Passes only when every other job passed. |
 
 Rules:
@@ -116,7 +116,13 @@ Rules:
 - Playwright retries a failed test once in CI. A test that passes only on the retry is flaky. The job
   summary lists it, and the job keeps its report. Do not raise the retries. Find the cause.
 - On a failure, open the run page, read the job summary, download the artifact
-  `playwright-report-<project>`, and run `npx playwright show-report <folder>` on it.
+  `playwright-report-<project>` (`playwright-report-scale-1-shard-<n>-of-5` for a shard of
+  `scale-1`), and run `npx playwright show-report <folder>` on it.
+- To run one shard of `scale-1` locally as CI does:
+  `npx playwright test --project=scale-1 --shard=2/5` (with `CI=1` and `SPOOL_E2E_WORKERS=3` for the
+  retries, the global timeout of 5 minutes and the workers of CI).
+- Each e2e job must end well inside the global timeout of 5 minutes (`playwright.config.js`). When
+  `scale-1` grows near it, add a shard: list every shard `1..N` with `shards: N` in the e2e matrix.
 - The browser is cached. The cache key has the hash of `package-lock.json`.
 - Browsers per job come from the repository variable `E2E_WORKERS` (default 3), read as
   `SPOOL_E2E_WORKERS`. The value must be a whole number from 1 to 8.
