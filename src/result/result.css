@@ -218,6 +218,313 @@ body {
   height: auto;
 }
 
+/* Tray: the numbered copy buttons ------------------------------------------------------------ */
+
+.tray {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.tray-title {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: var(--fw-strong);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A chip: the number, and a mark for its state. Every state has a shape or a sign, not only a
+ * color: loading spins, "on the clipboard" is filled with the copy sign, "copied" has a check,
+ * "not copied" has "!" and a red frame. */
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: var(--fw-strong);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-enter),
+    border-color var(--dur-fast) var(--ease-enter);
+}
+
+.chip:hover {
+  background: var(--hover);
+}
+
+.chip-mark {
+  display: none;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.chip[data-state='loading'] .chip-mark {
+  display: inline-block;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: chip-spin 0.8s linear infinite;
+}
+
+@keyframes chip-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.chip[data-state='clipboard'] {
+  border: 2px solid var(--accent-edge);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.chip[data-state='clipboard']:hover {
+  background: var(--accent-hover);
+}
+
+.chip[data-state='clipboard'] .chip-mark,
+.chip[data-state='copied'] .chip-mark {
+  display: inline-block;
+  background-color: currentColor;
+  forced-color-adjust: none;
+  -webkit-mask: url(../ui/icons/copy.svg) center / contain no-repeat;
+  mask: url(../ui/icons/copy.svg) center / contain no-repeat;
+}
+
+.chip[data-state='copied'] {
+  border-color: var(--line);
+  background: var(--accent-tint-soft);
+  color: var(--muted);
+}
+
+.chip[data-state='copied'] .chip-mark {
+  -webkit-mask-image: url(../ui/icons/check.svg);
+  mask-image: url(../ui/icons/check.svg);
+}
+
+.chip[data-state='failed'] {
+  border: 2px solid var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.chip[data-state='failed'] .chip-mark {
+  display: inline-block;
+  width: auto;
+  height: auto;
+}
+
+.chip[data-state='failed'] .chip-mark::before {
+  content: '!';
+}
+
+.tray-line {
+  min-height: var(--lh-body);
+  font-weight: var(--fw-strong);
+  overflow-wrap: anywhere;
+}
+
+.keys-help {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: 22px;
+}
+
+.keys-help .sp-kbd {
+  height: 18px;
+  padding: 0 4px;
+  vertical-align: middle;
+}
+
+.return-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.return-off {
+  color: var(--muted);
+}
+
+/* A switch: a check box with role="switch", drawn as a track with a knob. The state is also in
+ * the knob's place, not only in the color. */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.switch-track {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--track);
+  transition: background-color var(--dur-fast) var(--ease-enter);
+}
+
+.switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform var(--dur-fast) var(--ease-enter);
+}
+
+.switch input:checked + .switch-track {
+  border-color: var(--accent-edge);
+  background: var(--accent);
+}
+
+.switch input:checked + .switch-track::after {
+  background: var(--on-accent);
+  transform: translateX(16px);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 1px solid var(--halo);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Save --------------------------------------------------------------------------------------- */
+
+.save-area {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.save-note {
+  overflow-wrap: anywhere;
+}
+
+.save-note[data-tone='ok'] {
+  color: var(--text);
+}
+
+.save-note[data-tone='warn'] {
+  color: var(--accent-text);
+  font-weight: var(--fw-strong);
+}
+
+.save-note[data-tone='error'] {
+  color: var(--danger);
+  font-weight: var(--fw-strong);
+}
+
+.save-hint {
+  color: var(--muted);
+}
+
+#save[data-saved='true'] {
+  opacity: 1;
+  border-color: var(--line);
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+
+#save[data-saved='true'] .sp-icon {
+  -webkit-mask-image: url(../ui/icons/check.svg);
+  mask-image: url(../ui/icons/check.svg);
+}
+
+.open-full-row {
+  margin: 0;
+}
+
+.open-full {
+  font-weight: var(--fw-strong);
+}
+
+/* Small window (result.html#<id>&window): only the tray and Save, no previews ---------------- */
+
+.window-only {
+  display: none;
+}
+
+body[data-view='window'] .page-only {
+  display: none;
+}
+
+body[data-view='window'] .window-only {
+  display: block;
+}
+
+body[data-view='window'] .page {
+  padding: 14px 14px 20px;
+}
+
+body[data-view='window'] .content {
+  gap: 12px;
+}
+
+body[data-view='window'] .sp-title {
+  font-size: var(--fs-subtitle);
+  line-height: var(--lh-subtitle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-view='window'] .panel {
+  gap: 12px;
+}
+
+body[data-view='window'] .tray {
+  padding: 12px;
+}
+
+body[data-view='window'] .statusbar-inner {
+  padding: 6px 14px;
+  min-height: 32px;
+}
+
+body[data-view='window'] .state-card {
+  padding: 16px;
+}
+
 /* Status bar --------------------------------------------------------------------------------- */
 
 .statusbar {
@@ -254,6 +561,33 @@ body {
 .status[data-tone='error'] {
   color: var(--danger);
   font-weight: var(--fw-strong);
+}
+
+.status[data-tone='warn'] {
+  color: var(--accent-text);
+}
+
+.status:empty {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip[data-state='loading'] .chip-mark {
+    animation: none;
+    border-right-color: currentColor;
+    border-style: dotted;
+  }
+}
+
+@media (forced-colors: active) {
+  .chip[data-state='clipboard'] {
+    border-width: 3px;
+    border-style: double;
+  }
+
+  .switch-track::after {
+    background: CanvasText;
+  }
 }
 
 @media (max-width: 560px) {

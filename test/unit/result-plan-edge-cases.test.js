@@ -14,7 +14,7 @@ import {
   formatBytes,
   formatDateTime,
   formatInt,
-  saveInfoLine,
+  initialSaveView,
 } from '../../src/result/save-plan.js';
 
 describe('formatBytes: units and rounding', () => {
@@ -93,40 +93,93 @@ describe('base64ToBytes of the result page: input without padding', () => {
   });
 });
 
-describe('saveInfoLine', () => {
-  const NOT_SAVED = 'Not saved. Turn on AI screenshots or the full image in Settings.';
+describe('initialSaveView: what the Save area says when the page opens', () => {
+  const NONE = { location: /** @type {const} */ ('none'), label: 'Not saved', files: 0, needsPermission: false };
+  const FOLDER = { handle: { name: 'Pictures' }, subPath: ['Screenshots'] };
 
-  it('no file or no location: not saved, with the hint, or with the reason as an error', () => {
-    assert.deepEqual(saveInfoLine({ location: 'none', label: 'Not saved', files: 0, needsPermission: false }), {
-      text: NOT_SAVED,
-      tone: 'info',
-      needsPermission: false,
-    });
-    assert.deepEqual(saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 0, needsPermission: false }), {
-      text: NOT_SAVED,
-      tone: 'info',
-      needsPermission: false,
-    });
-    assert.deepEqual(
-      saveInfoLine({ location: 'none', label: 'Not saved', files: 0, needsPermission: false, error: 'Could not save the files.' }),
-      { text: 'Not saved. Could not save the files.', tone: 'error', needsPermission: false },
+  it('nothing saved and auto-save off: no line, no nag (no "Turn on ..." text)', () => {
+    const view = initialSaveView(NONE, { autoSave: false, saveFlag: false, target: null });
+    assert.deepEqual(view, { text: '', tone: 'info', button: 'save', showFolder: false });
+    // A location of 'none' wins over a file count, and a file count of 0 is "not saved".
+    assert.equal(initialSaveView({ ...NONE, files: 5 }, { autoSave: false, saveFlag: false, target: null }).text, '');
+    assert.equal(
+      initialSaveView({ ...NONE, location: 'downloads' }, { autoSave: false, saveFlag: false, target: null }).text,
+      '',
     );
-    // The location wins over a file count.
-    assert.equal(saveInfoLine({ location: 'none', label: 'x', files: 5, needsPermission: false }).text, NOT_SAVED);
   });
 
-  it('one file saved: ok; with an error: error; with a missing permission: ask for access', () => {
-    assert.deepEqual(saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false }), {
+  it('saved: the place, and the button reads Saved; Show in folder only for Downloads', () => {
+    const downloads = initialSaveView(
+      { location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false },
+      { autoSave: true, saveFlag: false, target: null },
+    );
+    assert.deepEqual(downloads, {
       text: 'Saved 1 file in Downloads › Spool.',
       tone: 'ok',
-      needsPermission: false,
+      button: 'saved',
+      showFolder: true,
     });
-    const partial = saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 2, needsPermission: false, error: 'Some files could not be saved.' });
-    assert.equal(partial.tone, 'error');
-    assert.equal(partial.text, 'Saved 2 files in Downloads › Spool. Some files could not be saved.');
-    const ask = saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 3, needsPermission: true });
-    assert.equal(ask.tone, 'info');
-    assert.equal(ask.needsPermission, true);
-    assert.ok(ask.text.startsWith('Saved 3 files in Downloads › Spool. Spool could not use your chosen folder.'));
+    const folder = initialSaveView(
+      { location: 'folder', label: 'Pictures/Screenshots', files: 4, needsPermission: false },
+      { autoSave: true, saveFlag: false, target: FOLDER },
+    );
+    assert.equal(folder.text, 'Saved 4 files in Pictures › Screenshots.');
+    assert.equal(folder.showFolder, false);
+  });
+
+  it('a partial save shows both and keeps the Save button', () => {
+    const view = initialSaveView(
+      {
+        location: 'folder',
+        label: 'Pictures/Screenshots',
+        files: 2,
+        needsPermission: false,
+        error: 'The disk is full',
+        failed: 3,
+      },
+      { autoSave: true, saveFlag: false, target: FOLDER },
+    );
+    assert.equal(view.button, 'save');
+    assert.equal(view.tone, 'error');
+    assert.equal(view.text, "Saved 2 files in Pictures › Screenshots. The disk is full. 3 of 5 files didn't save.");
+  });
+
+  it('auto-save on and the folder needs permission or is missing: a warning line', () => {
+    const permission = initialSaveView(
+      { ...NONE, needsPermission: true, folderLabel: 'Pictures/Screenshots' },
+      { autoSave: true, saveFlag: false, target: FOLDER },
+    );
+    assert.equal(permission.text, 'Not saved: Pictures › Screenshots needs your permission.');
+    assert.equal(permission.tone, 'warn');
+    assert.equal(permission.button, 'save');
+    const missing = initialSaveView(
+      { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' },
+      { autoSave: true, saveFlag: false, target: FOLDER },
+    );
+    assert.equal(missing.text, 'Not saved: Pictures › Screenshots is missing.');
+    // Auto-save off: the same state says nothing (the user did not ask for a save).
+    assert.equal(
+      initialSaveView({ ...NONE, needsPermission: true }, { autoSave: false, saveFlag: false, target: FOLDER }).text,
+      '',
+    );
+  });
+
+  it('opened to save (&save): one click, with the folder', () => {
+    assert.equal(
+      initialSaveView({ ...NONE, needsPermission: true }, { autoSave: false, saveFlag: true, target: FOLDER }).text,
+      'One click: Chrome needs it to save to Pictures › Screenshots.',
+    );
+    assert.equal(
+      initialSaveView(NONE, { autoSave: false, saveFlag: true, target: null }).text,
+      'One click saves this capture to Downloads.',
+    );
+    // A missing folder says so, not "one click".
+    assert.equal(
+      initialSaveView(
+        { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' },
+        { autoSave: false, saveFlag: true, target: FOLDER },
+      ).text,
+      'Not saved: Pictures › Screenshots is missing.',
+    );
   });
 });

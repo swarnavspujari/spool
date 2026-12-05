@@ -11,8 +11,8 @@
     <link rel="stylesheet" href="result.css" />
     <script type="module" src="result.js"></script>
   </head>
-  <body data-state="loading">
-    <header class="sp-appbar">
+  <body data-state="loading" data-view="page">
+    <header class="sp-appbar page-only">
       <div class="sp-appbar-inner">
         <img class="sp-glyph" src="../ui/glyph.svg" alt="" width="24" height="24" />
         <span class="sp-appname">Spool</span>
@@ -52,7 +52,7 @@
             <h1 id="page-title" class="sp-title">Capture</h1>
             <p id="summary" class="meta"></p>
           </div>
-          <div class="sp-seg" role="tablist" aria-label="Output">
+          <div class="sp-seg page-only" role="tablist" aria-label="Output">
             <button
               type="button"
               role="tab"
@@ -77,7 +77,12 @@
           </div>
         </div>
 
-        <section id="warnings" class="sp-notice" aria-labelledby="warnings-title" hidden>
+        <section
+          id="warnings"
+          class="sp-notice page-only"
+          aria-labelledby="warnings-title"
+          hidden
+        >
           <h2 id="warnings-title" class="sp-notice-title">Warnings</h2>
           <ul id="warning-list"></ul>
         </section>
@@ -94,17 +99,51 @@
         </section>
 
         <section id="panel-ai" class="panel" role="tabpanel" aria-labelledby="tab-ai">
-          <div class="actionbar">
-            <button type="button" id="save-all" class="sp-btn sp-btn-lg sp-btn-primary" disabled>
-              <span class="sp-icon sp-icon-download" aria-hidden="true"></span>
-              <span class="sp-btn-label">Save all</span>
-            </button>
+          <section id="tray" class="tray" aria-labelledby="tray-title">
+            <h2 id="tray-title" class="tray-title">Copy one screenshot at a time</h2>
+            <div id="chips" class="chips" role="group" aria-labelledby="tray-title"></div>
+            <p id="tray-line" class="tray-line" role="status"></p>
+            <p id="keys-help" class="keys-help"></p>
+            <div class="return-row">
+              <label id="return-switch" class="switch">
+                <input type="checkbox" id="copy-on-return" role="switch" />
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-text">Copy the next one when I come back</span>
+              </label>
+              <p id="return-off" class="return-off" hidden>Press Space to copy the next one.</p>
+            </div>
+          </section>
+
+          <section id="save-area" class="save-area" aria-label="Save">
+            <p id="save-note" class="save-note" role="status" data-tone="info"></p>
+            <div class="save-row">
+              <button type="button" id="save" class="sp-btn sp-btn-lg sp-btn-primary" disabled>
+                <span class="sp-icon sp-icon-download" aria-hidden="true"></span>
+                <span id="save-label" class="sp-btn-label">Save to Downloads</span>
+              </button>
+              <button type="button" id="save-settings" class="sp-btn sp-btn-lg" hidden>
+                <span class="sp-icon sp-icon-sliders" aria-hidden="true"></span>
+                <span class="sp-btn-label">Open Settings</span>
+              </button>
+              <button type="button" id="show-folder" class="sp-btn sp-btn-link" hidden>
+                Show in folder
+              </button>
+              <p id="save-hint" class="save-hint"></p>
+            </div>
+          </section>
+
+          <p class="window-only open-full-row">
+            <a id="open-full" class="open-full" href="result.html">Open the full page</a>
+          </p>
+
+          <div class="actionbar page-only">
             <p class="note">
-              <span>AI reads each screenshot at full size. <span id="save-hint"></span></span>
-              <span id="insert-hint" class="note-line" hidden></span>
+              <span>AI reads each screenshot at full size.</span>
+              <span id="insert-hint" class="note-line"></span>
             </p>
+            <button type="button" id="small-window" class="sp-btn">Small window</button>
           </div>
-          <ol id="tile-grid" class="tile-grid" aria-label="AI screenshots"></ol>
+          <ol id="tile-grid" class="tile-grid page-only" aria-label="AI screenshots"></ol>
         </section>
 
         <section id="panel-people" class="panel" role="tabpanel" aria-labelledby="tab-people" hidden>
@@ -120,7 +159,7 @@
             </button>
             <button type="button" id="save-full" class="sp-btn sp-btn-lg" disabled>
               <span class="sp-icon sp-icon-download" aria-hidden="true"></span>
-              <span class="sp-btn-label">Save</span>
+              <span class="sp-btn-label">Save full image</span>
             </button>
             <p id="full-info" class="note"></p>
           </div>
@@ -139,14 +178,7 @@
 
     <footer id="statusbar" class="statusbar" hidden>
       <div class="statusbar-inner">
-        <span class="sp-icon sp-icon-folder" aria-hidden="true"></span>
         <p id="status" class="status" role="status" data-tone="info"></p>
-        <button type="button" id="show-folder" class="sp-btn sp-btn-link" hidden>
-          Show in folder
-        </button>
-        <button type="button" id="allow-access" class="sp-btn sp-btn-link" hidden>
-          Allow folder access
-        </button>
       </div>
     </footer>
   </body>
