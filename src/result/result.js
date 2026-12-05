@@ -26,7 +26,7 @@ import { exceedsClipboardLimit } from '../lib/clipboard-limit.js';
 import { defaultShortcut, joinKeys, platformKind, shortcutParts } from '../lib/keys.js';
 import { captureBaseName } from '../lib/names.js';
 import { parseResultHash, resultHash } from '../lib/result-url.js';
-import { getSaveTarget, requestFolderPermission } from '../ui/folder-store.js';
+import { getSaveTarget, readSaveTarget, requestFolderPermission } from '../ui/folder-store.js';
 import { recallSaveDownload } from '../sw/downloads.js';
 import {
   base64ToBlob,
@@ -1048,7 +1048,13 @@ async function sameTarget(a, b) {
 async function refreshSaveTarget() {
   // Before the page is built the first read is still on its way.
   if (!state.summary || !tray) return;
-  const next = await getSaveTarget();
+  /** @type {import('./save-plan.js').SaveTargetLike} */
+  let next;
+  try {
+    next = await readSaveTarget();
+  } catch {
+    return; // Could not read: keep what the page knows rather than guess "no folder".
+  }
   if (await sameTarget(state.saveTarget, next)) return;
   state.saveTarget = next;
   if (saveButton.state === 'saving' || saveButton.state === 'saved') return;

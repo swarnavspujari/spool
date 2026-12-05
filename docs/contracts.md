@@ -1389,7 +1389,7 @@ people" layout).
   Save click needs no `await` before its permission request. The page reads the save target again
   when it gets the focus back (`focus`, or `visibilitychange` to visible): a folder chosen in
   Settings meanwhile is named on the Save button and used, unless the Save area says **Saved** or a
-  save is on its way.
+  save is on its way. A target that cannot be read then keeps the one that the page knows.
 - Tray. A row of numbered chips at the top of **For AI** (in both views), one per screenshot, kept
   for the life of the page. States and accessible names (section 8, "done" reads "copied" here):
   idle "Copy screenshot 3"; loading "Copying screenshot 3"; on the clipboard "Screenshot 3 is on
@@ -1762,7 +1762,8 @@ no warning lines: the save reports in `save` only). The rules (section 8.3):
   an earlier one. In the chosen folder, a file at the place of a file still to write that this
   capture did not write is never replaced: the save starts a new set under a free name. In Downloads
   the written files come from `done` of `sw/download`; without it only the counts are known and
-  nothing is remembered.
+  nothing is remembered. The saver runs its saves one after the other, so two screenshots saved at
+  the same moment also share one set.
 - `src/offscreen/folder-writer.js`: `getFileHandle(name, { create: true })` makes an **empty** file
   under the final name before `createWritable`. When `createWritable`, `write` or `close` fails, the
   writer aborts the writable and removes that file again (`removeEntry`, best effort), so a failed
