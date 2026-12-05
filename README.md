@@ -136,7 +136,7 @@ This procedure takes about five minutes. You do it one time.
 Keep the **Developer mode** switch on.
 
 On a Mac or on Linux, use the [install guide](docs/guides/install.md). It also has the steps for
-a Chrome Web Store link and for the optional hash check. `spool.zip` is a byte-for-byte copy of
+the optional hash check. `spool.zip` is a byte-for-byte copy of
 `spool-<version>.zip` on the
 [release page](https://github.com/swarnavspujari/spool/releases/latest), so it has the same
 SHA-256 hash.
@@ -238,8 +238,7 @@ The block downloads the newest `spool.zip`, checks that it is Spool, and replace
 
 </details>
 
-A Chrome Web Store install updates itself. The [update guide](docs/guides/update.md) also has the
-steps for a Mac and for Linux.
+The [update guide](docs/guides/update.md) has the steps for a Mac and for Linux.
 
 ## Shortcuts
 
@@ -338,7 +337,7 @@ What Spool cannot do:
 
 What no person has checked yet:
 
-- The numbered row on claude.ai, chatgpt.com and gemini while logged in. It is tested on test
+- The numbered row on claude.ai, chatgpt.com and gemini.google.com while logged in. It is tested on test
   pages in Chromium. If a chat refuses a paste, please open an issue and name the site.
 - Mac and Linux desktops. The automated tests run in Chromium on Linux, and the unit tests also
   run on macOS and Windows.
