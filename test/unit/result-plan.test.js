@@ -23,11 +23,8 @@ import {
   formatInt,
   plural,
   saveAllHint,
-  saveInfoLine,
-  savedLine,
   savePlan,
   stackLayout,
-  startDownload,
   summaryLine,
   tileLabelParts,
 } from '../../src/result/save-plan.js';
@@ -117,108 +114,18 @@ test('savePlan: a bad base or tile count is refused', () => {
   assert.throws(() => savePlan({ root: ROOT, base: BASE, tileCount: 0, includeTiles: true, includeFull: true }));
 });
 
-// ---------------------------------------------------------------------------------------------
-// startDownload (one retry with a base name that has no page title)
-// ---------------------------------------------------------------------------------------------
-
-const PATH = `Spool/Spool for AI/${BASE}/screenshot-02-of-03.png`;
-const FALLBACK = `Spool/Spool for AI/${BASE_NO_TITLE}/screenshot-02-of-03.png`;
-
-/**
- * A fake for chrome.downloads.download. `refuse` tells which paths it rejects.
- * @param {(path: string) => boolean} refuse
- */
-function fakeStart(refuse) {
-  /** @type {string[]} */
-  const calls = [];
-  /** @param {string} path */
-  const start = async (path) => {
-    calls.push(path);
-    if (refuse(path)) throw new Error(`Invalid filename: ${path}`);
-    return 40 + calls.length;
-  };
-  return { start, calls };
-}
-
-test('startDownload: starts at the planned path when Chrome accepts it, with no retry', async () => {
-  const { start, calls } = fakeStart(() => false);
-  const result = await startDownload(start, PATH, FALLBACK);
-  assert.deepEqual(result, { id: 41, filename: PATH, fellBack: false });
-  assert.deepEqual(calls, [PATH]);
-});
-
-test('startDownload: retries once with the fallback path when the path is refused', async () => {
-  const { start, calls } = fakeStart((path) => path.includes('Inbox'));
-  const result = await startDownload(start, PATH, FALLBACK);
-  assert.equal(result.id, 42);
-  assert.equal(result.filename, FALLBACK);
-  assert.equal(result.fellBack, true);
-  assert.match(String(/** @type {Error} */ (result.firstError).message), /Invalid filename/);
-  assert.deepEqual(calls, [PATH, FALLBACK]);
-});
-
-test('startDownload: the error of the retry goes to the caller when it fails too', async () => {
-  const { start, calls } = fakeStart(() => true);
-  await assert.rejects(
-    startDownload(start, PATH, FALLBACK),
-    (/** @type {Error} */ error) => error.message === `Invalid filename: ${FALLBACK}`,
-  );
-  assert.equal(calls.length, 2, 'one retry, not more');
-});
-
-test('startDownload: no second try when the fallback is the path that failed', async () => {
-  const { start, calls } = fakeStart(() => true);
-  await assert.rejects(
-    startDownload(start, FALLBACK, FALLBACK),
-    (/** @type {Error} */ error) => error.message === `Invalid filename: ${FALLBACK}`,
-  );
-  assert.deepEqual(calls, [FALLBACK]);
-});
-
-test('startDownload: the whole set can switch to the fallback, file by file', async () => {
-  const { start, calls } = fakeStart((path) => path.includes('Inbox'));
-  const planWith = (/** @type {string} */ base) =>
-    savePlan({ root: ROOT, base, tileCount: 2, includeTiles: true, includeFull: true });
-  let items = planWith(BASE);
-  const fallbackItems = planWith(BASE_NO_TITLE);
-  let base = BASE;
-  for (let n = 0; n < items.length; n += 1) {
-    const result = await startDownload(start, items[n]?.filename ?? '', fallbackItems[n]?.filename ?? '');
-    if (result.fellBack && base === BASE) {
-      base = BASE_NO_TITLE;
-      items = planWith(base);
-    }
-  }
-  // The first file was tried twice. The other two went straight to the fallback names.
-  assert.deepEqual(calls, [
-    `Spool/${BASE}.png`,
-    `Spool/${BASE_NO_TITLE}.png`,
-    `Spool/Spool for AI/${BASE_NO_TITLE}/screenshot-01-of-02.png`,
-    `Spool/Spool for AI/${BASE_NO_TITLE}/screenshot-02-of-02.png`,
-  ]);
-});
-
-test('startDownload: a path that the names filter produced is accepted as it is', async () => {
-  const base = captureBaseName(DATE, 'Pipeline ~ Q4');
-  assert.equal(base, 'Spool 2026-11-06 14.30.05 Pipeline - Q4');
-  const { start, calls } = fakeStart((path) => path.includes('~'));
-  const [item] = savePlan({ root: ROOT, base, tileCount: 1, includeTiles: false, includeFull: true });
-  const result = await startDownload(start, item?.filename ?? '', `Spool/${BASE_NO_TITLE}.png`);
-  assert.equal(result.fellBack, false);
-  assert.equal(calls.length, 1);
-});
-
 test('saveAllHint: says what the planned files are', () => {
   const plan = (/** @type {number} */ tileCount, /** @type {boolean} */ includeTiles, /** @type {boolean} */ includeFull) =>
     savePlan({ root: ROOT, base: BASE, tileCount, includeTiles, includeFull });
-  assert.equal(saveAllHint(plan(8, true, true)), 'Save all saves 8 screenshots and the full image.');
-  assert.equal(saveAllHint(plan(8, true, false)), 'Save all saves 8 screenshots.');
-  assert.equal(saveAllHint(plan(8, false, true)), 'Save all saves the full image.');
-  assert.equal(saveAllHint(plan(1, true, false)), 'Save all saves 1 screenshot.');
+  assert.equal(saveAllHint(plan(8, true, true)), 'Saves 8 screenshots and the full image.');
+  assert.equal(saveAllHint(plan(8, true, false)), 'Saves 8 screenshots.');
+  assert.equal(saveAllHint(plan(8, false, true)), 'Saves the full image.');
+  assert.equal(saveAllHint(plan(1, true, false)), 'Saves 1 screenshot.');
   // One tile with both on: the full image is the same picture, so it is one file.
-  assert.equal(saveAllHint(plan(1, true, true)), 'Save all saves the full image.');
-  assert.match(saveAllHint(plan(8, false, false)), /nothing/);
-  assert.match(saveAllHint([]), /nothing/);
+  assert.equal(saveAllHint(plan(1, true, true)), 'Saves the full image.');
+  // The settings never turn both off; an empty plan gives no text and no nag (no "Turn on ...").
+  assert.equal(saveAllHint(plan(8, false, false)), '');
+  assert.equal(saveAllHint([]), '');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -236,7 +143,7 @@ test('outputWarnings: tile count boundary is exactly 20 versus 21', () => {
   assert.equal(MAX_IMAGES_PER_MESSAGE, 20);
   assert.deepEqual(outputWarnings({ ...OK, tileCount: 20 }), []);
   assert.deepEqual(outputWarnings({ ...OK, tileCount: 21 }), [
-    'More than 20 screenshots. Send them in more than one message.',
+    'This capture has 21 screenshots. Most AI chats take 20 in one message.',
   ]);
 });
 
@@ -275,7 +182,7 @@ test('outputWarnings: order is tiles, full image, then manifest lines, cleaned a
     manifestWarnings: ['Part of the page changed.', '', '   ', 'A seam may be off.', 'A seam may be off.'],
   });
   assert.deepEqual(result, [
-    'More than 20 screenshots. Send them in more than one message.',
+    'This capture has 25 screenshots. Most AI chats take 20 in one message.',
     'The full image is too large for most chats. Use the AI screenshots.',
     'Part of the page changed.',
     'A seam may be off.',
@@ -352,15 +259,6 @@ test('summaryLine: date, size and parts, and it leaves out what is not known', (
     summaryLine({ createdAt: Number.NaN, widthPx: 800, heightPx: 600, partCount: 2 }),
     '800 × 600 px · 2 parts',
   );
-});
-
-test('savedLine: counts the files and shows the folder with arrows', () => {
-  assert.equal(savedLine(1, 'Spool'), 'Saved 1 file in Downloads › Spool.');
-  assert.equal(
-    savedLine(6, 'Spool/2026-11-06_10-42-01 Draft 3'),
-    'Saved 6 files in Downloads › Spool › 2026-11-06_10-42-01 Draft 3.',
-  );
-  assert.equal(savedLine(2, ''), 'Saved 2 files in Downloads.');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -616,66 +514,4 @@ test('base64ToBlob: a PNG Blob with the same bytes', async () => {
   assert.equal(blob.size, bytes.length);
   assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes);
   assert.equal(base64ToBlob(base64, 'image/jpeg').type, 'image/jpeg');
-});
-
-// ---------------------------------------------------------------------------------------------
-// saveInfoLine (what Done saved)
-// ---------------------------------------------------------------------------------------------
-
-test('saveInfoLine: a save in the chosen folder names the folder', () => {
-  assert.deepEqual(
-    saveInfoLine({ location: 'folder', label: 'Screenshots', files: 6, needsPermission: false }),
-    { text: 'Saved 6 files in Screenshots.', tone: 'ok', needsPermission: false },
-  );
-  assert.equal(
-    saveInfoLine({ location: 'folder', label: '', files: 1, needsPermission: false }).text,
-    'Saved 1 file in the chosen folder.',
-  );
-});
-
-test('saveInfoLine: a save in Downloads shows the folder with arrows', () => {
-  assert.equal(
-    saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 2, needsPermission: false })
-      .text,
-    'Saved 2 files in Downloads › Spool.',
-  );
-});
-
-test('saveInfoLine: a chosen folder without permission offers to allow access', () => {
-  const line = saveInfoLine({
-    location: 'downloads',
-    label: 'Downloads/Spool',
-    files: 2,
-    needsPermission: true,
-  });
-  assert.equal(line.needsPermission, true);
-  assert.equal(line.tone, 'info');
-  assert.match(line.text, /^Saved 2 files in Downloads › Spool\. Spool could not use your chosen folder/);
-});
-
-test('saveInfoLine: nothing saved says why', () => {
-  assert.match(
-    saveInfoLine({ location: 'none', label: 'Not saved', files: 0, needsPermission: false }).text,
-    /Turn on AI screenshots or the full image in Settings/,
-  );
-  assert.deepEqual(
-    saveInfoLine({
-      location: 'none',
-      label: 'Not saved',
-      files: 0,
-      needsPermission: false,
-      error: 'The disk is full.',
-    }),
-    { text: 'Not saved. The disk is full.', tone: 'error', needsPermission: false },
-  );
-  // A save that has an error and some files shows both.
-  const partial = saveInfoLine({
-    location: 'downloads',
-    label: 'Downloads/Spool',
-    files: 1,
-    needsPermission: false,
-    error: 'One file failed.',
-  });
-  assert.equal(partial.tone, 'error');
-  assert.equal(partial.text, 'Saved 1 file in Downloads › Spool. One file failed.');
 });

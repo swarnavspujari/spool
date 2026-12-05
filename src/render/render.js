@@ -15,7 +15,8 @@
 
 import { piecesForRange } from '../lib/assemble.js';
 import { createPngEncoder } from '../lib/png-stream.js';
-import { base64ToBytes, createAsyncLru, planRowChunks } from './util.js';
+import { isScaledTile } from '../lib/tiles.js';
+import { base64ToBytes, createAsyncLru, createRowInkMeter, planRowChunks } from './util.js';
 
 /** @typedef {import('../shared/types.js').Piece} Piece */
 /** @typedef {import('../shared/types.js').TilePlan} TilePlan */
@@ -162,12 +163,22 @@ function createSerialQueue() {
 }
 
 /**
+ * Gets the row ink of the full image (`planCaptureTiles`' `rowInk`) after a full PNG build:
+ * `(ink, null)` when the measurement worked, `(null, error)` when it failed (the PNG is still good).
+ * It is not called when the build itself fails.
+ * @typedef {(ink: Uint8Array | null, error: unknown) => void} RowInkCallback
+ */
+
+/**
  * @typedef {Object} Renderer
  * @property {(plan: TilePlan) => Promise<Blob>} renderTile
  *   Renders one tile to a PNG Blob. Scales down with high-quality smoothing when the plan asks
- *   for a smaller size than the source rows.
- * @property {(onProgress?: (fraction: number) => void) => Promise<Blob>} buildFullPng
- *   Builds the full image as a PNG Blob. `onProgress` gets a number from 0 to 1.
+ *   for a smaller size than the source rows: a wide image (the tier) or compact detail (1 px per
+ *   CSS px); the rule is the same for both, `isScaledTile`.
+ * @property {(onProgress?: (fraction: number) => void, onRowInk?: RowInkCallback) => Promise<Blob>} buildFullPng
+ *   Builds the full image as a PNG Blob. `onProgress` gets a number from 0 to 1. With `onRowInk`
+ *   the same pass measures which rows are blank (no second decode of the slices): the chunks that
+ *   the encoder reads go through `createRowInkMeter` too.
  */
 
 /**
@@ -181,7 +192,7 @@ export function createRenderer({ store, pieces, widthPx, totalHeight }) {
   /** @param {TilePlan} plan @returns {Promise<Blob>} */
   async function renderTileNow(plan) {
     const { srcY, srcHeight, outWidth, outHeight } = plan;
-    const scaled = outWidth !== widthPx || outHeight !== srcHeight;
+    const scaled = isScaledTile(plan, widthPx);
 
     // Draw the source rows 1:1 first. Scaling the finished rows in one step avoids seams at
     // piece borders that would appear if each piece were scaled on its own.
@@ -203,9 +214,24 @@ export function createRenderer({ store, pieces, widthPx, totalHeight }) {
     return target.convertToBlob({ type: PNG_TYPE });
   }
 
-  /** @param {((fraction: number) => void) | undefined} onProgress @returns {Promise<Blob>} */
-  async function buildFullPngNow(onProgress) {
+  /**
+   * @param {((fraction: number) => void) | undefined} onProgress
+   * @param {RowInkCallback | undefined} onRowInk
+   * @returns {Promise<Blob>}
+   */
+  async function buildFullPngNow(onProgress, onRowInk) {
     const encoder = createPngEncoder({ width: widthPx, height: totalHeight });
+    /** @type {ReturnType<typeof createRowInkMeter> | null} */
+    let meter = null;
+    /** @type {unknown} */
+    let meterError = null;
+    if (onRowInk !== undefined) {
+      try {
+        meter = createRowInkMeter(widthPx, totalHeight);
+      } catch (e) {
+        meterError = e;
+      }
+    }
     const chunks = planRowChunks(totalHeight, FULL_CHUNK_ROWS);
     const canvas = new OffscreenCanvas(widthPx, Math.min(FULL_CHUNK_ROWS, totalHeight));
     // This canvas is read back after every chunk, so ask for a CPU-backed one.
@@ -218,6 +244,15 @@ export function createRenderer({ store, pieces, widthPx, totalHeight }) {
       fillWhite(ctx, widthPx, chunk.height);
       await drawPieces(ctx, store, piecesForRange(pieces, chunk.y, chunk.height));
       const rgba = ctx.getImageData(0, 0, widthPx, chunk.height).data;
+      if (meter !== null) {
+        try {
+          meter.addRows(rgba, chunk.height);
+        } catch (e) {
+          // The image is still good: only the cuts lose their row data.
+          meter = null;
+          meterError = e;
+        }
+      }
       await encoder.writeRows(rgba, chunk.height);
       rowsDone += chunk.height;
       onProgress?.(rowsDone / totalHeight);
@@ -225,11 +260,22 @@ export function createRenderer({ store, pieces, widthPx, totalHeight }) {
     }
     canvas.width = 0;
     canvas.height = 0;
-    return encoder.finish();
+    const png = await encoder.finish();
+    if (onRowInk !== undefined) {
+      /** @type {Uint8Array | null} */
+      let ink = null;
+      try {
+        if (meter !== null) ink = meter.finish();
+      } catch (e) {
+        meterError = e;
+      }
+      onRowInk(ink, ink === null ? meterError : null);
+    }
+    return png;
   }
 
   return {
     renderTile: (plan) => enqueue(() => renderTileNow(plan)),
-    buildFullPng: (onProgress) => enqueue(() => buildFullPngNow(onProgress)),
+    buildFullPng: (onProgress, onRowInk) => enqueue(() => buildFullPngNow(onProgress, onRowInk)),
   };
 }

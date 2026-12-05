@@ -11,9 +11,13 @@ import {
   SpoolError,
   classifySender,
   errorResponse,
+  isDocumentId,
   isFrameMeta,
   isNonNegativeInt,
+  isResultView,
+  isSaveItem,
   isSessionId,
+  isTileDetail,
   makeMessage,
   routeCheck,
   toErrorResponse,
@@ -25,6 +29,8 @@ const ENV = { runtimeId: RUNTIME_ID, origin: ORIGIN };
 
 const SESSION_ID = '3f2b8c1e-9d4a-4b6f-8a21-5c7e9d0b1a34';
 const TOKEN = '0c9d6a52-7b1e-4f3a-9a40-2d8e5b7c1f66';
+/** A `documentId` as Chrome writes it: 32 hexadecimal digits. */
+const DOC = '614CCB22DA546FA21FBF646C5FDF5D9D';
 const BLOB_URL = `blob:chrome-extension://${RUNTIME_ID}/6f1c2e84-3b7a-4d19-8c55-0a9e4b2d7f13`;
 const PNG_PREFIX = 'data:image/png;base64,';
 
@@ -88,7 +94,7 @@ const CONTRACT = {
   'page/clipboard-fallback': {
     target: 'sw',
     from: ['content'],
-    fields: () => ({ sessionId: SESSION_ID }),
+    fields: () => ({ sessionId: SESSION_ID, item: 0 }),
   },
   'page/get-tile': {
     target: 'sw',
@@ -100,7 +106,6 @@ const CONTRACT = {
     from: ['content'],
     fields: () => ({ sessionId: SESSION_ID }),
   },
-  'page/open-options': { target: 'sw', from: ['content'], fields: () => ({ section: 'save' }) },
   'page/show-in-folder': {
     target: 'sw',
     from: ['content'],
@@ -111,6 +116,28 @@ const CONTRACT = {
     target: 'sw',
     from: ['content'],
     fields: () => ({ token: TOKEN, item: 'full' }),
+  },
+  // Version 2 (docs/contracts.md section 8).
+  'page/save': { target: 'sw', from: ['content'], fields: () => ({ sessionId: SESSION_ID }) },
+  'page/open-window': {
+    target: 'sw',
+    from: ['content'],
+    fields: () => ({ sessionId: SESSION_ID }),
+  },
+  'page/shelf-open': {
+    target: 'sw',
+    from: ['content'],
+    fields: () => ({ token: TOKEN, view: 'window' }),
+  },
+  'page/shelf-clipboard-fallback': {
+    target: 'sw',
+    from: ['content'],
+    fields: () => ({ token: TOKEN, item: 3 }),
+  },
+  'page/drop-frame': {
+    target: 'sw',
+    from: ['content'],
+    fields: () => ({ sessionId: SESSION_ID, index: 4 }),
   },
   'sw/download': {
     target: 'sw',
@@ -127,6 +154,8 @@ const CONTRACT = {
       title: 'A page',
       host: 'github.com',
       tileTier: 'high',
+      tileDetail: 'compact',
+      documentId: DOC,
     }),
   },
   'offscreen/add-frame': {
@@ -137,13 +166,14 @@ const CONTRACT = {
       tabId: 5,
       dataUrl: `${PNG_PREFIX}AAAA`,
       meta: validMeta(),
+      documentId: DOC,
     }),
   },
   // Cancel: an unfinished session of that tab. It needs the tab (from the sender tab).
   'offscreen/session-drop': {
     target: 'offscreen',
     from: ['worker'],
-    fields: () => ({ sessionId: SESSION_ID, tabId: 5 }),
+    fields: () => ({ sessionId: SESSION_ID, tabId: 5, documentId: DOC }),
   },
   'offscreen/drop-tab': { target: 'offscreen', from: ['worker'], fields: () => ({ tabId: 5 }) },
   'offscreen/ping': { target: 'offscreen', from: ['worker'], fields: () => ({}) },
@@ -153,35 +183,54 @@ const CONTRACT = {
     fields: () => ({
       sessionId: SESSION_ID,
       tabId: 5,
+      autoSave: false,
       saveTiles: true,
       saveFull: false,
       folderName: 'Spool',
+      documentId: DOC,
     }),
   },
   'offscreen/output-info': {
     target: 'offscreen',
     from: ['worker'],
-    fields: () => ({ sessionId: SESSION_ID, tabId: 5 }),
+    fields: () => ({ sessionId: SESSION_ID, tabId: 5, documentId: DOC }),
   },
   'offscreen/get-output': {
     target: 'offscreen',
     from: ['worker'],
-    fields: () => ({ sessionId: SESSION_ID, tabId: 5, item: 0 }),
+    fields: () => ({ sessionId: SESSION_ID, tabId: 5, item: 0, documentId: DOC }),
   },
   'offscreen/shelf-grant': {
     target: 'offscreen',
     from: ['worker'],
-    fields: () => ({ token: TOKEN, tabId: 5 }),
+    fields: () => ({ token: TOKEN, tabId: 5, documentId: DOC }),
   },
   'offscreen/shelf-info': {
     target: 'offscreen',
     from: ['worker'],
-    fields: () => ({ token: TOKEN, tabId: 5 }),
+    fields: () => ({ token: TOKEN, tabId: 5, documentId: DOC }),
   },
   'offscreen/shelf-get': {
     target: 'offscreen',
     from: ['worker'],
-    fields: () => ({ token: TOKEN, tabId: 5, item: 'full' }),
+    fields: () => ({ token: TOKEN, tabId: 5, item: 'full', documentId: DOC }),
+  },
+  'offscreen/save-output': {
+    target: 'offscreen',
+    from: ['worker'],
+    fields: () => ({
+      sessionId: SESSION_ID,
+      tabId: 5,
+      saveTiles: true,
+      saveFull: true,
+      folderName: 'Spool',
+      documentId: DOC,
+    }),
+  },
+  'offscreen/drop-frame': {
+    target: 'offscreen',
+    from: ['worker'],
+    fields: () => ({ sessionId: SESSION_ID, tabId: 5, index: 4, documentId: DOC }),
   },
   'offscreen/last-info': {
     target: 'offscreen',
@@ -192,6 +241,17 @@ const CONTRACT = {
     target: 'offscreen',
     from: ['result'],
     fields: () => ({ sessionId: SESSION_ID, item: 'full' }),
+  },
+  'offscreen/last-save': {
+    target: 'offscreen',
+    from: ['result'],
+    fields: () => ({
+      sessionId: SESSION_ID,
+      item: 'all',
+      saveTiles: true,
+      saveFull: false,
+      folderName: 'Spool',
+    }),
   },
 };
 
@@ -216,7 +276,24 @@ const BAD_VALUES = {
   title: [undefined, null, 5, {}, [], 'x'.repeat(513)],
   host: [undefined, null, 5, {}, [], 'GitHub.com', 'a.b/c', 'a b', 'a:443/x', 'x'.repeat(254)],
   tabId: [undefined, null, '5', -1, 1.5, NaN, Infinity, -Infinity, 2 ** 53, {}, [], true],
+  documentId: [
+    undefined,
+    null,
+    '',
+    5,
+    {},
+    [],
+    DOC.slice(1), // too short
+    `${DOC}0`, // too long
+    `${DOC}\n`,
+    ` ${DOC}`,
+    DOC.replace('6', 'G'), // not hex
+    SESSION_ID, // a UUID is not a document id
+  ],
   tileTier: [undefined, null, '', 'low', 'High', 'HIGH', 'standard ', 5, {}, 'toString'],
+  tileDetail: [undefined, null, '', 'Compact', 'FULL', 'full ', 'device', 0, true, {}, [], 'toString'],
+  view: [undefined, null, '', 'Page', 'WINDOW', 'window ', 'tab', 'popup', 0, true, {}, [], 'length'],
+  autoSave: [undefined, null, 'true', 'false', 1, 0, {}, []],
   dataUrl: [
     undefined,
     null,
@@ -654,12 +731,14 @@ describe('isFrameMeta', () => {
     assert.equal(ok({ x: 0, y: 400, width: 100, height: 402 }), false);
   });
 
-  it('contentY must be finite, at least -1 and at most 10 million', () => {
-    for (const contentY of [-1, 0, 123.5, 200_000, 9_999_999, 10_000_000]) {
+  it('contentY must be finite and at most 10 million either side of 0', () => {
+    // Negative: content that a chat loaded above the first frame while Auto went up.
+    for (const contentY of [-10_000_000, -9_999_999, -100, -1.01, -1, 0, 123.5, 200_000, 9_999_999, 10_000_000]) {
       assert.equal(isFrameMeta({ ...validMeta(), contentY }), true, String(contentY));
     }
-    const bad = [-1.01, -100, NaN, Infinity, -Infinity, '0', null, undefined];
-    for (const contentY of [...bad, 10_000_000.5, 10_000_001, 30_000_000, 1e9, Number.MAX_VALUE]) {
+    const bad = [NaN, Infinity, -Infinity, '0', null, undefined];
+    const far = [10_000_000.5, 10_000_001, 30_000_000, 1e9, Number.MAX_VALUE];
+    for (const contentY of [...bad, ...far, ...far.map((y) => -y)]) {
       assert.equal(isFrameMeta({ ...validMeta(), contentY }), false, String(contentY));
     }
   });
@@ -995,6 +1074,7 @@ describe('routeCheck', () => {
           tabId: 5,
           dataUrl,
           meta: validMeta(),
+          documentId: DOC,
         });
       const accepted = routeCheck(make(body(limit)), senderOf('worker'), TARGET.OFFSCREEN, ENV);
       assert.equal(accepted?.ok, true);
@@ -1015,12 +1095,16 @@ describe('routeCheck', () => {
       const drop = (/** @type {Record<string, unknown>} */ f) =>
         makeMessage(MSG.OFF_SESSION_DROP, f);
       assert.equal(
-        routeCheck(drop({ sessionId: SESSION_ID, tabId: 0 }), worker, TARGET.OFFSCREEN, ENV)?.ok,
+        routeCheck(drop({ sessionId: SESSION_ID, tabId: 0, documentId: DOC }), worker, TARGET.OFFSCREEN, ENV)?.ok,
         true,
       );
       assert.deepEqual(
-        routeCheck(drop({ sessionId: SESSION_ID }), worker, TARGET.OFFSCREEN, ENV),
+        routeCheck(drop({ sessionId: SESSION_ID, documentId: DOC }), worker, TARGET.OFFSCREEN, ENV),
         errorResponse(ERR.BAD_MESSAGE, 'Bad field: tabId'),
+      );
+      assert.deepEqual(
+        routeCheck(drop({ sessionId: SESSION_ID, tabId: 0 }), worker, TARGET.OFFSCREEN, ENV),
+        errorResponse(ERR.BAD_MESSAGE, 'Bad field: documentId'),
       );
     });
 
@@ -1064,6 +1148,8 @@ describe('routeCheck', () => {
           title: '',
           host: '',
           tileTier,
+          tileDetail: 'full',
+          documentId: DOC,
         });
       for (const tier of ['high', 'standard']) {
         assert.equal(routeCheck(make(tier), senderOf('worker'), TARGET.OFFSCREEN, ENV)?.ok, true);
@@ -1201,9 +1287,11 @@ describe('sw/download and offscreen/finalize: limits', () => {
         makeMessage('offscreen/finalize', {
           sessionId: SESSION_ID,
           tabId: 5,
+          autoSave: false,
           saveTiles: true,
           saveFull: true,
           folderName,
+          documentId: DOC,
         }),
         senderOf('worker'),
         TARGET.OFFSCREEN,
@@ -1223,6 +1311,8 @@ describe('offscreen/session-open: the host name of the captured page', () => {
         title: 'A page',
         host,
         tileTier: 'high',
+        tileDetail: 'compact',
+        documentId: DOC,
       }),
       senderOf('worker'),
       TARGET.OFFSCREEN,
@@ -1273,6 +1363,7 @@ describe('offscreen/session-open: the host name of the captured page', () => {
       tabId: 5,
       title: 'A page',
       tileTier: 'high',
+      tileDetail: 'compact',
     });
     assert.deepEqual(
       routeCheck(message, senderOf('worker'), TARGET.OFFSCREEN, ENV),
@@ -1327,51 +1418,17 @@ describe('page/show-in-folder', () => {
   });
 });
 
-describe('page/open-options: the sections of the options page', () => {
-  const open = (/** @type {unknown} */ section) =>
-    routeCheck(makeMessage('page/open-options', { section }), senderOf('content'), TARGET.SW, ENV);
-
-  it('accepts save, setup and reconnect', () => {
-    for (const section of ['save', 'setup', 'reconnect']) {
-      assert.deepEqual(open(section), { ok: true, type: 'page/open-options', kind: 'content' }, section);
-    }
-  });
-
-  it('accepts nothing else: not another page of the extension, not a script, not a type', () => {
-    const refused = errorResponse(ERR.BAD_MESSAGE, 'Bad field: section');
-    for (const section of [
-      'welcome', // Only the worker opens it, on install.
-      'Save',
-      'save ',
-      '#save',
-      '../result/result.html',
-      'javascript:alert(1)',
-      '',
-      7,
-      null,
-      undefined,
-      ['save'],
-      { toString: () => 'save' },
-    ]) {
-      assert.deepEqual(open(section), refused, JSON.stringify(section));
-    }
-  });
-
-  it('OPTIONS_SECTIONS lists exactly these three', async () => {
-    const { OPTIONS_SECTIONS } = await import('../../src/shared/constants.js');
-    assert.deepEqual([...OPTIONS_SECTIONS].sort(), ['reconnect', 'save', 'setup']);
-  });
-});
-
 describe('offscreen/finalize: a folder name that needed several passes', () => {
   const finalize = (/** @type {unknown} */ folderName) =>
     routeCheck(
       makeMessage('offscreen/finalize', {
         sessionId: SESSION_ID,
         tabId: 5,
+        autoSave: false,
         saveTiles: true,
         saveFull: true,
         folderName,
+        documentId: DOC,
       }),
       senderOf('worker'),
       TARGET.OFFSCREEN,
@@ -1389,5 +1446,143 @@ describe('offscreen/finalize: a folder name that needed several passes', () => {
 
   it('still refuses a name that is not clean', () => {
     assert.deepEqual(finalize('my.{x}.{y}'), errorResponse(ERR.BAD_MESSAGE, 'Bad field: folderName'));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Version 2 (docs/contracts.md section 8): the shared interfaces of the foundation.
+// ---------------------------------------------------------------------------------------------
+
+describe('version 2: message names, error codes and validators', () => {
+  it('keeps the wire names of the new messages', () => {
+    const wire = {
+      PAGE_SAVE: 'page/save',
+      PAGE_OPEN_WINDOW: 'page/open-window',
+      PAGE_SHELF_OPEN: 'page/shelf-open',
+      PAGE_SHELF_CLIPBOARD_FALLBACK: 'page/shelf-clipboard-fallback',
+      PAGE_DROP_FRAME: 'page/drop-frame',
+      OFF_SAVE_OUTPUT: 'offscreen/save-output',
+      OFF_DROP_FRAME: 'offscreen/drop-frame',
+      OFF_LAST_SAVE: 'offscreen/last-save',
+    };
+    for (const [name, type] of Object.entries(wire)) {
+      assert.equal(/** @type {Record<string, string>} */ (MSG)[name], type, name);
+    }
+  });
+
+  it('keeps the code strings of the two new errors, and they travel like every other code', () => {
+    assert.equal(ERR.CAPTURE_REPLACED, 'E_CAPTURE_REPLACED');
+    assert.equal(ERR.CAPTURE_EXPIRED, 'E_CAPTURE_EXPIRED');
+    assert.deepEqual(
+      toErrorResponse(new SpoolError(ERR.CAPTURE_REPLACED, 'A newer capture replaced this one.')),
+      errorResponse('E_CAPTURE_REPLACED', 'A newer capture replaced this one.'),
+    );
+  });
+
+  it('isTileDetail accepts compact and full, and nothing else', () => {
+    assert.ok(isTileDetail('compact'));
+    assert.ok(isTileDetail('full'));
+    for (const v of ['Compact', 'FULL', '', ' full', 'device', 0, 1, true, null, undefined, {}, [], ['full']]) {
+      assert.equal(isTileDetail(v), false, String(v));
+    }
+  });
+
+  it('isResultView accepts page and window, and nothing else', () => {
+    assert.ok(isResultView('page'));
+    assert.ok(isResultView('window'));
+    for (const v of ['Page', 'tab', 'popup', '', 'window ', 0, true, null, undefined, {}, ['page']]) {
+      assert.equal(isResultView(v), false, String(v));
+    }
+  });
+
+  it('isSaveItem accepts all, full and a tile index', () => {
+    for (const v of ['all', 'full', 0, 1, 19, 399]) assert.ok(isSaveItem(v), String(v));
+    for (const v of ['All', 'ALL', 'tiles', '', '0', -1, 1.5, NaN, Infinity, null, undefined, {}, []]) {
+      assert.equal(isSaveItem(v), false, String(v));
+    }
+  });
+
+  it('page/clipboard-fallback names the item: a tile index or the full image', () => {
+    const fallback = (/** @type {Record<string, unknown>} */ fields) =>
+      routeCheck(makeMessage(MSG.PAGE_CLIPBOARD_FALLBACK, fields), senderOf('content'), TARGET.SW, ENV);
+    assert.equal(fallback({ sessionId: SESSION_ID, item: 0 })?.ok, true);
+    assert.equal(fallback({ sessionId: SESSION_ID, item: 'full' })?.ok, true);
+    assert.deepEqual(
+      fallback({ sessionId: SESSION_ID }),
+      errorResponse(ERR.BAD_MESSAGE, 'Bad field: item'),
+    );
+    assert.deepEqual(
+      fallback({ sessionId: SESSION_ID, item: 'all' }),
+      errorResponse(ERR.BAD_MESSAGE, 'Bad field: item'),
+    );
+  });
+
+  it('only a page asks for a save of its session, and only the capture page asks offscreen/last-save', () => {
+    const save = makeMessage(MSG.PAGE_SAVE, { sessionId: SESSION_ID });
+    assert.equal(routeCheck(save, senderOf('content'), TARGET.SW, ENV)?.ok, true);
+    for (const kind of /** @type {const} */ (['result', 'options', 'offscreen', 'worker', 'unknown'])) {
+      assert.deepEqual(
+        routeCheck(save, senderOf(kind), TARGET.SW, ENV),
+        errorResponse(ERR.FORBIDDEN_SENDER, 'Sender not allowed.'),
+        kind,
+      );
+    }
+    const lastSave = makeMessage(MSG.OFF_LAST_SAVE, {
+      sessionId: SESSION_ID,
+      item: 2,
+      saveTiles: true,
+      saveFull: true,
+      folderName: 'Spool',
+    });
+    assert.equal(routeCheck(lastSave, senderOf('result'), TARGET.OFFSCREEN, ENV)?.ok, true);
+    for (const kind of /** @type {const} */ (['content', 'options', 'offscreen', 'worker', 'unknown'])) {
+      assert.deepEqual(
+        routeCheck(lastSave, senderOf(kind), TARGET.OFFSCREEN, ENV),
+        errorResponse(ERR.FORBIDDEN_SENDER, 'Sender not allowed.'),
+        kind,
+      );
+    }
+  });
+
+  it('a save has no destination field: no sender can name a folder or a path', () => {
+    for (const extra of ['path', 'folder', 'handle', 'url', 'tabId']) {
+      const message = makeMessage(MSG.PAGE_SAVE, { sessionId: SESSION_ID, [extra]: 'x' });
+      assert.deepEqual(
+        routeCheck(message, senderOf('content'), TARGET.SW, ENV),
+        errorResponse(ERR.BAD_MESSAGE, `Unexpected field: ${extra}`),
+      );
+    }
+  });
+});
+
+describe('version 2: the document of the page in worker → offscreen messages', () => {
+  it('every worker message with a tab for a page request carries a documentId (not drop-tab)', () => {
+    for (const [type, spec] of Object.entries(CONTRACT)) {
+      if (spec.target !== 'offscreen' || !spec.from.includes('worker')) continue;
+      const fields = spec.fields();
+      if (!('tabId' in fields)) continue;
+      const expected = type !== 'offscreen/drop-tab';
+      assert.equal('documentId' in fields, expected, type);
+      if (!expected) continue;
+      const { documentId: _omit, ...without } = /** @type {Record<string, unknown>} */ (fields);
+      assert.deepEqual(
+        routeCheck(makeMessage(type, without), senderOf('worker'), TARGET.OFFSCREEN, ENV),
+        errorResponse(ERR.BAD_MESSAGE, 'Bad field: documentId'),
+        type,
+      );
+    }
+  });
+
+  it('isDocumentId accepts 32 hex digits, as Chrome writes them, and nothing else', () => {
+    assert.equal(isDocumentId(DOC), true);
+    assert.equal(isDocumentId(DOC.toLowerCase()), true);
+    for (const bad of BAD_VALUES.documentId) assert.equal(isDocumentId(bad), false, JSON.stringify(bad));
+  });
+
+  it('the capture page messages carry no tab and no document', () => {
+    for (const type of ['offscreen/last-info', 'offscreen/last-get', 'offscreen/last-save']) {
+      const fields = CONTRACT[/** @type {keyof typeof CONTRACT} */ (type)].fields();
+      assert.equal('tabId' in fields || 'documentId' in fields, false, type);
+    }
   });
 });

@@ -4,7 +4,8 @@
  *
  * Usage: node .github/scripts/e2e-summary.mjs <results.json> [label]
  *
- * - <results.json> is the file of the Playwright "json" reporter (see playwright.config.js).
+ * - <results.json> is the file of the Playwright "json" reporter (see playwright.config.js). In a
+ *   sharded job (`--shard`) it holds the tests of that shard only, and the heading names the shard.
  * - The Markdown goes to the file in $GITHUB_STEP_SUMMARY. Without that variable it goes to stdout.
  * - Workflow commands go to stdout: a "warning" for each flaky test (a test that failed, then
  *   passed on a retry) and an "error" for each failed test. A retry must not hide a flaky test.
@@ -136,9 +137,15 @@ function main() {
   const wall = Number(report.stats?.duration ?? 0);
   const workers = report.config?.metadata?.actualWorkers ?? report.config?.workers;
   const verdict = failed.length > 0 ? 'FAILED' : flaky.length > 0 ? 'passed with flaky tests' : 'passed';
+  // A run with --shard holds only the tests of its shard: say which part of the project it is.
+  const shard = report.config?.shard;
+  const part =
+    Number.isInteger(shard?.current) && Number.isInteger(shard?.total)
+      ? `, shard ${shard.current} of ${shard.total}`
+      : '';
 
   /** @type {string[]} */
-  const out = [`### ${label}: ${verdict}`, ''];
+  const out = [`### ${label}${part}: ${verdict}`, ''];
   out.push('| Passed | Flaky | Failed | Skipped | Wall time | Test time (sum) | Workers |');
   out.push('| ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   out.push(

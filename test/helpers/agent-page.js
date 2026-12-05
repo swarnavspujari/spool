@@ -114,7 +114,10 @@ export function agentPage(settings = {}, options = {}) {
           },
         }));
       case MSG.PAGE_GET_CLIPBOARD:
+      case MSG.PAGE_GET_TILE:
         return { ok: true, pngBase64: PNG_BASE64 };
+      case MSG.PAGE_DROP_FRAME:
+        return { ok: true, dropped: true };
       case MSG.PAGE_CLIPBOARD_FALLBACK:
         return { ok: true, copied: true };
       default:
@@ -159,7 +162,15 @@ export function agentPage(settings = {}, options = {}) {
       config: {
         protocolVersion: PROTOCOL_VERSION,
         sessionId: SESSION_ID,
-        settings: { ...DEFAULT_SETTINGS, overlapCss: 100, settleMs: 0, hideOverlays: false, ...settings },
+        // Auto does not start by itself unless a test asks for it.
+        settings: {
+          ...DEFAULT_SETTINGS,
+          overlapCss: 100,
+          settleMs: 0,
+          hideOverlays: false,
+          autoStart: false,
+          ...settings,
+        },
         msg: MSG,
         err: ERR,
         target: TARGET,

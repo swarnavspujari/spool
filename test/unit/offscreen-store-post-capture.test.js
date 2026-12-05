@@ -205,3 +205,21 @@ describe('store: the bytes of the last capture count in the total limit', () => 
     );
   });
 });
+
+describe('the detail of the AI screenshots (version 2, docs/contracts.md section 8)', () => {
+  it('a session keeps the detail that it was opened with, and finalize reads it', async () => {
+    const store = createSessionStore({ ...NO_TIMERS, imageOps: fakeImageOps() });
+    store.open(SESSION, TAB, 'A page', 'high', 'example.com', 'compact');
+    const f = frame(0, 'initial');
+    await store.addFrame(SESSION, TAB, f.dataUrl, f.meta);
+    await store.finish(SESSION, TAB);
+    assert.equal(store.takeForAssembly(SESSION, TAB).tileDetail, 'compact');
+  });
+
+  it('a caller that passes no detail gets full detail: the tiles of version 1', async () => {
+    const store = createSessionStore({ ...NO_TIMERS, imageOps: fakeImageOps() });
+    await capture(store, SESSION, 1);
+    await store.finish(SESSION, TAB);
+    assert.equal(store.takeForAssembly(SESSION, TAB).tileDetail, 'full');
+  });
+});

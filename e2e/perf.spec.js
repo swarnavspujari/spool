@@ -6,8 +6,10 @@
  * device scale 1 (project scale-1; the other scales are not meaningful for these numbers). The
  * panel is 480 x 704 CSS px (viewport 1000 x 800 minus 96 px), a band is 8 px, the sticky header
  * 48 px: 40 screens = 40 * 704 = 28,160 px = 48 + 8 * 3,514 bands. The default step is the panel
- * height minus the overlap of 80 px, so the capture takes about 46 frames. The default limit of
- * 40,000 CSS px is not reached.
+ * height minus the overlap of 160 px (version 2; it was 80), so the capture takes about 52 frames.
+ * The default limit of 100,000 CSS px is not reached. The spec starts Auto itself (the setting
+ * autoStart is off here, so the instrumentation is in place first) and turns autoSave on, because
+ * it measures the save and checks the saved files.
  *
  * What is measured, and where it comes from:
  *  - time per step, capture time (the queue wait for the rate limit included), the time of the
@@ -164,6 +166,13 @@ function freePort() {
 const DEBUG_PORT = await freePort();
 test.use({ extraBrowserArgs: [`--remote-debugging-port=${DEBUG_PORT}`] });
 
+// Auto starts when the spec says so, and Finish saves the files that the spec measures.
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() =>
+    chrome.storage.sync.set({ settings: { autoStart: false, autoSave: true } }),
+  );
+});
+
 /**
  * Script that runs in the offscreen document before the capture finishes. It wraps three browser
  * functions to record time stamps and keeps the records in `globalThis.__spoolPerf`:
@@ -251,7 +260,8 @@ test.describe('performance of a long capture', () => {
 
         // The title of a long capture shows when the copy is done, after the finalize.
         await waitForText(page, COPIED_TITLE, 300_000);
-        await waitForText(page, /\d+ AI screenshots ready · /, 30_000);
+        // Auto-save is on here: the caption names the place of the files.
+        await waitForText(page, /^\d+ AI screenshots · [\d,]+ × [\d,]+ px · Saved to Downloads › Spool$/, 30_000);
 
         const status = await offscreenStatus(context);
         const events = await workerEvents(context);
@@ -433,10 +443,10 @@ ${note}
       message: 'the offscreen document did not close after it held nothing',
     });
 
-    // What the user sees: the shelf has nothing to insert any more.
+    // What the user sees: the shelf has nothing to paste any more.
     await page.bringToFront();
     await startShelf(page);
-    await waitForText(page, 'Nothing to insert yet. Press Alt+Shift+S to spool a page.');
+    await waitForText(page, /^Nothing to paste yet\. Press Alt\+Shift\+S to spool a page\.$/);
     await dismissToast(page);
   },
 );

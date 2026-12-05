@@ -99,6 +99,23 @@ const JS_RULES = [
     pattern: /(?<![.\w$])import\s*\(/g,
     message: 'dynamic import() is forbidden: no dynamic code loading, use static imports',
   },
+  {
+    // Without `externally_connectable` web pages cannot send messages to the extension, but every
+    // other extension can. Only a listener lets a message in, so no code may register one.
+    pattern: /\b(?:onMessageExternal|onConnectExternal)\b/g,
+    message:
+      'runtime.onMessageExternal and runtime.onConnectExternal are forbidden: no other ' +
+      'extension may send Spool messages',
+  },
+  {
+    // `world: 'MAIN'` (also as a quoted key, and with " or `) runs a script in the page's own
+    // JavaScript world, where the page can read and change it. Page scripts stay in the isolated
+    // world, which is the default.
+    pattern: /\bworld\b['"`]?\s*:\s*['"`]MAIN['"`]/g,
+    message:
+      "world: 'MAIN' is forbidden: page scripts run in the isolated world, never in the " +
+      "page's own",
+  },
 ];
 
 /**
@@ -112,10 +129,10 @@ const NO_MESSAGE_LISTENER_DIRS = Object.freeze(['src/result/', 'src/options/']);
 /**
  * `runtime.onMessage` (also `?.`, spaces and line breaks), and a bare `onMessage` name, for
  * example `const { onMessage } = chrome.runtime` or `runtime['onMessage']`. `port.onMessage` is
- * not a runtime message listener, so it stays allowed. Needs the `g` flag.
+ * not a runtime message listener, so it stays allowed. Needs the `g` flag. The external events
+ * (`onMessageExternal`, `onConnectExternal`) are forbidden in all of `src/` by a JS rule.
  */
-const MESSAGE_LISTENER_PATTERN =
-  /\bruntime\s*(?:\?\.|\.)\s*onMessage(?:External)?\b|(?<![.\w$])onMessage(?:External)?\b/g;
+const MESSAGE_LISTENER_PATTERN = /\bruntime\s*(?:\?\.|\.)\s*onMessage\b|(?<![.\w$])onMessage\b/g;
 const MESSAGE_LISTENER_MESSAGE =
   'runtime.onMessage is forbidden in the result and options pages: only the service worker ' +
   'and the offscreen document may listen (full frames are broadcast with runtime.sendMessage)';
@@ -127,8 +144,8 @@ const MESSAGE_LISTENER_MESSAGE =
  *
  * The rules keep image data out of storage (CONTRIBUTING.md): the only storage is the directory
  * handle of the chosen save folder in IndexedDB, and the user's own save. They also keep the
- * folder picker and the permission prompt in pages that have a user click, and the synthetic
- * paste of the shelf in the page scripts.
+ * folder picker and the permission prompt in pages that have a user click, and keep synthetic
+ * paste and drop events out of every file.
  * @type {ReadonlyArray<{ pattern: RegExp, allowed: readonly string[], message: string }>}
  */
 const RESTRICTED_APIS = [
@@ -166,9 +183,13 @@ const RESTRICTED_APIS = [
     message: 'reading the clipboard is forbidden: Spool only writes it',
   },
   {
-    pattern: /\bnew\s+(?:ClipboardEvent|DragEvent)\b/g,
-    allowed: ['src/page/'],
-    message: 'synthetic paste and drop events are allowed only in src/page/ (the shelf)',
+    // Version 2 has no synthetic paste: the user pastes with their own key, and a page script only
+    // writes the clipboard. A made-up paste or drop event would be the deleted "insert all".
+    pattern: /\bnew\s+(?:ClipboardEvent|DragEvent|DataTransfer)\b/g,
+    allowed: [],
+    message:
+      'synthetic paste and drop events are forbidden: the user pastes, Spool only writes the ' +
+      'clipboard',
   },
 ];
 

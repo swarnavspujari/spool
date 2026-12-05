@@ -1,7 +1,13 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { fitsOneImage, isScaledTile, planTiles, tileGeometry } from '../../src/lib/tiles.js';
+import {
+  fitsOneImage,
+  isScaledTile,
+  planCaptureTiles,
+  planTiles,
+  tileGeometry,
+} from '../../src/lib/tiles.js';
 import { PATCH_PX, TILE_OVERLAP_PX, TILE_TIERS } from '../../src/shared/constants.js';
 
 /**
@@ -434,5 +440,72 @@ describe('fitsOneImage and isScaledTile', () => {
   it('is false for more than one tile and for no tile', () => {
     assert.equal(fitsOneImage(planTiles(1000, 20_000, 'high'), 1000), false);
     assert.equal(fitsOneImage([], 1000), false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// planCaptureTiles: the entry point of the offscreen document (docs/contracts.md section 8).
+// These are the rules that hold for every version of the function. The tiles package adds the
+// tests for compact output, balanced heights and cuts in blank rows.
+// ---------------------------------------------------------------------------------------------
+
+describe('planCaptureTiles: the rules that every version keeps', () => {
+  const SIZES = /** @type {Array<[number, number]>} */ ([
+    [1152, 1350],
+    [1152, 2577],
+    [1152, 60_000],
+    [1500, 9000],
+    [2880, 20_000],
+    [3840, 7000],
+    [640, 300_000],
+  ]);
+
+  it('with full detail and no row data it makes as many tiles as planTiles', () => {
+    for (const tier of TIERS) {
+      for (const [widthPx, heightPx] of SIZES) {
+        const plans = planCaptureTiles({ widthPx, heightPx, tier, detail: 'full', scale: 1.5 });
+        assert.equal(plans.length, planTiles(widthPx, heightPx, tier).length, `${tier} ${widthPx}x${heightPx}`);
+      }
+    }
+  });
+
+  it('covers every row, top to bottom, with tiles inside the limits of the tier', () => {
+    for (const tier of TIERS) {
+      const { maxLongEdgePx, maxPatches } = TILE_TIERS[tier];
+      for (const detail of /** @type {const} */ (['full', 'compact'])) {
+        for (const [widthPx, heightPx] of SIZES) {
+          const plans = planCaptureTiles({ widthPx, heightPx, tier, detail, scale: 1.5 });
+          const label = `${tier} ${detail} ${widthPx}x${heightPx}`;
+          assert.ok(plans.length >= 1, label);
+          let coveredTo = 0;
+          plans.forEach((plan, i) => {
+            assert.equal(plan.index, i, label);
+            assert.ok(plan.srcY <= coveredTo, `${label}: no gap before tile ${i}`);
+            assert.ok(plan.srcHeight >= 1 && plan.outHeight >= 1 && plan.outWidth >= 1, label);
+            assert.ok(plan.outWidth <= maxLongEdgePx && plan.outHeight <= maxLongEdgePx, label);
+            assert.ok(patchCount(plan.outWidth, plan.outHeight) <= maxPatches, label);
+            coveredTo = Math.max(coveredTo, plan.srcY + plan.srcHeight);
+          });
+          assert.equal(plans[0]?.srcY, 0, label);
+          assert.equal(coveredTo, heightPx, label);
+        }
+      }
+    }
+  });
+
+  it('needs no detail and no scale: a caller of version 1 gets the plan of planTiles', () => {
+    assert.deepEqual(
+      planCaptureTiles({ widthPx: 1000, heightPx: 1640, tier: 'high' }),
+      planTiles(1000, 1640, 'high'),
+    );
+  });
+
+  it('refuses a bad size or tier like planTiles does', () => {
+    assert.throws(() => planCaptureTiles({ widthPx: 0, heightPx: 10, tier: 'high' }), RangeError);
+    assert.throws(() => planCaptureTiles({ widthPx: 10, heightPx: 0, tier: 'high' }), RangeError);
+    assert.throws(
+      () => planCaptureTiles({ widthPx: 10, heightPx: 10, tier: /** @type {any} */ ('huge') }),
+      RangeError,
+    );
   });
 });

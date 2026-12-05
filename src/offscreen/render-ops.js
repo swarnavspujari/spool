@@ -18,7 +18,8 @@ export function createRenderOps() {
       const renderer = createRenderer({ store, pieces, widthPx, totalHeight });
       return {
         renderTile: (plan) => renderer.renderTile(plan),
-        buildFullPng: () => renderer.buildFullPng(),
+        // Without a progress callback; with `onRowInk` the build also measures the blank rows.
+        buildFullPng: (onRowInk) => renderer.buildFullPng(undefined, onRowInk),
         dispose: () => store.dispose(),
       };
     },

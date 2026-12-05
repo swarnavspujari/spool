@@ -4,8 +4,9 @@ This guide is for the maintainer. A release is a tag. Pushing `vX.Y.Z` on a comm
 builds the zip, writes the notes, publishes a GitHub release and, when enabled, uploads the zip to
 the Chrome Web Store. Everything between the tag and the release is automatic.
 
-The first public tag is `v1.1.0`. The repository history was rebuilt before publication, so no
-earlier tag is public. 1.0.0 stays in `CHANGELOG.md` as history only.
+The first public tag was `v1.1.0`. The repository history was rebuilt before publication, so no
+earlier tag is public. 1.0.0 stays in `CHANGELOG.md` as history only. `v2.0.0` is the copy-first
+release.
 
 ## One-time repository setup
 
@@ -25,6 +26,14 @@ Do this before the first tag.
 
 Immutable releases and the tag ruleset must exist before the first tag. An immutable release keeps
 its assets and tag after publication, so nobody can replace the zip afterwards.
+
+**The stable-name asset must exist before the tag.** Every release has three assets:
+`spool-X.Y.Z.zip`, `spool-X.Y.Z.zip.sha256` and `spool.zip`, a byte-identical copy of the first.
+The README and the install and update guides link to
+`https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip`, which resolves to
+the `spool.zip` of the newest release. An immutable release cannot get an asset after it is
+published, so a tag whose workflow did not upload `spool.zip` can only be fixed by the next
+version. Check that the workflow uploads it (see "Dry run") before you push the first tag.
 
 ## Make a release
 
@@ -50,7 +59,7 @@ its assets and tag after publication, so nobody can replace the zip afterwards.
 
    Only repository admins can push a `v*` tag.
 7. **Watch the workflow.** Run `gh run watch`, or open the **Release** run under Actions.
-8. **Verify the release** (below).
+8. **Verify the release** (below), including the direct download link.
 9. **Update the store item** if the store job is on. See
    [publishing-to-chrome-web-store.md](publishing-to-chrome-web-store.md).
 
@@ -59,7 +68,9 @@ its assets and tag after publication, so nobody can replace the zip afterwards.
 Open Actions, choose **Release**, click **Run workflow** on a branch. A dry run builds the zip
 twice and compares them, checks the changelog section, shows the release notes in the job summary
 and keeps the zip as a workflow artifact for seven days. It skips the tag and CI checks and
-publishes nothing. Use it to test the install from the artifact before you tag.
+publishes nothing. Use it to test the install from the artifact before you tag. The artifact
+`spool-release` must list four files: `spool-X.Y.Z.zip`, `spool-X.Y.Z.zip.sha256`, `spool.zip`
+and `RELEASE_NOTES.md`.
 
 ## What the release workflow does
 
@@ -73,16 +84,18 @@ publishes nothing. Use it to test the install from the artifact before you tag.
    Actions. It fails otherwise, so wait for CI before you tag.
 3. Builds the zip twice with `scripts/package.mjs`, which uses Node built-ins only, and fails if
    the two differ.
-4. Writes the release notes with `.github/scripts/release-notes.mjs` (below).
-5. Uploads the zip, its `.sha256` file and the notes as one artifact.
+4. Copies the zip to `spool.zip`, the stable-name asset.
+5. Writes the release notes with `.github/scripts/release-notes.mjs` (below).
+6. Uploads the zip, its `.sha256` file, `spool.zip` and the notes as one artifact.
 
 **publish** (write access, no checkout, no npm):
 
-1. Downloads the artifact and checks that it holds exactly the three expected files and that the
-   hashes match.
+1. Downloads the artifact and checks that it holds exactly the four expected files, that the
+   hashes match, and that `spool.zip` and `spool-X.Y.Z.zip` are byte-identical (`cmp`).
 2. Attests the zip with GitHub's build provenance, which ties it to this workflow, commit and tag.
-3. Creates the release as a draft, uploads the files, then publishes it. Immutable releases need
-   that order.
+   An attestation is by digest, and `spool.zip` has the same digest, so it is covered.
+3. Creates the release as a draft, uploads the three assets, then publishes it. Immutable releases
+   need that order.
 4. Runs `gh release verify`. It warns, and does not fail, when immutable releases are off.
 
 **store** (optional): uploads the same zip to the Chrome Web Store. It runs only for a tag push,
@@ -102,8 +115,9 @@ tag and the line says "unchanged".
 
 ## Verify the release
 
-1. Open the release page. It lists `spool-X.Y.Z.zip`, `spool-X.Y.Z.zip.sha256` and the notes.
-2. Download both files into one folder and check the hash. On Mac and Linux, run
+1. Open the release page. It lists `spool-X.Y.Z.zip`, `spool-X.Y.Z.zip.sha256`, `spool.zip` and
+   the notes.
+2. Download both versioned files into one folder and check the hash. On Mac and Linux, run
    `shasum -a 256 -c spool-X.Y.Z.zip.sha256`. On Windows, run
    `Get-FileHash .\spool-X.Y.Z.zip -Algorithm SHA256` and compare it with the text of the
    `.sha256` file.
@@ -113,9 +127,22 @@ tag and the line says "unchanged".
    gh attestation verify spool-X.Y.Z.zip --repo swarnavspujari/spool
    gh release verify vX.Y.Z --repo swarnavspujari/spool
    gh release verify-asset vX.Y.Z spool-X.Y.Z.zip --repo swarnavspujari/spool
+   gh release verify-asset vX.Y.Z spool.zip --repo swarnavspujari/spool
    ```
 
-4. Install the zip in a fresh browser profile and run the manual checks below.
+4. **Check the direct link.** The link resolves to the newest published release, so do this right
+   after the release. Run `gh release view vX.Y.Z --repo swarnavspujari/spool --json assets
+   --jq '.assets[].name'`: it must print the three asset names. Then download the link:
+
+   ```text
+   curl -L -o spool-latest.zip https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip
+   shasum -a 256 spool-latest.zip spool-X.Y.Z.zip
+   gh attestation verify spool-latest.zip --repo swarnavspujari/spool
+   ```
+
+   Both hashes must be equal. On Windows, use `Get-FileHash` on each file. The first time, also
+   open the link in a browser: it must start a download of `spool.zip`, not show a 404 page.
+5. Install the zip in a fresh browser profile and run the manual checks below.
 
 To rebuild the zip yourself, run `git checkout vX.Y.Z` and `node scripts/package.mjs`. The bytes
 match when you use the same Node.js major version as the release workflow, which reads `.nvmrc`. A
@@ -130,13 +157,22 @@ Linux desktop, say that those platforms are untested.
 
 In a fresh profile, with the zip build:
 
-- The Welcome tab opens. **Save to Pictures › Screenshots** opens the folder window in Pictures,
-  and the save works after the prompt.
-- A capture of a long page copies and saves. Ctrl+V (Cmd+V) pastes the full image.
-- Insert last capture works in a browser chat tab, and shows the source and the destination host.
-- Close the Welcome tab and capture: the toast can offer **Reconnect** and the files can land in
-  Downloads. The prompt offers **Allow on every visit**, and after you choose it a capture saves to
-  the folder with no prompt, also after a browser restart.
+- The Welcome tab opens, shows three steps and asks nothing about folders.
+- A capture of a long page puts screenshot 1 on the clipboard and writes no file. Ctrl+V (Cmd+V)
+  pastes it. The toast stays, and each number copies its screenshot and keeps its state.
+- In a real chat site, logged in (claude.ai, chatgpt.com, gemini), with the composer focused and
+  unfocused, and after you start a new chat: press Alt+Shift+V, click 1, paste with Ctrl+V once
+  for each screenshot, and check that each paste loads the next one. Nobody has done this yet. Record what
+  each site does.
+- **Desktop app.** Click **Desktop app**, press a digit key, switch to a desktop app and a
+  terminal, and paste. Switch back and check that the next screenshot was copied.
+- **Save.** Press **Save** with no folder chosen: the files land in `Downloads/Spool`. Choose a
+  folder in Settings, press **Save**, close the Spool tabs, restart the browser, press **Save**
+  again, and check that the toast opens the capture page and that one click there saves to the
+  folder. Look at the browser prompt: if it offers **Allow on every visit**, record it. Nobody has
+  seen this prompt for an extension yet.
+- Turn on "Save every capture" and check that a folder that needs permission writes nothing and does
+  not use Downloads.
 - The shortcuts match the Settings page. On a Mac they are Control+Shift+S and Control+Shift+V.
 
 ## When a release fails

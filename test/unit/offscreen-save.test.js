@@ -1,7 +1,9 @@
 // @ts-check
 /**
  * The save step (docs/contracts.md 7.3): the folder writer with an in-memory directory, and the
- * saver that chooses between the chosen folder and chrome.downloads.
+ * saver that chooses between the chosen folder and chrome.downloads. Version 2: a chosen folder
+ * that cannot be written never falls back to Downloads (more cases in
+ * offscreen-save-rules.test.js).
  */
 
 import assert from 'node:assert/strict';
@@ -384,7 +386,7 @@ describe('saver: a folder below the folder that the user picked', () => {
     assert.equal(folder.dirs.size, 1, 'only the folder of the AI screenshots');
   });
 
-  it('goes to Downloads and asks to reconnect when access is not granted', async () => {
+  it('writes nothing and asks for access when access is not granted (no Downloads)', async () => {
     for (const permission of /** @type {const} */ (['prompt', 'denied'])) {
       const pictures = makeDir('Pictures');
       const { saver, downloadCalls } = makeSaver({
@@ -392,41 +394,63 @@ describe('saver: a folder below the folder that the user picked', () => {
         subPath: ['Screenshots'],
         permission,
       });
-      const { save } = await saver.save(request());
-      assert.equal(save.location, 'downloads', permission);
-      assert.equal(save.needsPermission, true, permission);
-      assert.equal(save.folderLabel, 'Pictures/Screenshots', permission);
+      const { save, warnings } = await saver.save(request());
+      assert.deepEqual(
+        save,
+        {
+          location: 'none',
+          label: 'Not saved',
+          files: 0,
+          needsPermission: true,
+          folderLabel: 'Pictures/Screenshots',
+        },
+        permission,
+      );
+      assert.deepEqual(warnings, []);
       assert.equal(pictures.dirs.size, 0, 'nothing is made without access');
-      assert.equal(downloadCalls.length, 1);
+      assert.equal(downloadCalls.length, 0, 'no download');
     }
   });
 
-  it('goes to Downloads and asks to reconnect when the picked folder is gone', async () => {
+  it('says folderMissing when the picked folder is gone, and writes nowhere', async () => {
     const pictures = makeDir('Pictures', { missing: true });
     const { saver, downloadCalls } = makeSaver({ folder: pictures, subPath: ['Screenshots'] });
     const { save, warnings } = await saver.save(request());
-    assert.equal(save.location, 'downloads');
-    assert.equal(save.needsPermission, true, 'the toast offers Reconnect, and Reconnect says it is gone');
-    assert.equal(save.folderLabel, 'Pictures/Screenshots');
-    assert.deepEqual(warnings, ['Could not write to the chosen folder. Saved to Downloads instead.']);
-    assert.equal(downloadCalls.length, 1);
+    assert.deepEqual(save, {
+      location: 'none',
+      label: 'Not saved',
+      files: 0,
+      needsPermission: false,
+      folderMissing: true,
+      folderLabel: 'Pictures/Screenshots',
+    });
+    assert.deepEqual(warnings, []);
+    assert.equal(downloadCalls.length, 0);
   });
 
   it('also finds a gone folder that has no sub folder (version 1.0.0)', async () => {
     const gone = makeDir('Screenshots', { missing: true });
-    const { save } = await makeSaver({ folder: gone, subPath: [] }).saver.save(request());
-    assert.equal(save.location, 'downloads');
-    assert.equal(save.needsPermission, true);
+    const { saver, downloadCalls } = makeSaver({ folder: gone, subPath: [] });
+    const { save } = await saver.save(request());
+    assert.equal(save.location, 'none');
+    assert.equal(save.folderMissing, true);
+    assert.equal(save.needsPermission, false);
+    assert.equal(downloadCalls.length, 0);
   });
 
-  it('does not ask to reconnect for a write error that is not about access', async () => {
+  it('reports a write error that is not about access, and does not download', async () => {
     const pictures = makeDir('Pictures', { failWriteOf: `${BASE}.png` });
-    const { save } = await makeSaver({ folder: pictures, subPath: ['Screenshots'] }).saver.save(
-      request(),
-    );
-    assert.equal(save.location, 'downloads');
-    assert.equal(save.needsPermission, false);
-    assert.equal(save.folderLabel, undefined);
+    const { saver, downloadCalls } = makeSaver({ folder: pictures, subPath: ['Screenshots'] });
+    const { save } = await saver.save(request());
+    assert.deepEqual(save, {
+      location: 'none',
+      label: 'Not saved',
+      files: 0,
+      needsPermission: false,
+      error: 'Could not write to the chosen folder.',
+      folderLabel: 'Pictures/Screenshots',
+    });
+    assert.equal(downloadCalls.length, 0);
   });
 });
 
@@ -483,87 +507,110 @@ describe('saver: downloads', () => {
     });
   });
 
-  it('falls back to downloads and asks for access when the folder is not granted', async () => {
+  it('does not download when a chosen folder is not granted: it names the folder', async () => {
     for (const permission of /** @type {const} */ (['prompt', 'denied'])) {
       const folder = makeDir();
       const { saver, downloadCalls } = makeSaver({ folder, permission });
       const { save, warnings } = await saver.save(request());
-      assert.equal(save.location, 'downloads', permission);
+      assert.equal(save.location, 'none', permission);
       assert.equal(save.needsPermission, true, permission);
-      assert.equal(save.folderLabel, 'Screenshots', 'the toast names the folder to reconnect');
+      assert.equal(save.folderLabel, 'Screenshots', 'the page names the folder that needs a click');
       assert.deepEqual(warnings, []);
-      assert.equal(downloadCalls.length, 1);
+      assert.equal(downloadCalls.length, 0);
       assert.deepEqual(listFiles(folder), [], 'nothing written without access');
     }
   });
 
   it('treats a permission state that cannot be read as denied', async () => {
-    const { saver } = makeSaver({ folder: makeDir(), permissionFails: true });
+    const { saver, downloadCalls } = makeSaver({ folder: makeDir(), permissionFails: true });
     const { save } = await saver.save(request());
-    assert.equal(save.location, 'downloads');
+    assert.equal(save.location, 'none');
     assert.equal(save.needsPermission, true);
+    assert.equal(downloadCalls.length, 0);
   });
 
-  it('treats a store that cannot be read as "no folder chosen"', async () => {
-    const { saver } = makeSaver({ storeFails: true });
+  it('writes nothing when the store cannot be read: a folder may be chosen, so no Downloads', async () => {
+    const { saver, downloadCalls } = makeSaver({ storeFails: true });
     const { save } = await saver.save(request());
-    assert.equal(save.location, 'downloads');
-    assert.equal(save.needsPermission, false);
+    assert.deepEqual(save, {
+      location: 'none',
+      label: 'Not saved',
+      files: 0,
+      needsPermission: false,
+      error: 'Spool could not read where to save. Try again.',
+    });
+    assert.equal(downloadCalls.length, 0);
   });
 
-  it('falls back to downloads with a warning when a write in the folder fails', async () => {
+  it('reads the target with readSaveTarget when the store has it: null is "no folder"', async () => {
+    let fails = true;
+    const downloads = [];
+    const saver = createSaver({
+      folderStore: {
+        getSaveTarget: async () => null, // the lenient reader would hide the failure
+        readSaveTarget: async () => {
+          if (fails) throw new Error('IndexedDB failed');
+          return null;
+        },
+        folderPermission: async () => 'granted',
+      },
+      requestDownloads: async (files) => {
+        downloads.push(files);
+        return { saved: files.length, rejected: 0, interrupted: 0 };
+      },
+      makeUrl: () => 'blob:chrome-extension://x/1',
+      revokeUrl: () => {},
+    });
+    const failed = await saver.save(request());
+    assert.equal(failed.save.location, 'none');
+    assert.match(failed.save.error ?? '', /could not read where to save/);
+    assert.equal(downloads.length, 0);
+    fails = false;
+    const saved = await saver.save(request());
+    assert.equal(saved.save.location, 'downloads', 'no folder chosen: Downloads');
+  });
+
+  it('does not download when a write in the folder fails before the first file', async () => {
     const folder = makeDir('Screenshots', { failWriteOf: `${BASE}.png` });
     const { saver, downloadCalls } = makeSaver({ folder });
     const { save, warnings } = await saver.save(request());
-    assert.equal(save.location, 'downloads');
+    assert.equal(save.location, 'none');
     assert.equal(save.needsPermission, false, 'not an access problem');
-    assert.deepEqual(warnings, ['Could not write to the chosen folder. Saved to Downloads instead.']);
-    assert.equal(downloadCalls.length, 1);
+    assert.equal(save.error, 'Could not write to the chosen folder.');
+    assert.deepEqual(warnings, [], 'no line about Downloads');
+    assert.equal(downloadCalls.length, 0);
   });
 
-  it('says how many files stay in the folder when the write stops half way', async () => {
+  it('keeps the files of a write that stops half way, and says how many failed', async () => {
     // The full image and the first screenshot are written, the second one fails.
     const folder = makeDir('Screenshots', { failWriteOf: 'screenshot-02-of-03.png' });
     const { saver, downloadCalls } = makeSaver({ folder });
     const { save, warnings } = await saver.save(request());
-    assert.equal(save.location, 'downloads');
-    assert.equal(save.files, 4, 'the whole set went to Downloads');
-    assert.deepEqual(warnings, [
-      'Writing to Screenshots stopped after 2 of 4 files. They stay there. ' +
-        'All files went to Downloads instead.',
-    ]);
-    assert.equal(downloadCalls.length, 1);
+    assert.deepEqual(save, {
+      location: 'folder',
+      label: 'Screenshots',
+      files: 2,
+      needsPermission: false,
+      failed: 2,
+      error: 'Some files could not be saved.',
+    });
+    assert.deepEqual(warnings, []);
+    assert.equal(downloadCalls.length, 0, 'no copy to Downloads');
     assert.deepEqual(listFiles(folder), [
       `${BASE}.png`,
       `Spool for AI/${BASE}/screenshot-01-of-03.png`,
     ]);
   });
 
-  it('does not promise Downloads when Downloads fails too', async () => {
-    const folder = makeDir('Screenshots', { failWriteOf: 'screenshot-02-of-03.png' });
-    const { saver } = makeSaver({
-      folder,
-      downloads: (files) => ({ saved: 0, rejected: 0, interrupted: files.length }),
-    });
-    const { save, warnings } = await saver.save(request());
-    assert.equal(save.location, 'none');
-    assert.deepEqual(warnings, ['Writing to Screenshots stopped after 2 of 4 files. They stay there.']);
-    const noneAtAll = makeSaver({
-      folder: makeDir('Screenshots', { failWriteOf: `${BASE}.png` }),
-      downloads: (files) => ({ saved: 0, rejected: 0, interrupted: files.length }),
-    });
-    assert.deepEqual((await noneAtAll.saver.save(request())).warnings, [
-      'Could not write to the chosen folder.',
-    ]);
-  });
-
   it('asks for access when the folder refuses the write with NotAllowedError', async () => {
     const folder = makeDir('Screenshots', { denyWrites: true });
-    const { saver } = makeSaver({ folder });
+    const { saver, downloadCalls } = makeSaver({ folder });
     const { save, warnings } = await saver.save(request());
-    assert.equal(save.location, 'downloads');
+    assert.equal(save.location, 'none');
     assert.equal(save.needsPermission, true);
-    assert.equal(warnings.length, 1);
+    assert.equal(save.folderLabel, 'Screenshots');
+    assert.deepEqual(warnings, []);
+    assert.equal(downloadCalls.length, 0);
   });
 
   it('tries the whole set again without the title when Chrome refuses the first names', async () => {
@@ -614,6 +661,138 @@ describe('saver: downloads', () => {
       failed: 1,
       error: 'Some files could not be saved.',
     });
+  });
+});
+
+describe('saver: the saves of one capture', () => {
+  const ID = '22222222-2222-4222-8222-222222222222';
+
+  it('a retry after a save that stopped part-way writes only the files that failed', async () => {
+    const options = { failWriteOf: 'screenshot-02-of-03.png' };
+    const folder = makeDir('Screenshots', options);
+    const { saver } = makeSaver({ folder });
+    const first = await saver.save(request({ captureId: ID }));
+    assert.equal(first.save.files, 2);
+    assert.equal(first.save.failed, 2);
+    // The disk has room again: the retry writes screenshots 2 and 3, in the same folder.
+    delete (/** @type {any} */ (options)).failWriteOf;
+    const fullBefore = folder.files.get(`${BASE}.png`);
+    const retry = await saver.save(request({ captureId: ID }));
+    assert.deepEqual(retry.save, { location: 'folder', label: 'Screenshots', files: 4, needsPermission: false });
+    assert.deepEqual(listFiles(folder), [
+      `${BASE}.png`,
+      `Spool for AI/${BASE}/screenshot-01-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-02-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-03-of-03.png`,
+    ], 'no second set "(2)"');
+    assert.equal(folder.files.get(`${BASE}.png`), fullBefore, 'the full image is not written again');
+  });
+
+  it('screenshots saved one at a time go into one capture folder', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    for (const only of [0, 2, 'full']) {
+      const { save } = await saver.save(request({ captureId: ID, only: /** @type {any} */ (only) }));
+      assert.equal(save.files, 1);
+    }
+    assert.deepEqual(listFiles(folder), [
+      `${BASE}.png`,
+      `Spool for AI/${BASE}/screenshot-01-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-03-of-03.png`,
+    ]);
+    // A save of every file afterwards writes the one that is missing, in the same folder.
+    const all = await saver.save(request({ captureId: ID }));
+    assert.equal(all.save.files, 4);
+    assert.equal(listFiles(folder).length, 4);
+    assert.ok(listFiles(folder).every((path) => !path.includes('(2)')));
+  });
+
+  it('two screenshots saved at the same time also go into one capture folder', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    const saves = await Promise.all(
+      [0, 1].map((only) => saver.save(request({ captureId: ID, only }))),
+    );
+    assert.deepEqual(saves.map((s) => s.save.files), [1, 1]);
+    // The next save of every file writes only what is missing: no second set.
+    const all = await saver.save(request({ captureId: ID }));
+    assert.equal(all.save.files, 4);
+    assert.deepEqual(listFiles(folder), [
+      `${BASE}.png`,
+      `Spool for AI/${BASE}/screenshot-01-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-02-of-03.png`,
+      `Spool for AI/${BASE}/screenshot-03-of-03.png`,
+    ]);
+  });
+
+  it('another capture, or a save with no capture ID, still gets a free name', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    await saver.save(request({ captureId: ID }));
+    await saver.save(request({ captureId: '33333333-3333-4333-8333-333333333333' }));
+    await saver.save(request());
+    const names = listFiles(folder).filter((path) => !path.includes('/'));
+    assert.deepEqual(names, [`${BASE} (2).png`, `${BASE} (3).png`, `${BASE}.png`]);
+  });
+
+  it('a file that is there but was not written for this capture is never replaced', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    await saver.save(request({ captureId: ID, only: 0 }));
+    // Someone else's file stands where screenshot 2 of this capture goes.
+    const theirs = blob(1);
+    folder.dirs.get('Spool for AI').dirs.get(BASE).files.set('screenshot-02-of-03.png', theirs);
+    const { save } = await saver.save(request({ captureId: ID }));
+    assert.equal(save.files, 4);
+    assert.equal(folder.dirs.get('Spool for AI').dirs.get(BASE).files.get('screenshot-02-of-03.png'), theirs);
+    assert.ok(listFiles(folder).includes(`${BASE} (2).png`), 'a new set under a free name');
+  });
+
+  it('a retry in Downloads downloads only the files that did not complete', async () => {
+    const { saver, downloadCalls } = makeSaver({
+      downloads: (files, call) =>
+        call === 0
+          ? { saved: 3, rejected: 0, interrupted: 1, done: [true, true, false, true] }
+          : { saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) },
+    });
+    const first = await saver.save(request({ captureId: ID }));
+    assert.equal(first.save.failed, 1);
+    const retry = await saver.save(request({ captureId: ID }));
+    assert.deepEqual(downloadCalls[1]?.map((f) => f.path), [
+      `Spool/Spool for AI/${BASE}/screenshot-02-of-03.png`,
+    ]);
+    assert.deepEqual(retry.save, { location: 'downloads', label: 'Downloads/Spool', files: 4, needsPermission: false });
+  });
+
+  it('one screenshot saved again after a full save is written again, in the same set', async () => {
+    const { saver, downloadCalls } = makeSaver({
+      downloads: (files) => ({ saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) }),
+    });
+    await saver.save(request({ captureId: ID }));
+    const one = await saver.save(request({ captureId: ID, only: 1 }));
+    assert.deepEqual(downloadCalls[1]?.map((f) => f.path), [`Spool/Spool for AI/${BASE}/screenshot-02-of-03.png`]);
+    assert.equal(one.save.files, 1);
+    assert.equal(one.save.error, undefined);
+
+    const folder = makeDir('Screenshots');
+    const inFolder = makeSaver({ folder });
+    await inFolder.saver.save(request({ captureId: ID }));
+    const again = await inFolder.saver.save(request({ captureId: ID, only: 1 }));
+    assert.equal(again.save.files, 1);
+    assert.equal(listFiles(folder).length, 4, 'the same file, not a second set');
+  });
+
+  it('the saver forgets the oldest capture after MAX_REMEMBERED_CAPTURES', async () => {
+    const folder = makeDir('Screenshots');
+    const { saver } = makeSaver({ folder });
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    for (const id of ids) await saver.save(request({ captureId: id, only: 0, title: `T ${id}` }));
+    // 'a' is forgotten: a second save of it goes to a new folder; 'e' is remembered.
+    await saver.save(request({ captureId: 'a', only: 1, title: 'T a' }));
+    await saver.save(request({ captureId: 'e', only: 1, title: 'T e' }));
+    const tiles = [...folder.dirs.get('Spool for AI').dirs.keys()].sort();
+    assert.ok(tiles.some((name) => name.endsWith('T a (2)')), tiles.join(', '));
+    assert.ok(!tiles.some((name) => name.endsWith('T e (2)')), tiles.join(', '));
   });
 });
 

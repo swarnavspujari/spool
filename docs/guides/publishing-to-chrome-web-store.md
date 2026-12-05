@@ -104,7 +104,8 @@ commit, and rotate it once a year. If it leaks, delete the key in Google Cloud a
 
 `.github/workflows/release.yml` runs the `store` job after the `publish` job succeeded, for a tag
 push. It downloads the same release artifact, so the store gets the same bytes as the GitHub
-release. `.github/scripts/cws-upload.mjs` then:
+release. It uploads `spool-<version>.zip`; `spool.zip` in the artifact is a byte-identical copy
+for the stable download link and is not used. `.github/scripts/cws-upload.mjs` then:
 
 1. Signs a token request with the service account key (RS256) and exchanges it for an access
    token with the `chromewebstore` scope.
@@ -143,8 +144,11 @@ permission also needs a security review. See the "Add a permission" section of
   description. Google's listing rules forbid claiming endorsement or affiliation, and a list of
   brands without added value counts as keyword spam. Say "your AI" or "AI chat tools". The listing
   file says that Spool is independent. Take screenshots of a neutral page, not of a branded chat.
-- Describe the insert shortcut honestly. It puts files into a page with a synthetic paste event.
-  The listing file explains it as part of the one purpose, delivering the capture.
+- Describe the Alt+Shift+V shortcut honestly. It opens a card that copies nothing until the user
+  clicks a number, then copies that screenshot to the clipboard, and the user pastes with their own
+  Ctrl+V. Spool makes no paste event and writes
+  nothing into the page. The listing file explains the card as part of the one purpose, delivering
+  the capture.
 - Names are not unique in the store, and other items already use "Spool". Say "Spool (scrolling
   screenshot)" in the summary to avoid confusion. If you rename the item, change the manifest
   `name` and the docs in one commit.

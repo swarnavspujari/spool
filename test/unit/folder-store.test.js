@@ -10,7 +10,9 @@ import {
   ensureSubPath,
   folderExists,
   folderPermission,
+  folderState,
   pickSaveFolder,
+  requestFolderAccess,
   requestFolderPermission,
 } from '../../src/ui/folder-store.js';
 
@@ -268,6 +270,19 @@ test('folder store: getSaveTarget never throws, also when the database fails', a
   assert.equal(await none.getSaveTarget(), null);
 });
 
+test('folder store: readSaveTarget tells "no folder chosen" from "could not read"', async () => {
+  // No folder: null, as getSaveTarget.
+  assert.equal(await storeOn(fakeIndexedDB()).readSaveTarget(), null);
+  // A folder: the same target as getSaveTarget.
+  const idb = fakeIndexedDB();
+  const store = storeOn(idb);
+  await store.setSaveFolder(/** @type {any} */ (fakeHandle('Pictures')), ['Screenshots']);
+  assert.deepEqual(await store.readSaveTarget(), await store.getSaveTarget());
+  // The database fails: a folder may be chosen, so it throws instead of saying "none".
+  await assert.rejects(storeOn(fakeIndexedDB({ failOpen: true })).readSaveTarget());
+  await assert.rejects(storeOn(fakeIndexedDB({ failTransaction: true })).readSaveTarget());
+});
+
 test('cleanSubPath: keeps up to two clean names and nothing else', () => {
   assert.deepEqual(cleanSubPath(['Screenshots']), ['Screenshots']);
   assert.deepEqual(cleanSubPath(['Spool', 'Shots 2026']), ['Spool', 'Shots 2026']);
@@ -432,6 +447,70 @@ test('requestFolderPermission: without a click the browser refuses, and the stat
   assert.equal(await requestFolderPermission(/** @type {any} */ (gone)), 'denied');
 });
 
+test('requestFolderAccess: the user answered, so the prompt was shown', async () => {
+  const handle = fakeHandle('A', { query: 'prompt', request: 'granted' });
+  assert.deepEqual(await requestFolderAccess(/** @type {any} */ (handle)), {
+    state: 'granted',
+    prompted: true,
+    error: '',
+  });
+  assert.deepEqual(handle.calls, [['request', { mode: 'readwrite' }]]);
+  const refused = fakeHandle('A', { request: 'denied' });
+  assert.deepEqual(await requestFolderAccess(/** @type {any} */ (refused)), {
+    state: 'denied',
+    prompted: true,
+    error: '',
+  });
+  // The user closed the prompt: the browser says "prompt" and that is an answer.
+  const dismissed = fakeHandle('A', { request: 'prompt' });
+  assert.equal((await requestFolderAccess(/** @type {any} */ (dismissed))).prompted, true);
+});
+
+test('requestFolderAccess: a prompt that was not shown says so (no user activation)', async () => {
+  for (const name of ['SecurityError', 'NotAllowedError']) {
+    const handle = fakeHandle('A', {
+      query: 'prompt',
+      request: new DOMException('Needs a click', name),
+    });
+    assert.deepEqual(await requestFolderAccess(/** @type {any} */ (handle)), {
+      state: 'prompt',
+      prompted: false,
+      error: name,
+    });
+  }
+  // The state is the one that the browser reports without a prompt.
+  const granted = fakeHandle('A', {
+    query: 'granted',
+    request: new DOMException('Needs a click', 'SecurityError'),
+  });
+  const access = await requestFolderAccess(/** @type {any} */ (granted));
+  assert.equal(access.state, 'granted');
+  assert.equal(access.prompted, false);
+});
+
+test('requestFolderAccess: another error is not "no prompt", and it never throws', async () => {
+  const gone = fakeHandle('A', {
+    query: new DOMException('Gone', 'NotFoundError'),
+    request: new DOMException('Gone', 'NotFoundError'),
+  });
+  assert.deepEqual(await requestFolderAccess(/** @type {any} */ (gone)), {
+    state: 'denied',
+    prompted: true,
+    error: 'NotFoundError',
+  });
+  const broken = await requestFolderAccess(/** @type {any} */ ({}));
+  assert.equal(broken.state, 'denied');
+  assert.equal(broken.prompted, true);
+});
+
+test('requestFolderPermission keeps its answer next to requestFolderAccess', async () => {
+  const handle = fakeHandle('A', {
+    query: 'prompt',
+    request: new DOMException('Needs a click', 'NotAllowedError'),
+  });
+  assert.equal(await requestFolderPermission(/** @type {any} */ (handle)), 'prompt');
+});
+
 // ---------------------------------------------------------------------------------------------
 // The picker
 // ---------------------------------------------------------------------------------------------
@@ -542,4 +621,30 @@ test('folderExists: only NotFoundError says that the folder is gone', async () =
   assert.equal(await folderExists(listingHandle({ throws: 'SecurityError' })), true);
   // A value with no listing at all is not a reason to say "gone".
   assert.equal(await folderExists(/** @type {any} */ ({})), true);
+});
+
+test('folderState: a refused folder is denied, a folder that is gone is missing', async () => {
+  /** @param {string} permission @param {any} listing */
+  const withListing = (permission, listing) => ({
+    ...listing,
+    async queryPermission() {
+      return permission;
+    },
+  });
+  assert.equal(await folderState(withListing('granted', listingHandle())), 'granted');
+  assert.equal(
+    await folderState(withListing('granted', listingHandle({ throws: 'NotFoundError' }))),
+    'missing',
+  );
+  // Without access the folder cannot be looked at: the state is the permission, not "missing".
+  assert.equal(
+    await folderState(withListing('prompt', listingHandle({ throws: 'NotFoundError' }))),
+    'prompt',
+  );
+  assert.equal(
+    await folderState(withListing('denied', listingHandle({ throws: 'NotFoundError' }))),
+    'denied',
+  );
+  // A handle that cannot be queried is refused, not missing.
+  assert.equal(await folderState(/** @type {any} */ ({})), 'denied');
 });

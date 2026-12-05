@@ -3,11 +3,17 @@ name: Release
 # Push a tag vX.Y.Z on a commit of main whose "CI result" is green. The workflow:
 #   build   - read-only. Checks the tag, the manifest and package versions, and CI. Builds the zip
 #             twice with Node built-ins only (no npm package runs in this workflow) and compares
-#             the two. Writes the release notes.
+#             the two. Copies the zip to spool.zip. Writes the release notes.
 #   publish - write access, no checkout, no npm. Verifies the files, attests them, creates the
 #             release as a draft, uploads, then publishes (immutable releases need this order).
 #   store   - optional upload to the Chrome Web Store. Off until CWS_ENABLED is "true". It runs
 #             only after "publish" succeeded, so a store failure never blocks the GitHub release.
+#
+# A release has three assets: spool-<version>.zip, spool-<version>.zip.sha256 and spool.zip, a
+# byte-identical copy of the first. The name without a version gives the stable link
+# https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip that the docs use. An
+# immutable release cannot get an asset after it is published, so spool.zip must be in the first
+# upload.
 #
 # Run it by hand ("Run workflow") for a dry run: it builds the zip, checks the CHANGELOG entry,
 # shows the notes in the job summary, keeps the zip as a workflow artifact and publishes nothing.
@@ -114,6 +120,8 @@ jobs:
           (cd dist && sha256sum --check "$zip.sha256")
           mkdir release-files
           cp "dist/$zip" "dist/$zip.sha256" release-files/
+          # The stable-name copy. The publish job checks that the two are equal.
+          cp "dist/$zip" release-files/spool.zip
           echo "zip=$zip" >> "$GITHUB_OUTPUT"
           echo "sha256=$first" >> "$GITHUB_OUTPUT"
 
@@ -169,15 +177,20 @@ jobs:
           set -euo pipefail
           cd release-files
           found="$(ls -A | sort | tr '\n' ' ')"
-          wanted="$(printf '%s\n' RELEASE_NOTES.md "$ZIP" "$ZIP.sha256" | sort | tr '\n' ' ')"
+          wanted="$(printf '%s\n' RELEASE_NOTES.md "$ZIP" "$ZIP.sha256" spool.zip | sort | tr '\n' ' ')"
           if [ "$found" != "$wanted" ]; then
             echo "::error::Unexpected files: $found"
             exit 1
           fi
           echo "$EXPECTED  $ZIP" | sha256sum --check -
           sha256sum --check "$ZIP.sha256"
+          # spool.zip is the same file under the stable name: the same bytes, so the same digest.
+          cmp "$ZIP" spool.zip
+          echo "$EXPECTED  spool.zip" | sha256sum --check -
 
-      # Public build proof: ties the zip to this workflow, this commit and this tag.
+      # Public build proof: ties the zip to this workflow, this commit and this tag. An attestation
+      # is by digest, and spool.zip has the digest of the zip named here (checked above), so
+      # "gh attestation verify" accepts either file.
       - name: Attest the zip
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -193,6 +206,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$TAG" "release-files/$ZIP" "release-files/$ZIP.sha256" \
+            release-files/spool.zip \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "Spool $VERSION" --notes-file release-files/RELEASE_NOTES.md
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

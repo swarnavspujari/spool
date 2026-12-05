@@ -1,7 +1,8 @@
 name: CI
 
 # verify  - lock file, reproducible zip, npm signatures, policy, typecheck, unit tests
-# e2e     - one job per Playwright project (4 device scales and the performance budget)
+# e2e     - one job per Playwright project (4 device scales and the performance budget); the
+#           large project scale-1 is split into shards, one job each
 # gate    - "CI result": the only check a ruleset requires
 #
 # Every job starts at once, so a run takes as long as its slowest e2e job.
@@ -69,7 +70,7 @@ jobs:
         run: npm run check
 
   e2e:
-    name: E2E (${{ matrix.project }})
+    name: E2E (${{ matrix.project }}${{ matrix.shard && format(', shard {0} of {1}', matrix.shard, matrix.shards) || '' }})
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -77,8 +78,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep in step with playwright.config.js and SPOOL_E2E_EXPECTED_PROJECTS below.
-        project: [scale-1, scale-1.25, scale-1.5, scale-2, perf]
+        # The projects here and in `include` must be those of playwright.config.js and of
+        # SPOOL_E2E_EXPECTED_PROJECTS below (test/unit/ci-workflow.test.js checks it).
+        project: [scale-1.25, scale-1.5, scale-2, perf]
+        # scale-1 runs every spec. In one job it would not finish inside the global timeout of
+        # playwright.config.js, so Playwright's --shard splits it: each shard is about as long as
+        # one of the other projects. Shards are cut by test count, in file order, and the slow shelf
+        # specs sit together near the end; five shards keep the slowest one near 2.5 min. The tests share no state (e2e/fixtures.js), and each job builds
+        # its own test copy of the extension. To change the count, list every shard 1..N with
+        # `shards: N` (the unit test checks that none is missing).
+        include:
+          - { project: scale-1, shard: 1, shards: 5 }
+          - { project: scale-1, shard: 2, shards: 5 }
+          - { project: scale-1, shard: 3, shards: 5 }
+          - { project: scale-1, shard: 4, shards: 5 }
+          - { project: scale-1, shard: 5, shards: 5 }
     env:
       # Browsers that run at the same time. The runner has 4 vCPU. Tune with the repository
       # variable E2E_WORKERS (Settings > Secrets and variables > Actions > Variables).
@@ -117,8 +131,15 @@ jobs:
         timeout-minutes: 6
         env:
           PROJECT: ${{ matrix.project }}
-        run: npm run test:e2e -- --project="$PROJECT"
+          SHARD: ${{ matrix.shard && format('{0}/{1}', matrix.shard, matrix.shards) || '' }}
+        run: |
+          if [ -n "$SHARD" ]; then
+            npm run test:e2e -- --project="$PROJECT" --shard="$SHARD"
+          else
+            npm run test:e2e -- --project="$PROJECT"
+          fi
 
+      # The script adds the shard to the heading (it reads it from the report).
       - name: Summarize the e2e tests
         id: summary
         if: always()
@@ -131,7 +152,7 @@ jobs:
         if: failure() || steps.summary.outputs.flaky > 0
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-${{ matrix.project }}
+          name: playwright-report-${{ matrix.project }}${{ matrix.shard && format('-shard-{0}-of-{1}', matrix.shard, matrix.shards) || '' }}
           path: |
             playwright-report/
             test-results/
@@ -140,6 +161,8 @@ jobs:
 
   # The one check to require. A matrix has one name per leg, so a ruleset would be fragile if it
   # listed the legs. This job always runs and fails unless every job it needs succeeded.
+  # needs.e2e.result is the result of the whole matrix: "success" only when every leg (every shard
+  # included) succeeded; a failed, cancelled or skipped leg makes it something else.
   gate:
     name: CI result
     if: always()

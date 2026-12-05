@@ -2,8 +2,8 @@
 /**
  * More tests for src/page/toast.js, written from mutation testing:
  * the namespace, the numbers that come from the service worker, the size of the thumbnail, the
- * countdown arithmetic, the state of every part of the card, and the order of events when the
- * toast closes. Same fake page as toast.test.js.
+ * countdown arithmetic of a short toast, the state of every part of the card, and the order of
+ * events when the toast closes. Same fake page as toast.test.js.
  */
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -28,6 +28,7 @@ const CONFIG = Object.freeze({
   err: ERR,
   target: TARGET,
 });
+const NOT_SAVED = { location: 'none', label: 'Not saved', files: 0, needsPermission: false };
 
 /** @param {Record<string, unknown>} [more] */
 function summary(more = {}) {
@@ -44,7 +45,7 @@ function summary(more = {}) {
     thumbnailPngBase64: PNG_BASE64,
     thumbnailWidthPx: 320,
     thumbnailHeightPx: 480,
-    save: { location: 'folder', label: 'Pictures › Screenshots', files: 1, needsPermission: false },
+    save: NOT_SAVED,
     warnings: [],
     ...more,
   };
@@ -54,17 +55,12 @@ function summary(more = {}) {
 const longSummary = (more = {}) =>
   summary({ heightPx: 9000, tileCount: 5, fitsOneImage: false, ...more });
 
-const NOT_SAVED = { location: 'none', label: 'Not saved', files: 0, needsPermission: false };
-const NEEDS_PERMISSION = {
-  location: 'downloads',
-  label: 'Downloads/Spool',
-  files: 1,
-  needsPermission: true,
-};
-
 /** @param {Parameters<typeof setupCards>[0]['replies']} [replies] */
 function setup(replies = {}) {
-  const t = setupCards({ files: ['src/page/ui-kit.js', 'src/page/toast.js'], replies });
+  const t = setupCards({
+    files: ['src/page/ui-kit.js', 'src/page/toast.js'],
+    replies: { [MSG.PAGE_GET_TILE]: () => ({ ok: true, pngBase64: PNG_BASE64 }), ...replies },
+  });
   assert.ok(t.ns.toast, 'toast.js must register __spool.toast');
   return t;
 }
@@ -73,9 +69,10 @@ function setup(replies = {}) {
  * @param {ReturnType<typeof setup>} t
  * @param {Record<string, unknown>} info
  * @param {'pending' | 'copied' | 'failed' | 'skipped'} [copy]
+ * @param {Record<string, unknown>} [config]
  */
-function show(t, info, copy = 'copied') {
-  const handle = t.ns.toast.show({ config: CONFIG, summary: info, copy });
+function show(t, info, copy = 'copied', config = CONFIG) {
+  const handle = t.ns.toast.show({ config, summary: info, copy });
   const host = t.hosts().at(-1);
   assert.ok(host, 'a toast host is on screen');
   const root = t.rootOf(host);
@@ -112,6 +109,12 @@ function iconPath(node) {
   return path?.attributes.get('d');
 }
 
+const ICON = Object.freeze({
+  spinner: 'M8 2.5A5.5 5.5 0 1 1 2.5 8',
+  check: 'M3 8.5L6.5 12L13 4.5',
+  warn: 'M8 2.5L14 13H2Z',
+});
+
 describe('toast.js: the namespace and the kit', () => {
   it('stops with a clear message when the kit did not load first', () => {
     assert.throws(() => loadClassic('src/page/toast.js', { __spool: {} }), {
@@ -141,24 +144,33 @@ describe('toast.js: the namespace and the kit', () => {
 describe('toast.js: numbers and text from the service worker', () => {
   it('a size that is not a whole, finite, positive number is 0', () => {
     const t = setup();
-    const toast = show(
-      t,
-      summary({ widthPx: Number.POSITIVE_INFINITY, heightPx: -5, save: NOT_SAVED }),
-    );
-    assert.equal(textOf(toast.caption()), '0 × 0 px · Not saved');
-    const text = show(t, summary({ widthPx: '1500', heightPx: Number.NaN, save: NOT_SAVED }));
-    assert.equal(textOf(text.caption()), '0 × 0 px · Not saved');
+    const toast = show(t, summary({ widthPx: Number.POSITIVE_INFINITY, heightPx: -5 }));
+    assert.equal(textOf(toast.caption()), '0 × 0 px');
+    const text = show(t, summary({ widthPx: '1500', heightPx: Number.NaN }));
+    assert.equal(textOf(text.caption()), '0 × 0 px');
+    const fraction = show(t, summary({ widthPx: 1500.9, heightPx: 2210.2 }));
+    assert.equal(textOf(fraction.caption()), '1,500 × 2,210 px');
   });
 
-  it('a count with a fraction is cut to a whole number, and a bad count is one tile', () => {
+  it('a count with a fraction is cut to a whole number, and a bad count is one screenshot', () => {
     const t = setup();
     const fraction = show(t, longSummary({ tileCount: 2.9 }));
     assert.equal(fraction.chips().length, 2);
-    assert.match(textOf(findOne(fraction.root, (e) => e.className === 'hint')), /all 2 screenshots/);
+    assert.equal(fraction.title(), 'Screenshot 1 of 2 is on your clipboard');
+    assert.equal(textOf(fraction.caption()), '2 AI screenshots · 1,500 × 9,000 px');
     const negative = show(t, summary({ tileCount: -1, fitsOneImage: false }));
-    assert.equal(negative.chips().length, 0, 'one tile is a short toast');
+    assert.equal(negative.chips().length, 0, 'one screenshot is a short toast');
     const infinite = show(t, summary({ tileCount: Number.POSITIVE_INFINITY, fitsOneImage: false }));
     assert.equal(infinite.chips().length, 0);
+    const two = show(t, summary({ tileCount: 2, fitsOneImage: true }));
+    assert.equal(two.chips().length, 2, 'two screenshots are a long toast, whatever `fitsOneImage` says');
+  });
+
+  it('a large count has its thousands separated', () => {
+    const t = setup();
+    const toast = show(t, longSummary({ tileCount: 1200, widthPx: 1152, heightPx: 60_000 }), 'skipped');
+    assert.equal(textOf(toast.caption()), '1,200 AI screenshots · 1,152 × 60,000 px');
+    assert.equal(toast.title(), '1,200 screenshots ready');
   });
 
   it('shows the Paste key of the platform: ⌘ on a Mac or an iPad, Ctrl elsewhere', () => {
@@ -185,12 +197,31 @@ describe('toast.js: numbers and text from the service worker', () => {
     assert.equal(textOf(paste), 'PasteCtrlV');
   });
 
-  it('a capture with no save field is "not saved", and asks for no permission', () => {
+  it('a capture with no save field is not saved, and has no warning', () => {
     const t = setup();
     const toast = show(t, /** @type {any} */ ({ ...summary(), save: undefined }));
-    assert.equal(textOf(toast.caption()), '1,500 × 2,210 px · Not saved');
+    assert.equal(textOf(toast.caption()), '1,500 × 2,210 px');
     assert.equal(toast.title(), 'Copied');
-    assert.equal(findAll(toast.root, (e) => e.className === 'permission').length, 0);
+    assert.equal(findOne(toast.root, (e) => e.className === 'problem').style['display'], 'none');
+  });
+
+  it('a config without settings counts as auto-save off and paste-to-advance on', async () => {
+    const t = setup();
+    const toast = show(t, longSummary());
+    assert.equal(textOf(toast.caption()), '5 AI screenshots · 1,500 × 9,000 px');
+    await flush();
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    t.timers.advance(250);
+    await flush();
+    assert.equal(toast.title(), 'Screenshot 2 of 5 is on your clipboard');
+  });
+
+  it('only `autoSave: true` counts as on', () => {
+    const t = setup();
+    for (const value of ['true', 1, {}, null]) {
+      const toast = show(t, summary(), 'copied', { ...CONFIG, settings: { autoSave: value } });
+      assert.equal(textOf(toast.caption()), '1,500 × 2,210 px', String(value));
+    }
   });
 });
 
@@ -198,10 +229,10 @@ describe('toast.js: the title, the icon and the levels', () => {
   it('marks an error title, and uses the icon of each state', () => {
     const t = setup();
     const cases = /** @type {const} */ ([
-      ['pending', 'info', 'M8 2.5A5.5 5.5 0 1 1 2.5 8'],
-      ['copied', 'info', 'M3 8.5L6.5 12L13 4.5'],
-      ['failed', 'error', 'M8 2.5L14 13H2Z'],
-      ['skipped', 'info', 'M3 8.5L6.5 12L13 4.5'],
+      ['pending', 'info', ICON.spinner],
+      ['copied', 'info', ICON.check],
+      ['failed', 'error', ICON.warn],
+      ['skipped', 'info', ICON.check],
     ]);
     for (const [copy, level, path] of cases) {
       const toast = show(t, summary(), copy);
@@ -210,11 +241,23 @@ describe('toast.js: the title, the icon and the levels', () => {
     }
   });
 
-  it('the caption is a warning when nothing was saved, unless the copy is pending', () => {
-    const t = setup();
-    assert.equal(show(t, summary()).caption()?.dataset['level'], 'info');
-    assert.equal(show(t, summary({ save: NOT_SAVED })).caption()?.dataset['level'], 'warn');
-    assert.equal(show(t, summary({ save: NOT_SAVED }), 'pending').caption()?.dataset['level'], 'info');
+  it('a long toast: a spinner while a screenshot is loading, a warning when the capture is gone', async () => {
+    /** @type {(value: unknown) => void} */
+    let answer = () => {};
+    const t = setup({
+      [MSG.PAGE_GET_TILE]: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const toast = show(t, longSummary(), 'skipped');
+    assert.equal(iconPath(toast.iconSlot()), ICON.check);
+    /** @type {FakeElement} */ (toast.chips()[1]).dispatch('click');
+    assert.equal(iconPath(toast.iconSlot()), ICON.spinner);
+    answer({ ok: false, error: { code: ERR.CAPTURE_EXPIRED, message: 'x' } });
+    await flush();
+    assert.equal(iconPath(toast.iconSlot()), ICON.warn);
+    assert.equal(toast.titleBox().dataset['level'], 'error');
   });
 
   it('the note is an error for a failed copy and a warning for a capture warning', () => {
@@ -230,13 +273,11 @@ describe('toast.js: the title, the icon and the levels', () => {
     assert.equal(quiet.note().style['display'], 'none');
   });
 
-  it('"Saved" and "Not saved" when the copy was left out on purpose', () => {
+  it('the failure of the first copy comes before the warning of the capture', () => {
     const t = setup();
-    assert.equal(show(t, summary(), 'skipped').title(), 'Saved');
-    const unsaved = show(t, summary({ save: NOT_SAVED }), 'skipped');
-    assert.equal(unsaved.title(), 'Not saved');
-    const paste = findOne(unsaved.root, (e) => e.className === 'paste small');
-    assert.equal(paste.style['display'], 'none', 'nothing was copied: no paste hint');
+    const toast = show(t, summary({ warnings: ['A warning.'] }), 'pending');
+    toast.handle?.setCopy('failed', 'No focus.');
+    assert.equal(textOf(toast.note()), 'No focus. A warning.');
   });
 
   it('a second setCopy to the same state keeps the card as it is', () => {
@@ -258,6 +299,41 @@ describe('toast.js: the title, the icon and the levels', () => {
     t.timers.advance(167);
     toast.handle?.setCopy('failed', 'Too late.');
     assert.equal(toast.title(), 'Copying…');
+  });
+
+  it('once the user uses the tray, the failure of the first copy is not the news any more', async () => {
+    const t = setup();
+    const toast = show(t, longSummary(), 'failed');
+    assert.equal(toast.title(), 'Not copied');
+    /** @type {FakeElement} */ (toast.chips()[2]).dispatch('click');
+    await flush();
+    assert.equal(toast.title(), 'Screenshot 3 of 5 is on your clipboard');
+    assert.equal(toast.titleBox().dataset['level'], 'info');
+    assert.equal(toast.note().style['display'], 'none');
+  });
+
+  it('when every screenshot is done, the title says so', async () => {
+    const t = setup();
+    const toast = show(t, longSummary({ tileCount: 2 }));
+    await flush();
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    t.timers.advance(250);
+    await flush();
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    // One wording with the card: "pasted" where the toast saw every paste.
+    assert.equal(toast.title(), 'All 2 screenshots pasted.');
+    assert.equal(textOf(toast.note()), '', 'the title says it: the note does not repeat it');
+  });
+
+  it('when every screenshot is done but a paste was not seen, the title says "copied"', async () => {
+    const t = setup();
+    const toast = show(t, longSummary({ tileCount: 2 }));
+    await flush();
+    // Screenshot 1 (the copy of finish) was pasted in another tab; the user clicks 2 and pastes here.
+    toast.chips()[1]?.dispatch('click');
+    await flush();
+    t.win.dispatch('paste', { clipboardData: { types: ['Files'] } });
+    assert.equal(toast.title(), 'All 2 screenshots copied.');
   });
 });
 
@@ -337,27 +413,40 @@ describe('toast.js: the thumbnail', () => {
 describe('toast.js: the parts of the card', () => {
   it('every button is a plain button, with its own label and no form behaviour', () => {
     const t = setup();
-    const toast = show(t, longSummary({ save: NEEDS_PERMISSION }));
+    const toast = show(t, longSummary({ save: { location: 'downloads', label: 'Downloads/Spool', files: 4, failed: 2, needsPermission: false, error: 'Disk full.' } }));
     const buttons = findAll(toast.root, (e) => e.tagName === 'BUTTON');
-    assert.equal(
-      buttons.length,
-      1 + 2 + 5 + 1 + 1,
-      'close, open and show in folder, five chips, allow, not now',
+    assert.ok(buttons.every((b) => b.type === 'button'), 'no button submits a form of the page');
+    const labels = buttons.map((b) => b.attributes.get('aria-label') ?? textOf(b).trim());
+    assert.deepEqual(labels, [
+      'Close (Esc)',
+      'Screenshot 1 is on the clipboard',
+      'Copy screenshot 2',
+      'Copy screenshot 3',
+      'Copy screenshot 4',
+      'Copy screenshot 5',
+      'Save',
+      'Open',
+      'Desktop app',
+      'Copy full image',
+      'Show in folder',
+    ]);
+    assert.equal(toast.button('Close (Esc)').title, 'Close (Esc)');
+    assert.equal(toast.button('Open').title, 'See it, copy or save it again');
+    assert.equal(toast.button('Save').title, 'Save the full image and the AI screenshots as files');
+  });
+
+  it('the order of a long card: the lead, the route, the warning, the numbers, the actions', () => {
+    const t = setup();
+    const toast = show(t, longSummary());
+    assert.deepEqual(
+      toast.card.children.map((c) => c.className),
+      ['main', 'hint', 'problem', 'tray', 'actions', 'bar'],
     );
-    for (const button of buttons) assert.equal(button.type, 'button', textOf(button));
-    const close = toast.button('Close (Esc)');
-    assert.equal(close.title, 'Close (Esc)');
-    assert.equal(iconPath(close), 'M4 4L12 12M12 4L4 12');
     const short = show(t, summary());
-    assert.equal(short.button('Open').type, 'button');
-    assert.equal(iconPath(short.button('Open')), 'M9 2.5H13.5V7M13.5 2.5L7.5 8.5M11.5 9.5V13.5H2.5V4.5H6.5');
-    const link = findOne(
-      toast.root,
-      (e) => e.className === 'link' && textOf(e) === 'Open',
-      'open link',
+    assert.deepEqual(
+      short.card.children.map((c) => c.className),
+      ['main', 'problem', 'actions', 'bar'],
     );
-    assert.equal(textOf(link), 'Open');
-    assert.equal(findAll(link, (e) => e.tagName === 'SVG').length, 1);
   });
 
   it('the icon slot sits in line with the title', () => {
@@ -365,52 +454,49 @@ describe('toast.js: the parts of the card', () => {
     assert.equal(show(t, summary()).iconSlot().style['display'], 'inline-flex');
   });
 
-  it('the tile chips are a labelled group', () => {
+  it('the numbered buttons are a labelled group', () => {
     const t = setup();
     const toast = show(t, longSummary());
-    const label = findOne(toast.root, (e) => e.id === 'tile-label', 'label');
-    assert.equal(textOf(label), 'Or copy one at a time');
-    const group = findOne(toast.root, (e) => e.className === 'chips', 'group');
+    const group = findOne(toast.root, (e) => e.className === 'chips', 'chips');
     assert.equal(group.attributes.get('role'), 'group');
-    assert.equal(group.attributes.get('aria-labelledby'), 'tile-label');
-    assert.deepEqual(
-      toast.chips().map((c) => c.dataset['state']),
-      ['idle', 'idle', 'idle', 'idle', 'idle'],
-    );
+    assert.equal(group.attributes.get('aria-label'), 'AI screenshots');
+    assert.equal(group.children.length, 5);
   });
 
-  it('the question block is a labelled group of a heading and two buttons, and the bar is part of the card', () => {
+  it('the warning of a save is a note with an icon, and hidden without a problem', () => {
     const t = setup();
-    const toast = show(t, summary({ save: NEEDS_PERMISSION }));
-    const block = findOne(toast.root, (e) => e.className === 'permission', 'permission block');
-    assert.equal(block.attributes.get('role'), 'group');
-    assert.equal(block.attributes.get('aria-label'), 'Reconnect your folder');
-    assert.equal(findAll(block, (e) => e.className === 'folder').length, 0, 'no folder icon');
-    assert.equal(findAll(block, (e) => e.className === 'note').length, 0, 'no footnote');
-    const allow = toast.button('Reconnect');
-    assert.equal(allow.type, 'button');
-    assert.equal(allow.className, 'btn primary');
-    const later = toast.button('Not now');
-    assert.equal(later.type, 'button');
-    assert.equal(later.className, 'btn quiet');
-    assert.equal(later.style['height'], '36px');
+    const needs = { location: 'none', label: 'Not saved', files: 0, needsPermission: true, folderLabel: 'Shots' };
+    const toast = show(t, summary({ save: needs }), 'copied', { ...CONFIG, settings: { autoSave: true } });
+    const block = findOne(toast.root, (e) => e.className === 'problem', 'problem');
+    assert.equal(block.attributes.get('role'), 'note');
+    assert.equal(block.style['display'], 'flex');
+    assert.equal(iconPath(block), ICON.warn);
+    assert.equal(findOne(show(t, summary()).root, (e) => e.className === 'problem').style['display'], 'none');
+  });
 
-    const bar = findOne(toast.card, (e) => e.className === 'bar', 'countdown bar');
+  it('the bar of the countdown is part of the card and hidden from a screen reader', () => {
+    const t = setup();
+    const toast = show(t, summary());
+    const bar = findOne(toast.root, (e) => e.className === 'bar', 'bar');
     assert.equal(bar.attributes.get('aria-hidden'), 'true');
     assert.equal(bar.children.length, 1);
-    assert.equal(toast.card.children.at(-1), bar, 'the bar is the last part of the card');
   });
 
-  it('shows itself: the open mark is set and the countdown starts at once for a finished copy', () => {
+  it('shows itself: the open mark is set and the countdown of a short toast starts for a finished copy', () => {
     const t = setup();
     const toast = show(t, summary());
     assert.equal('open' in toast.root.dataset, true);
-    assert.equal(toast.root.style['--hide'], '6000ms');
-    const asking = show(t, summary({ save: NEEDS_PERMISSION }));
-    assert.equal(asking.root.style['--hide'], '15000ms');
+    // The length is set on the bar itself: no custom property, which a page could register.
+    const drain = (/** @type {any} */ x) => findOne(x.root, (e) => e.className === 'bar').children[0];
+    assert.equal(drain(toast).style.animationDuration, '6000ms');
+    assert.equal('--hide' in toast.root.style, false);
     const pending = show(t, summary(), 'pending');
     assert.equal('open' in pending.root.dataset, true);
-    assert.equal('--hide' in pending.root.style, false, 'no countdown while the copy is pending');
+    assert.equal('animationDuration' in drain(pending).style, false, 'no countdown while the copy is pending');
+    const long = show(t, longSummary());
+    assert.equal('open' in long.root.dataset, true);
+    assert.equal('animationDuration' in drain(long).style, false, 'a long toast has no countdown');
+    assert.equal('timing' in long.root.dataset, false);
   });
 });
 
@@ -462,6 +548,24 @@ describe('toast.js: the countdown keeps exact time', () => {
     assert.equal('closing' in toast.root.dataset, true);
   });
 
+  it('a hidden tab and a hover together: it waits for both to end', () => {
+    const t = setup();
+    const toast = show(t, summary());
+    t.timers.advance(3000);
+    toast.card.dispatch('pointerenter');
+    t.page.visibility = 'hidden';
+    t.doc.dispatch('visibilitychange');
+    toast.card.dispatch('pointerleave');
+    t.timers.advance(60_000);
+    assert.equal('closing' in toast.root.dataset, false, 'the tab is still hidden');
+    t.page.visibility = 'visible';
+    t.doc.dispatch('visibilitychange');
+    t.timers.advance(2900);
+    assert.equal('closing' in toast.root.dataset, false);
+    t.timers.advance(200);
+    assert.equal('closing' in toast.root.dataset, true);
+  });
+
   it('hover, leave and hover again hold it (the second hover pauses it too)', () => {
     const t = setup();
     const toast = show(t, summary());
@@ -500,43 +604,58 @@ describe('toast.js: the countdown keeps exact time', () => {
     t.timers.advance(200);
     assert.equal('closing' in toast.root.dataset, true, 'closed 6 s after the first start');
   });
+
+  it('a request of Open holds the countdown while it runs', async () => {
+    /** @type {(value: unknown) => void} */
+    let answer = () => {};
+    const t = setup({
+      [MSG.PAGE_OPEN_RESULT]: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const toast = show(t, summary());
+    toast.button('Open').dispatch('click');
+    t.timers.advance(60_000);
+    assert.equal('closing' in toast.root.dataset, false);
+    answer({ ok: false, error: { code: ERR.INTERNAL, message: 'The tab did not open.' } });
+    await flush();
+    assert.equal(textOf(toast.note()), 'The tab did not open.');
+    t.timers.advance(6200);
+    assert.equal(t.hosts().length, 0, 'then it goes on');
+  });
 });
 
 describe('toast.js: closing', () => {
-  it('Open, Reconnect, the handle and dismiss() close with the animation', async () => {
+  it('Open (short), the handle and dismiss() close with the animation', async () => {
     const t = setup();
-    const open = show(t, summary());
-    open.button('Open').dispatch('click');
+    const opened = show(t, summary());
+    opened.button('Open').dispatch('click');
     await flush();
-    assert.equal('closing' in open.root.dataset, true);
-    assert.equal(open.host.removed, false);
+    assert.equal('closing' in opened.root.dataset, true);
+    assert.equal(opened.host.removed, false);
+    t.timers.advance(166);
+    assert.equal(opened.host.removed, false);
+    t.timers.advance(1);
+    assert.equal(opened.host.removed, true);
 
-    const allow = show(t, summary({ save: NEEDS_PERMISSION }));
-    allow.button('Reconnect').dispatch('click');
-    await flush();
-    assert.equal('closing' in allow.root.dataset, true);
-
-    const later = show(t, summary({ save: NEEDS_PERMISSION }));
-    later.button('Not now').dispatch('click');
-    assert.equal('closing' in later.root.dataset, true);
-
-    const handled = show(t, summary());
+    const handled = show(t, longSummary());
     handled.handle?.close();
     assert.equal('closing' in handled.root.dataset, true);
-    assert.equal(handled.host.removed, false);
     t.timers.advance(167);
     assert.equal(handled.host.removed, true);
 
-    const dismissed = show(t, summary());
+    const dismissed = show(t, longSummary());
     t.ns.toast.dismiss();
     assert.equal('closing' in dismissed.root.dataset, true);
+    t.timers.advance(167);
+    assert.equal(dismissed.host.removed, true);
   });
 
   it('Esc closes with the animation and listens in the capture phase', () => {
     const t = setup();
     const toast = show(t, summary());
-    const listener = t.win.listeners.get('keydown')?.[0];
-    assert.equal(listener?.capture, true, 'it sees the key before the page does');
+    assert.equal(t.win.listeners.get('keydown')?.[0]?.capture, true);
     t.win.dispatch('keydown', { key: 'Escape' });
     assert.equal('closing' in toast.root.dataset, true);
     assert.equal(toast.host.removed, false);
@@ -545,129 +664,82 @@ describe('toast.js: closing', () => {
   it('Esc is left alone while the user composes text, and with Meta or Alt', () => {
     const t = setup();
     const toast = show(t, summary());
-    t.win.dispatch('keydown', { key: 'Escape', isComposing: true });
-    t.win.dispatch('keydown', { key: 'Escape', metaKey: true });
-    t.win.dispatch('keydown', { key: 'Escape', altKey: true });
-    t.win.dispatch('keydown', { key: 'Escape', ctrlKey: true });
+    for (const more of [{ isComposing: true }, { metaKey: true }, { altKey: true }]) {
+      const event = t.win.dispatch('keydown', { key: 'Escape', ...more });
+      assert.equal(event.defaultPrevented, false, JSON.stringify(more));
+    }
     assert.equal('closing' in toast.root.dataset, false);
-    const real = t.win.dispatch('keydown', { key: 'Escape' });
-    assert.equal(real.defaultPrevented, true);
-    assert.equal('closing' in toast.root.dataset, true);
   });
 
   it('a new toast closes the old one for good: no key listener, no timer, no animation', () => {
     const t = setup();
     const first = show(t, summary());
     const second = show(t, summary());
+    assert.equal(first.host.removed, true, 'at once');
+    assert.equal('closing' in first.root.dataset, false);
     assert.equal(t.win.listenerCount('keydown'), 1, 'only the new toast listens');
-    assert.equal('closing' in first.root.dataset, false, 'it goes at once');
-    assert.equal(first.host.removed, true);
-    first.handle?.setCopy('failed', 'Late.');
-    assert.equal(first.title(), 'Copied and saved');
-    assert.equal(second.host.removed, false);
+    t.timers.advance(6000 + 167);
+    assert.equal(second.host.removed, true);
+    assert.equal(t.timers.pending, 0);
   });
 
   it('a toast that the extension left behind goes at once, without an animation', () => {
     const t = setup();
-    const toast = show(t, summary());
+    const toast = show(t, longSummary());
     t.extension.id = undefined;
     t.timers.advance(1000);
     assert.equal(toast.host.removed, true);
     assert.equal('closing' in toast.root.dataset, false);
     assert.equal(t.timers.pending, 0);
   });
-});
 
-describe('toast.js: tile chips', () => {
-  const tileReply = () => ({ ok: true, pngBase64: PNG_BASE64 });
-
-  it('the clipboard gets the bytes of the tile', async () => {
-    const t = setup({ [MSG.PAGE_GET_TILE]: tileReply });
-    const toast = show(t, longSummary());
-    /** @type {FakeElement} */ (toast.chips()[0]).dispatch('click');
-    const blob = await t.clipboard.writes[0]?.image;
-    assert.ok(blob);
-    assert.equal(blob.type, 'image/png');
-    assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  });
-
-  it('a chip says that it copies, then that it worked or failed', async () => {
-    const t = setup({ [MSG.PAGE_GET_TILE]: tileReply });
-    const toast = show(t, longSummary());
-    const chip = /** @type {FakeElement} */ (toast.chips()[2]);
-    chip.dispatch('click');
-    assert.equal(chip.attributes.get('aria-label'), 'Copying screenshot 3');
-    assert.equal(textOf(chip), '3');
-    assert.equal(iconPath(chip), 'M8 2.5A5.5 5.5 0 1 1 2.5 8');
-    await flush();
-    await flush();
-    assert.equal(chip.attributes.get('aria-label'), 'Screenshot 3 copied');
-    assert.equal(iconPath(chip), 'M3 8.5L6.5 12L13 4.5');
-
-    t.clipboard.reject = true;
-    const other = /** @type {FakeElement} */ (toast.chips()[3]);
-    other.dispatch('click');
-    await flush();
-    await flush();
-    assert.equal(other.attributes.get('aria-label'), 'Screenshot 4 could not be copied');
-  });
-
-  it('after a tile was copied the toast closes on time, and its timer goes with it', async () => {
-    const t = setup({ [MSG.PAGE_GET_TILE]: tileReply });
-    const toast = show(t, longSummary());
-    /** @type {FakeElement} */ (toast.chips()[0]).dispatch('click');
-    await flush();
-    await flush();
-    t.timers.advance(6100); // the copy no longer holds it
-    assert.equal('closing' in toast.root.dataset, true);
-    t.timers.advance(167);
-    assert.equal(toast.host.removed, true);
-    assert.equal(t.timers.pending, 0, 'the timer of the chip is gone');
-  });
-
-  it('a tile that arrives after the toast closed changes nothing and leaves no timer', async () => {
+  it('a screenshot that arrives after the toast closed changes nothing and leaves no timer', async () => {
     /** @type {(value: unknown) => void} */
     let answer = () => {};
     const t = setup({
-      [MSG.PAGE_GET_TILE]: () => new Promise((resolve) => (answer = resolve)),
+      [MSG.PAGE_GET_TILE]: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
     });
-    const toast = show(t, longSummary());
+    const toast = show(t, longSummary(), 'skipped');
     const chip = /** @type {FakeElement} */ (toast.chips()[0]);
     chip.dispatch('click');
     toast.handle?.close();
     t.timers.advance(167);
-    answer(tileReply());
+    answer({ ok: true, pngBase64: PNG_BASE64 });
     await flush();
-    await flush();
-    assert.equal(chip.dataset['state'], 'pending', 'the closed card is left as it was');
+    assert.notEqual(chip.dataset['state'], 'clip', 'the request ended with the card');
+    assert.equal(t.clipboard.landed.length, 0, 'and its write did not land');
+    assert.equal(t.consoleErrors.length, 0);
     assert.equal(t.timers.pending, 0);
-  });
-
-  it('a chip goes back to its number after two seconds, and not before', async () => {
-    const t = setup({ [MSG.PAGE_GET_TILE]: tileReply });
-    const toast = show(t, longSummary());
-    const chip = /** @type {FakeElement} */ (toast.chips()[0]);
-    chip.dispatch('click');
-    await flush();
-    await flush();
-    t.timers.advance(1999);
-    assert.equal(chip.dataset['state'], 'copied');
-    t.timers.advance(1);
-    assert.equal(chip.dataset['state'], 'idle');
   });
 });
 
 describe('toast.js: text from the service worker is cut to its own length', () => {
-  it('cuts the place, the error, the warning, the detail and the session', () => {
+  it('cuts the place, the folder, the error, the warning, the detail and the session', () => {
     const t = setup();
     const label = show(t, summary({ save: { location: 'folder', label: 'L'.repeat(100), files: 1, needsPermission: false } }));
     assert.equal(textOf(label.caption()), `1,500 × 2,210 px · Saved to ${'L'.repeat(80)}`);
 
+    const auto = { ...CONFIG, settings: { autoSave: true } };
     const error = show(
       t,
       summary({ save: { location: 'none', label: 'x', files: 0, needsPermission: false, error: 'E'.repeat(150) } }),
+      'copied',
+      auto,
     );
-    assert.equal(textOf(error.caption()), `1,500 × 2,210 px · ${'E'.repeat(120)}`);
+    assert.equal(textOf(findOne(error.root, (e) => e.className === 'problem')), `Not saved: ${'E'.repeat(120)}`);
+    const folder = show(
+      t,
+      summary({ save: { location: 'none', label: 'x', files: 0, needsPermission: true, folderLabel: 'F'.repeat(100) } }),
+      'copied',
+      auto,
+    );
+    assert.equal(
+      textOf(findOne(folder.root, (e) => e.className === 'problem')),
+      `Not saved: ${'F'.repeat(80)} needs your permission.`,
+    );
 
     const warned = show(t, summary({ warnings: ['W'.repeat(200)] }));
     assert.equal(textOf(warned.note()), 'W'.repeat(140));
@@ -681,6 +753,16 @@ describe('toast.js: text from the service worker is cut to its own length', () =
     assert.equal(t.sent.at(-1)?.sessionId, 's'.repeat(64));
   });
 
+  it('cuts the message of a refused button to 140 characters', async () => {
+    const t = setup({
+      [MSG.PAGE_SAVE]: () => ({ ok: false, error: { code: ERR.INTERNAL, message: 'M'.repeat(190) } }),
+    });
+    const toast = show(t, summary());
+    toast.button('Save').dispatch('click');
+    await flush();
+    assert.equal(textOf(toast.note()), 'M'.repeat(140));
+  });
+
   it('cuts a thumbnail of more than 400,000 characters to a size that still decodes', async () => {
     const t = setup();
     t.context.atob = atob; // the strict one of the browser: a length of 4n + 1 is refused
@@ -692,14 +774,12 @@ describe('toast.js: text from the service worker is cut to its own length', () =
 
   it('draws the small icons at their own sizes', () => {
     const t = setup();
-    const long = show(t, longSummary({ save: NEEDS_PERMISSION }));
+    const long = show(t, longSummary());
     const size = (/** @type {any} */ node) =>
       findAll(node, (e) => e.tagName === 'SVG')[0]?.attributes.get('width');
-    assert.equal(
-      size(findOne(long.root, (e) => e.className === 'link' && textOf(e).startsWith('Open'))),
-      '14',
-    );
     assert.equal(size(long.button('Close (Esc)')), '16');
+    assert.equal(size(long.button('Open')), '16');
+    assert.equal(size(findOne(long.root, (e) => e.className === 'hint')), '16');
   });
 
   it('the close button closes with the animation', () => {
@@ -708,17 +788,5 @@ describe('toast.js: text from the service worker is cut to its own length', () =
     toast.button('Close (Esc)').dispatch('click');
     assert.equal('closing' in toast.root.dataset, true);
     assert.equal(toast.host.removed, false);
-  });
-
-  it('a chip shows a spinner and a check mark at 14 px', async () => {
-    const t = setup({ [MSG.PAGE_GET_TILE]: () => ({ ok: true, pngBase64: PNG_BASE64 }) });
-    const toast = show(t, longSummary());
-    const chip = /** @type {FakeElement} */ (toast.chips()[0]);
-    const size = () => findAll(chip, (e) => e.tagName === 'SVG')[0]?.attributes.get('width');
-    chip.dispatch('click');
-    assert.equal(size(), '14');
-    await flush();
-    await flush();
-    assert.equal(size(), '14');
   });
 });

@@ -19,6 +19,7 @@ import {
   EXTENSION_ORIGIN,
   contentSender,
   installFakeChrome,
+  DOCUMENT_ID,
 } from '../helpers/fake-chrome.js';
 
 const SESSION_ID = '3f2b8c1e-9d4a-4b6f-8a21-5c7e9d0b1a34';
@@ -94,7 +95,7 @@ function setup(overrides = {}) {
     },
     downloadFiles: async (files) => {
       downloads.push(files);
-      return { saved: files.length, rejected: 0, interrupted: 0 };
+      return { saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) };
     },
     ...overrides,
   });
@@ -152,7 +153,7 @@ describe('post-capture handlers', () => {
       );
       assert.deepEqual(reply, { pngBase64: PNG_B64 });
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full' } },
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full', documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -219,14 +220,30 @@ describe('post-capture handlers', () => {
       const reply = await call(
         handlers,
         MSG.PAGE_CLIPBOARD_FALLBACK,
-        { sessionId: SESSION_ID },
+        { sessionId: SESSION_ID, item: 'full' },
         contentSender({ tabId: 7 }),
       );
       assert.deepEqual(reply, { copied: true });
       assert.deepEqual(clipboard, [PNG_B64]);
-      // Never a tile: the rule is the full image.
+      // The item of the message: version 1 always asks for the full image.
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full' } },
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full', documentId: DOCUMENT_ID } },
+      ]);
+    });
+
+    it('writes the tile that the message names (version 2: finish copies AI screenshot 1)', async () => {
+      const { handlers, offscreen, clipboard } = setup();
+      offscreen.replies[MSG.OFF_GET_OUTPUT] = { ok: true, pngBase64: PNG_B64 };
+      const reply = await call(
+        handlers,
+        MSG.PAGE_CLIPBOARD_FALLBACK,
+        { sessionId: SESSION_ID, item: 0 },
+        contentSender({ tabId: 7 }),
+      );
+      assert.deepEqual(reply, { copied: true });
+      assert.deepEqual(clipboard, [PNG_B64]);
+      assert.deepEqual(offscreen.sent, [
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 0, documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -235,7 +252,7 @@ describe('post-capture handlers', () => {
       offscreen.replies[MSG.OFF_GET_OUTPUT] = { ok: true, pngBase64: PNG_B64 };
       state.copied = false;
       assert.deepEqual(
-        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         { copied: false },
       );
     });
@@ -244,7 +261,7 @@ describe('post-capture handlers', () => {
       const { handlers, offscreen, clipboard } = setup();
       offscreen.errors[MSG.OFF_GET_OUTPUT] = new SpoolError(ERR.SESSION_TOO_LARGE, 'big');
       assert.deepEqual(
-        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         { copied: false },
       );
       assert.deepEqual(clipboard, []);
@@ -254,7 +271,7 @@ describe('post-capture handlers', () => {
       const { handlers, offscreen, clipboard } = setup();
       offscreen.errors[MSG.OFF_GET_OUTPUT] = new SpoolError(ERR.INTERNAL, 'no full');
       assert.deepEqual(
-        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         { copied: false },
       );
       assert.deepEqual(clipboard, []);
@@ -264,7 +281,7 @@ describe('post-capture handlers', () => {
       const { handlers, offscreen, clipboard } = setup();
       offscreen.errors[MSG.OFF_GET_OUTPUT] = new SpoolError(ERR.SESSION_NOT_FOUND, 'gone');
       await assert.rejects(
-        call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         spoolError(ERR.SESSION_NOT_FOUND),
       );
       assert.deepEqual(clipboard, []);
@@ -274,7 +291,7 @@ describe('post-capture handlers', () => {
       const { handlers, offscreen } = setup();
       offscreen.exists = false;
       await assert.rejects(
-        call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         spoolError(ERR.SESSION_NOT_FOUND),
       );
     });
@@ -292,7 +309,7 @@ describe('post-capture handlers', () => {
       );
       assert.deepEqual(reply, { pngBase64: PNG_B64 });
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 5, item: 3 } },
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 5, item: 3, documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -318,7 +335,7 @@ describe('post-capture handlers', () => {
       );
       assert.deepEqual(reply, {});
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_OUTPUT_INFO, fields: { sessionId: SESSION_ID, tabId: 7 } },
+        { type: MSG.OFF_OUTPUT_INFO, fields: { sessionId: SESSION_ID, tabId: 7, documentId: DOCUMENT_ID } },
       ]);
       assert.deepEqual(fake.argsOf('tabs.create'), [
         [
@@ -365,50 +382,6 @@ describe('post-capture handlers', () => {
     });
   });
 
-  describe('page/open-options', () => {
-    it('opens the options page at the save section, next to the tab', async () => {
-      const { handlers, offscreen } = setup();
-      const reply = await call(
-        handlers,
-        MSG.PAGE_OPEN_OPTIONS,
-        { section: 'save' },
-        contentSender({ tabId: 7, windowId: 3, index: 0 }),
-      );
-      assert.deepEqual(reply, {});
-      assert.deepEqual(fake.argsOf('tabs.create'), [
-        [
-          {
-            url: `${EXTENSION_ORIGIN}${PATHS.options}#save`,
-            windowId: 3,
-            index: 1,
-            openerTabId: 7,
-          },
-        ],
-      ]);
-      assert.deepEqual(offscreen.sent, [], 'needs no offscreen document');
-    });
-
-    it('fails with a plain message when the tab cannot open', async () => {
-      const { handlers } = setup();
-      fake.behavior.tabsCreate = async () => {
-        throw new Error('no');
-      };
-      await assert.rejects(
-        call(handlers, MSG.PAGE_OPEN_OPTIONS, { section: 'save' }, contentSender()),
-        spoolError(ERR.INTERNAL, 'Could not open Settings. Try again.'),
-      );
-    });
-
-    it('refuses a sender without a tab', async () => {
-      const { handlers } = setup();
-      await assert.rejects(
-        call(handlers, MSG.PAGE_OPEN_OPTIONS, { section: 'save' }, extensionPageSender(PATHS.result)),
-        spoolError(ERR.FORBIDDEN_SENDER),
-      );
-      assert.equal(fake.argsOf('tabs.create').length, 0);
-    });
-  });
-
   describe('page/shelf-info', () => {
     it('asks with the token and the tab of the sender, and returns the checked, trimmed summary', async () => {
       const { handlers, offscreen } = setup();
@@ -435,7 +408,7 @@ describe('post-capture handlers', () => {
         },
       });
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_SHELF_INFO, fields: { token: TOKEN, tabId: 12 } },
+        { type: MSG.OFF_SHELF_INFO, fields: { token: TOKEN, tabId: 12, documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -501,7 +474,7 @@ describe('post-capture handlers', () => {
         );
         assert.deepEqual(reply, { pngBase64: PNG_B64 });
         assert.deepEqual(offscreen.sent, [
-          { type: MSG.OFF_SHELF_GET, fields: { token: TOKEN, tabId: 12, item } },
+          { type: MSG.OFF_SHELF_GET, fields: { token: TOKEN, tabId: 12, item, documentId: DOCUMENT_ID } },
         ]);
       }
     });
@@ -513,7 +486,7 @@ describe('post-capture handlers', () => {
         call(handlers, MSG.PAGE_SHELF_GET, { token: TOKEN, item: 'full' }, contentSender()),
         spoolError(
           ERR.SESSION_NOT_FOUND,
-          'Nothing to insert yet. Press Alt+Shift+S to spool a page.',
+          'Nothing to paste yet. Press Alt+Shift+S to spool a page.',
         ),
       );
       assert.deepEqual(offscreen.sent, []);
@@ -544,14 +517,20 @@ describe('post-capture handlers', () => {
 
     it('downloads the files and replies with the counts', async () => {
       const { handlers, downloads } = setup({
-        downloadFiles: async (files) => ({ saved: files.length - 1, rejected: 1, interrupted: 0 }),
+        downloadFiles: async (files) => ({
+          saved: files.length - 1,
+          rejected: 1,
+          interrupted: 0,
+          done: [false, true],
+        }),
       });
       const files = [
         { path: 'Spool/Spool 2026-11-06 15.22.48 A.png', url: goodUrl },
         { path: 'Spool/Spool for AI/B/screenshot-01-of-02.png', url: goodUrl },
       ];
       const reply = await call(handlers, MSG.SW_DOWNLOAD, { files }, offscreenSender());
-      assert.deepEqual(reply, { saved: 1, rejected: 1, interrupted: 0 });
+      // `done` goes back too: a retry downloads only the files that did not complete.
+      assert.deepEqual(reply, { saved: 1, rejected: 1, interrupted: 0, done: [false, true] });
       assert.deepEqual(downloads, []);
     });
 
@@ -562,7 +541,7 @@ describe('post-capture handlers', () => {
         downloadFiles: async (files, onComplete) => {
           onComplete?.(41); // the full image
           onComplete?.(42); // the first tile
-          return { saved: files.length, rejected: 0, interrupted: 0 };
+          return { saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) };
         },
         rememberDownload: async (id) => {
           kept.push(id);
@@ -575,14 +554,14 @@ describe('post-capture handlers', () => {
         offscreenSender(),
       );
       assert.deepEqual(kept, [41]);
-      assert.deepEqual(reply, { saved: 1, rejected: 0, interrupted: 0 }, 'the reply has the counts only');
+      assert.deepEqual(reply, { saved: 1, rejected: 0, interrupted: 0, done: [true] }, 'the reply has the outcome only');
     });
 
     it('keeps no ID when no file is complete', async () => {
       /** @type {number[]} */
       const kept = [];
       const { handlers } = setup({
-        downloadFiles: async () => ({ saved: 0, rejected: 1, interrupted: 1 }),
+        downloadFiles: async () => ({ saved: 0, rejected: 1, interrupted: 1, done: [false, false] }),
         rememberDownload: async (id) => {
           kept.push(id);
         },
@@ -602,7 +581,7 @@ describe('post-capture handlers', () => {
       const { handlers } = setup({
         downloadFiles: async (files) => {
           seen.push(files);
-          return { saved: files.length, rejected: 0, interrupted: 0 };
+          return { saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) };
         },
       });
       const files = [{ path: 'Spool/a.png', url: goodUrl }];
@@ -655,10 +634,9 @@ describe('post-capture handlers', () => {
       const messages = [
         makeMessage(MSG.PAGE_FINISH, { sessionId: SESSION_ID }),
         makeMessage(MSG.PAGE_GET_CLIPBOARD, { sessionId: SESSION_ID }),
-        makeMessage(MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }),
+        makeMessage(MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }),
         makeMessage(MSG.PAGE_GET_TILE, { sessionId: SESSION_ID, index: 0 }),
         makeMessage(MSG.PAGE_OPEN_RESULT, { sessionId: SESSION_ID }),
-        makeMessage(MSG.PAGE_OPEN_OPTIONS, { section: 'save' }),
         makeMessage(MSG.PAGE_SHELF_INFO, { token: TOKEN }),
         makeMessage(MSG.PAGE_SHELF_GET, { token: TOKEN, item: 'full' }),
       ];
@@ -708,35 +686,4 @@ describe('post-capture handlers', () => {
       assert.equal(reply.error.code, ERR.BAD_MESSAGE);
     });
   });
-});
-
-describe('page/open-options: the sections that the toast opens', () => {
-  /** @type {ReturnType<typeof installFakeChrome>} */
-  let fake;
-  beforeEach(() => {
-    fake = installFakeChrome();
-  });
-  afterEach(() => {
-    fake.uninstall();
-  });
-
-  for (const section of ['setup', 'reconnect']) {
-    it(`opens the options page at #${section}, next to the tab`, async () => {
-      const handlers = createHandlers({
-        offscreen: /** @type {any} */ ({}),
-        loadSettings: async () => ({ ...DEFAULT_SETTINGS }),
-      });
-      const handler = handlers[MSG.PAGE_OPEN_OPTIONS];
-      assert.ok(handler);
-      const reply = await handler(
-        makeMessage(MSG.PAGE_OPEN_OPTIONS, { section }),
-        contentSender({ tabId: 7, windowId: 3, index: 0 }),
-      );
-      assert.deepEqual(reply, {});
-      assert.equal(
-        /** @type {any} */ (fake.argsOf('tabs.create')[0]?.[0]).url,
-        `${EXTENSION_ORIGIN}${PATHS.options}#${section}`,
-      );
-    });
-  }
 });

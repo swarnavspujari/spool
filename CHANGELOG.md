@@ -4,6 +4,211 @@ All notable changes to Spool are listed here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-05
+
+Spool 2.0 copies first. Finishing a capture no longer writes files. It puts screenshot 1 on your
+clipboard and leaves a numbered row on the screen. You paste, and the next number is ready. Saving
+is a button you press.
+
+### What changes for you
+
+- **Finishing a capture writes no files.** Screenshot 1 goes on your clipboard. A numbered row (the
+  toast) stays on the screen. Each number copies that screenshot again and keeps its state, so you
+  can see which ones you have used. The toast of a long capture no longer closes by itself.
+- **Saving is your choice.** Press **Save** on the toast, or on the capture page, to write the
+  files. The setting **Save every capture** saves at once, as 1.1.0 did. It is off, also if you
+  updated from 1.1.0. With it on and a folder chosen, Spool never falls back to Downloads: if the
+  folder is not allowed right now, the toast says so, nothing is written, and **Save** finishes
+  the job with one click.
+- **One Ctrl+V for each screenshot.** In another browser tab, press Alt+Shift+V (Control+Shift+V
+  on a Mac) to open the numbered row in that tab, click **1**, then paste. After you paste an
+  image there, Spool puts the next screenshot on the clipboard, so you press Ctrl+V once for each
+  screenshot. The toast in the tab you captured works the same way, and screenshot 1 is already on
+  the clipboard there. Most chats take 20 images in a message, and Spool stops after 20 until you
+  send.
+- **The card in another tab waits for your click.** It opens with "Click 1 to start." and copies
+  nothing until you click a number (or press Enter or Space on a focused number). The card shows
+  a capture of another site, so this click is your consent to share it with the page you are in.
+  Without it, a page that may read the clipboard could receive a screenshot from another site
+  without a deliberate action of yours.
+- **The card ignores a click when it is covered, zoomed or off the screen.** If a page element
+  covers the card, the page zooms or shrinks it, or part of it is outside the window, Spool
+  copies nothing and says "Something on this page covers Spool. Click again in a moment." This
+  stops a page from drawing its own button over the card to collect your click.
+- **Desktop apps and terminals.** The toast and the Alt+Shift+V card have a **Desktop app**
+  button. It opens the capture page as a small window. Press a digit key to copy that screenshot,
+  or Space for the next one. When you come back to the window after pasting, it copies the next one
+  by itself (you can turn that off).
+- **Fewer, clearer screenshots.** A capture that needs more than one screenshot is now cut at one
+  image pixel for each page pixel ("Compact", the new default). On a 150% display that is about
+  half as many screenshots. "Full detail" in Settings brings back the old size for very small
+  text. The screenshots have even heights, and the cuts fall between lines where Spool finds a
+  blank row.
+- **A better capture of chat pages.** Spool hides everything that is painted over the panel (a
+  composer, a fade, a round "scroll down" button), not only fixed and sticky bars. It places each
+  step by an element of the content, so a chat that loads older messages above no longer repeats
+  bands. **Auto** starts by itself when you choose the area, and it goes down and then up. Pressed
+  again after you stopped it or switched tabs, it goes on where content is still missing. The
+  default overlap is 160 px (it was 80) and the default maximum length is 100,000 px (it was
+  40,000). If 1.1.0 stored exactly the old defaults (an overlap of 80 px, a maximum length of
+  40,000 px), Spool moves each one to the new default once. A value that you chose yourself stays.
+- **A quieter first run.** The Welcome tab no longer asks you to choose a folder. It shows three
+  steps. A folder is a choice in Settings, and Settings says what it knows: ready, allowed only
+  after you click, blocked or missing.
+- **Easier install and update.** `spool.zip` at
+  `https://github.com/swarnavspujari/spool/releases/latest/download/spool.zip` always gives the
+  newest version. The guides have three steps for Windows and a PowerShell block that updates in
+  place.
+
+### What to do after you update
+
+1. Open `chrome://extensions` and click **Reload** on the Spool card.
+2. Your settings stay, except an overlap of 80 px and a maximum length of 40,000 px, the old
+   defaults, which move to 160 px and 100,000 px once. Auto-save is off. If you want the 1.1.0
+   behaviour, turn on **Save every capture** in Settings.
+3. A folder that you chose in 1.1.0 stays. Spool uses it when you press **Save**, or when you turn
+   on **Save every capture**.
+4. Try one capture: press Alt+Shift+S, choose the panel, press **Copy**, and paste.
+
+### What was removed
+
+- **Insert N screenshots**, the synthetic paste of all screenshots at once. Many chat sites refuse
+  a paste that a script makes. Alt+Shift+V now opens the numbered row, and you paste with your own
+  Ctrl+V.
+- The save question on the toast ("Save to Pictures › Screenshots?"), the **Reconnect** and
+  **Change** links, and the teaching toast for the first three long captures.
+- The folder buttons on the Welcome tab, and the line "You're set".
+- The Downloads fallback for a chosen folder that cannot be written.
+- The finish button name **Copy & save**. It is **Copy** now, and says **Copy & save** only when
+  **Save every capture** is on.
+
+### What has not been tried
+
+- The numbered row has not been tried on claude.ai, chatgpt.com or gemini while logged in. It is
+  tested against test pages that record every paste, in Chromium 158 on Windows.
+- The browser prompt with "Allow on every visit" for a folder has not been seen on screen for an
+  extension.
+- Mac and Linux have not been tried by a person.
+
+### Added
+
+- The numbered tray in three places: the toast of the captured tab, the card that Alt+Shift+V
+  opens in any tab, and the capture page. Each number has a state: ready, copying, on the
+  clipboard, pasted or copied, or failed with a reason.
+- Paste-to-advance (setting "Load the next one after each paste", on).
+- The small capture window (**Desktop app** on the toast, the card and the capture page) with digit
+  keys, Space, arrows, `F` for the full image and `S` to save, and "Copy the next one when I come
+  back" (on).
+- **Save** on the toast and on the capture page. It saves to the chosen folder, or to Downloads
+  when no folder is chosen. One click on the capture page asks the browser for the folder
+  permission.
+- **Copy full image** as a link on the toast and the card. The full image is never copied without
+  your click.
+- Settings: **Save every capture**, **Start scrolling by itself**, **AI screenshot detail**,
+  **Copy screenshot 1 when you finish**, **Load the next one after each paste** and **Copy the next
+  one when I come back** (the same names as the switches on the card and on the capture page), in
+  the groups **Capture**, **Screenshots** and **Saving**.
+- A `spool.zip` copy of every release.
+
+### Changed
+
+- Defaults: overlap 160 px, maximum length 100,000 px, AI screenshot detail Compact, Auto starts
+  by itself, copy screenshot 1 on finish, auto-save off. A stored overlap of 80 px or maximum length
+  of 40,000 px (the defaults of 1.1.0, which 1.1.0 stored at every save) moves to the new default
+  once. Any other value that you chose in 1.1.0 stays.
+- The Alt+Shift+V command is "Paste the last capture, one screenshot at a time". Its id is still
+  `insert-capture`, so a key that you set for it stays.
+- A capture that is gone says why: "A newer capture replaced this one." or "This capture has
+  expired. Capture again with Alt+Shift+S."
+- The setting "Hide sticky and fixed bars" is "Hide bars and buttons that float over the page".
+- The privacy policy, the threat model and the guides describe copy-first.
+
+### Fixed
+
+- With a folder chosen, nothing goes to Downloads behind your back any more.
+- A save from the capture page uses the chosen folder. Saving every file twice writes once, so no
+  more `(1)` copies in the same folder.
+- A write to the folder that stops half way no longer copies everything to Downloads, and no
+  longer leaves an empty file.
+- Settings says "blocked" when the browser refuses a folder and "missing" only when the folder is
+  gone. It says so when the browser did not show its prompt.
+- Overlays that are not fixed or sticky are hidden and no longer repeat down the image.
+- A sticky bar keeps its place in the layout, so its absolutely positioned children stay inside it.
+- Content that grows above the view during a capture no longer gives duplicate bands. A step is
+  dropped and taken again when the page moved while it was captured.
+- Hiding the scrollbar no longer shifts the page when the scrollbar takes room on Windows.
+- A window or panel that changes size stops the capture with a message.
+- Alt+Shift+V while a capture runs in the tab shows the `!` badge and the reason.
+- **Auto** pressed again after a stop or a tab switch on the way up goes on up from the highest
+  screenshot. It no longer walks down over what it has, finds three repeats and stops with "No new
+  content found." before the top of the thread. Manual steps in between do not change that.
+- Saving in Settings no longer undoes a switch that you changed meanwhile on the capture page (or
+  in another Settings tab). Settings saves only what you changed there, and the form follows
+  changes made elsewhere.
+- A second **Save** after a save that stopped part-way writes only the files that failed, in the
+  same folder, not a second set with "(2)". Screenshots that you save one at a time go into one
+  folder.
+- When Spool cannot read which folder you chose, it saves nothing and says so, instead of saving
+  to Downloads.
+- On the capture page, a folder that is gone leads to **Open Settings** instead of a permission
+  request that cannot work, and a folder that you choose in Settings meanwhile is used when you
+  come back to the page.
+- The Welcome page names the **Copy** button that you see.
+
+### Security
+
+- A session, the last capture and a card token are bound to the document of the page, not only to
+  the tab. A page that loads next in the same tab cannot use them.
+- The policy check refuses `onMessageExternal`, `onConnectExternal` and `world: 'MAIN'` in `src/`.
+  Without `externally_connectable` web pages cannot send messages to Spool. Other extensions can
+  send, and nothing happens, because Spool has no external listener.
+- The card in another tab has no synthetic paste, no search for a message box and no cross-site
+  paste surface. One guard watches the whole card: nothing is fetched or copied while the card is
+  new, covered, zoomed or partly off the screen. The card has one size in every state.
+- The card copies nothing and fetches no screenshot before your click on a number.
+- The colours of the card and of the control bar are written into their style sheets, and both
+  hosts reset `direction` and `zoom`, so a page cannot change how they look by registering a CSS
+  property or by setting `direction` on an ancestor.
+- The card says where the pixels come from and where they go, also for pages with no host name.
+- "Copy screenshot 1 when you finish" is enforced by the page script. The service worker cannot
+  see a click, so it does not enforce it. The threat model says so.
+- While a tray is open, Spool reads the types of a paste event in that tab, to tell an image
+  paste from a text paste. It reads nothing else of the paste and never reads the clipboard.
+- The release has a stable-name asset, `spool.zip`, byte for byte the same as the versioned zip and
+  covered by the same attestation.
+- No new permission: `activeTab`, `clipboardWrite`, `downloads`, `offscreen`, `scripting` and
+  `storage`. The service worker can write the clipboard in Chrome 158, so `clipboardWrite` stays.
+
+### Technical detail
+
+- Messages added: `page/save`, `page/open-window`, `page/shelf-open`,
+  `page/shelf-clipboard-fallback`, `page/drop-frame`, `offscreen/save-output`,
+  `offscreen/last-save` and `offscreen/drop-frame`. `page/clipboard-fallback` names its item.
+  Every worker-to-offscreen message carries `documentId`. New error codes: `E_CAPTURE_REPLACED` and
+  `E_CAPTURE_EXPIRED`.
+- Settings added: `autoSave`, `autoStart`, `tileDetail`, `pasteAdvance` and `copyOnFocus`. A stored
+  1.1.0 value gets the defaults for the new keys. `saveTiles` and `saveFull` are never both off.
+- Tiles: `planCaptureTiles` is the only planner. A compact capture that needs more than one tile is
+  cut at 1 image pixel for each CSS pixel. The tiles share the rows evenly, and with row data each
+  cut can move up to 12% of a tile into a blank row. Finalize builds the full image first and
+  measures the blank rows in the same pass.
+- The capture page URL is `result.html#<sessionId>[&window][&save]`.
+- Page scripts: the overlay scanner returns every element painted over the area outside the scroll
+  target. The agent places steps by anchors and takes a step again when the content moved. The
+  script files and their order are unchanged.
+- The offscreen saver writes nothing with auto-save off, uses Downloads only with no folder chosen,
+  and removes the empty file that a failed folder write leaves.
+- The tray (`ui.createTray`) has one clipboard queue and loads the next screenshot 250 ms after an
+  image paste. `shelf.js` has no synthetic paste, and `findPasteTarget`, `findComposer`,
+  `planBatches` and the related helpers are deleted.
+- The release workflow uploads `spool.zip` in the same call as the versioned zip and checks that
+  the two are equal. The artifact `spool-release` lists four files.
+- Observed in Chrome for Testing 158 on Windows: a page-script clipboard write about 250 ms after
+  the user's Ctrl+V succeeds and does not disturb the paste in progress, and an extension page can
+  write the clipboard on a window focus event with no key press. `navigator.clipboard.write` works
+  in the extension service worker (also in Google Chrome 158). These are observations, not
+  guarantees.
+
 ## [1.1.0] - 2026-11-07
 
 First public release. It builds on 1.0.0, which was never published.

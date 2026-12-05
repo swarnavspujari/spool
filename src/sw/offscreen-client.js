@@ -99,14 +99,6 @@ export async function offscreenExists() {
 }
 
 /**
- * Makes sure the offscreen document exists. Safe to call many times at once.
- * @returns {Promise<void>}
- */
-export function ensureOffscreen() {
-  return withLock(createIfMissing);
-}
-
-/**
  * Sends a message to the offscreen document. Throws SpoolError when the document does not
  * answer or answers with { ok: false }.
  * @param {string} type

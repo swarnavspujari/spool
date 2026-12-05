@@ -192,6 +192,113 @@ export function createAsyncLru({ max, load, dispose }) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Row ink: which rows of the full image are blank (where a tile may be cut)
+// ---------------------------------------------------------------------------------------------
+
+/** A row whose luminance spreads over at most this many levels is one flat colour. */
+export const ROW_FLAT_LEVELS = 2;
+/** A pixel that differs from the pixel above by more than this many luminance levels is ink. */
+export const ROW_STEP_LEVELS = 6;
+
+/**
+ * True when the row is blank: it is one flat colour (spread of luminance at most
+ * ROW_FLAT_LEVELS), or no pixel differs from the pixel above it by more than ROW_STEP_LEVELS.
+ * The second rule finds the gaps between lines also inside a message bubble, a code box or a table
+ * (borders and boxes run straight down, text does not) and ignores slow vertical gradients.
+ * Luminance is `(77R + 150G + 29B) >> 8`, as for the seam signatures.
+ * @param {Uint8Array | Uint8ClampedArray} bytes  RGBA of the row.
+ * @param {Uint32Array} words  The same pixels as 32-bit words (for the quick equality test).
+ * @param {number} base  First pixel of the row in `bytes` / `words`.
+ * @param {Uint8Array | Uint8ClampedArray} upBytes  RGBA of the row above.
+ * @param {Uint32Array} upWords
+ * @param {number} upBase
+ * @param {number} width
+ * @param {boolean} hasUp  False for the first row of the image (nothing above it).
+ * @returns {boolean}
+ */
+function rowIsBlank(bytes, words, base, upBytes, upWords, upBase, width, hasUp) {
+  let unchanged = hasUp;
+  let flat = true;
+  const first = words[base];
+  const j0 = base * 4;
+  let low = (77 * bytes[j0] + 150 * bytes[j0 + 1] + 29 * bytes[j0 + 2]) >> 8;
+  let high = low;
+  for (let x = 0; x < width; x += 1) {
+    const word = words[base + x];
+    if (unchanged && word !== upWords[upBase + x]) {
+      const j = (base + x) * 4;
+      const k = (upBase + x) * 4;
+      const diff =
+        ((77 * bytes[j] + 150 * bytes[j + 1] + 29 * bytes[j + 2]) >> 8) -
+        ((77 * upBytes[k] + 150 * upBytes[k + 1] + 29 * upBytes[k + 2]) >> 8);
+      if (diff > ROW_STEP_LEVELS || diff < -ROW_STEP_LEVELS) unchanged = false;
+    }
+    if (flat && word !== first) {
+      const j = (base + x) * 4;
+      const lum = (77 * bytes[j] + 150 * bytes[j + 1] + 29 * bytes[j + 2]) >> 8;
+      if (lum < low) low = lum;
+      if (lum > high) high = lum;
+      if (high - low > ROW_FLAT_LEVELS) flat = false;
+    }
+    if (!unchanged && !flat) return false;
+  }
+  return true;
+}
+
+/**
+ * 32-bit view of RGBA bytes (a copy when the bytes are not 4-aligned).
+ * @param {Uint8Array | Uint8ClampedArray} rgba
+ * @param {number} pixels
+ * @returns {Uint32Array}
+ */
+function wordsOf(rgba, pixels) {
+  if (rgba.byteOffset % 4 === 0) return new Uint32Array(rgba.buffer, rgba.byteOffset, pixels);
+  return new Uint32Array(Uint8Array.from(rgba.subarray(0, pixels * 4)).buffer);
+}
+
+/**
+ * Measures the row ink of an image that arrives in chunks of rows, top to bottom (the chunks of
+ * the full PNG build). The result is `planCaptureTiles`' `rowInk`: one byte per row, 0 for a blank
+ * row (see `rowIsBlank`), 1 for any other. It keeps one row of the previous chunk, nothing more.
+ * @param {number} width   Pixels per row, a positive whole number.
+ * @param {number} height  Rows of the whole image, a positive whole number.
+ * @returns {{ addRows(rgba: Uint8Array | Uint8ClampedArray, rows: number): void,
+ *   finish(): Uint8Array }}
+ *   `addRows` takes `rows * width * 4` bytes and at most the rows that are left. `finish` throws
+ *   `RangeError` when fewer than `height` rows came.
+ */
+export function createRowInkMeter(width, height) {
+  if (!Number.isSafeInteger(width) || width < 1) throw new RangeError('width must be >= 1');
+  if (!Number.isSafeInteger(height) || height < 1) throw new RangeError('height must be >= 1');
+  const ink = new Uint8Array(height);
+  const lastRow = new Uint8Array(width * 4);
+  const lastWords = new Uint32Array(lastRow.buffer);
+  let done = 0;
+  return {
+    addRows(rgba, rows) {
+      if (!Number.isSafeInteger(rows) || rows < 1 || rows > height - done) {
+        throw new RangeError('rows must be 1 or more and at most the rows that are left');
+      }
+      if (rgba.length < rows * width * 4) throw new RangeError('rgba is shorter than the rows');
+      const words = wordsOf(rgba, rows * width);
+      for (let i = 0; i < rows; i += 1) {
+        const blank =
+          i === 0
+            ? rowIsBlank(rgba, words, 0, lastRow, lastWords, 0, width, done > 0)
+            : rowIsBlank(rgba, words, i * width, rgba, words, (i - 1) * width, width, true);
+        ink[done + i] = blank ? 0 : 1;
+      }
+      lastRow.set(rgba.subarray((rows - 1) * width * 4, rows * width * 4));
+      done += rows;
+    },
+    finish() {
+      if (done !== height) throw new RangeError(`${height - done} rows are missing`);
+      return ink;
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Thumbnail and warnings of a finished capture
 // ---------------------------------------------------------------------------------------------
 
@@ -222,6 +329,9 @@ export function thumbnailPlan(widthPx, heightPx) {
 /**
  * Warnings of a finished capture, in display order: tile count, full image size, then the lines of
  * the manifest (joins that could not be checked).
+ *
+ * The tile count line names the count: "This capture has 26 screenshots. Most AI chats take 20 in
+ * one message."
  * @param {{
  *   tileCount: number,
  *   widthPx: number,
@@ -236,7 +346,7 @@ export function outputWarnings({ tileCount, widthPx, heightPx, fullBytes, manife
   const warnings = [];
   if (tileCount > MAX_IMAGES_PER_MESSAGE) {
     warnings.push(
-      `More than ${MAX_IMAGES_PER_MESSAGE} screenshots. Send them in more than one message.`,
+      `This capture has ${tileCount} screenshots. Most AI chats take ${MAX_IMAGES_PER_MESSAGE} in one message.`,
     );
   }
   if (widthPx > MAX_IMAGE_DIMENSION_PX || heightPx > MAX_IMAGE_DIMENSION_PX || fullBytes > MAX_IMAGE_BYTES) {

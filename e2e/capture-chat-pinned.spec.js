@@ -32,6 +32,11 @@ import { checkCapture, expectNoProblems } from './verify.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
 
+// This spec steps by hand: Auto must not start by itself (the setting autoStart is on by default).
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
+
 /**
  * Reads the fixture's layout from the page and checks that the page is the trap this test needs.
  * @param {Page} page
@@ -60,24 +65,29 @@ async function readFixture(page) {
 }
 
 /**
- * While the session runs, the agent has freed the pinned elements: sticky ones are static (they
- * keep their space in the flow), fixed ones are hidden. A read-only check of the live page.
+ * While the session runs, the agent has freed the pinned elements: sticky ones keep their
+ * position and their space in the flow but lose their insets (they no longer stick), fixed ones
+ * are hidden. A read-only check of the live page.
  * @param {Page} page
  */
 async function expectPinnedFreed(page) {
   const live = await page.evaluate(() => {
-    /** @param {string} sel @param {'position' | 'visibility'} prop */
+    /** @param {string} sel @param {'position' | 'visibility' | 'top'} prop */
     const all = (sel, prop) => [...document.querySelectorAll(sel)].map((e) => getComputedStyle(e)[prop]);
     return {
       header: all('#header', 'position'),
+      headerTop: all('#header', 'top'),
       dividers: all('.divider', 'position'),
+      dividerTops: all('.divider', 'top'),
       fade: all('#fade', 'visibility'),
       composer: all('#composer', 'visibility'),
       topbar: all('#topbar', 'visibility'),
     };
   });
-  expect(live.header, 'the sticky header is released').toEqual(['static']);
-  expect(live.dividers, 'the sticky dividers are released').toEqual(['static', 'static']);
+  expect(live.header, 'the sticky header stays positioned').toEqual(['sticky']);
+  expect(live.headerTop, 'and no longer sticks').toEqual(['auto']);
+  expect(live.dividers, 'the sticky dividers stay positioned').toEqual(['sticky', 'sticky']);
+  expect(live.dividerTops, 'and no longer stick').toEqual(['auto', 'auto']);
   expect(live.fade, 'the fixed fade is hidden').toEqual(['hidden']);
   expect(live.composer, 'the fixed composer is hidden').toEqual(['hidden']);
   expect(live.topbar, 'a fixed bar outside the capture area is left alone').toEqual(['visible']);

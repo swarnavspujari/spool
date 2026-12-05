@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { planTiles } from '../../src/lib/tiles.js';
+import { planCaptureTiles, planTiles } from '../../src/lib/tiles.js';
 import { createFinalizer } from '../../src/offscreen/finalize.js';
 import { createLastCapture } from '../../src/offscreen/last-capture.js';
 import { createSessionStore } from '../../src/offscreen/session-store.js';
@@ -89,8 +89,10 @@ async function capture(
 }
 
 /**
- * Fake render ops. A tile or the full image is a Blob whose size tells what it is.
- * @param {{ failFull?: boolean, failTile?: number, delay?: Promise<void> | null }} [options]
+ * Fake render ops. A tile or the full image is a Blob whose size tells what it is. With `ink` the
+ * full build hands that row data to its `onRowInk` callback (`'fail'`: a failed row pass).
+ * @param {{ failFull?: boolean, failTile?: number, delay?: Promise<void> | null,
+ *   ink?: ((totalHeight: number) => Uint8Array) | 'fail' }} [options]
  */
 function fakeRenderOps(options = {}) {
   const log = {
@@ -101,6 +103,8 @@ function fakeRenderOps(options = {}) {
     tilePlans: /** @type {any[]} */ ([]),
     disposed: 0,
     open: 0,
+    /** Full builds that were asked for the row data. */
+    inkAsked: 0,
   };
   const ops = {
     /** @param {any} input */
@@ -119,9 +123,15 @@ function fakeRenderOps(options = {}) {
           }
           return new Blob([new Uint8Array(100 + plan.index)], { type: 'image/png' });
         },
-        async buildFullPng() {
+        /** @param {((ink: Uint8Array | null, error: unknown) => void) | undefined} onRowInk */
+        async buildFullPng(onRowInk) {
           log.events.push('full');
           if (options.failFull) throw new Error('full failed');
+          if (onRowInk !== undefined) {
+            log.inkAsked += 1;
+            if (options.ink === 'fail') onRowInk(null, new Error('row pass failed'));
+            else if (options.ink !== undefined) onRowInk(options.ink(input.totalHeight), null);
+          }
           return new Blob([new Uint8Array(1000)], { type: 'image/png' });
         },
         dispose() {
@@ -191,7 +201,7 @@ function isSpoolError(e, code, message) {
 }
 
 describe('finalize', () => {
-  it('builds the tiles, the thumbnail and the full image, and returns the summary', async () => {
+  it('builds the full image, the tiles and the thumbnail, and returns the summary', async () => {
     const { store, finalizer, request, render } = setup();
     await capture(store, { frames: 3 });
     const summary = await finalizer.finalize(request);
@@ -207,21 +217,25 @@ describe('finalize', () => {
     assert.equal(summary.title, 'My page');
     assert.equal(summary.fullBytes, 1000);
     assert.equal(typeof summary.createdAt, 'number');
-    assert.deepEqual(render.log.events.filter((e) => e !== 'open' && e !== 'dispose').at(-1), 'full');
+    // The full image comes first: its pass over the slices also measures the blank rows.
+    assert.deepEqual(render.log.events.filter((e) => e !== 'open' && e !== 'dispose')[0], 'full');
   });
 
-  it('renders every tile of the plan, then the thumbnail, then the full image, and disposes', async () => {
+  it('builds the full image, then every tile of the plan, then the thumbnail, and disposes', async () => {
     const { store, finalizer, request, render } = setup();
     // A tall capture at the standard tier needs several tiles.
     await capture(store, { frames: 12, tier: 'standard' });
     const summary = await finalizer.finalize(request);
-    const plans = planTiles(1000, summary.heightPx, 'standard');
+    // The fake gives no row data, so the plan is the balanced one, with the classic count.
+    const plans = planCaptureTiles({ widthPx: 1000, heightPx: summary.heightPx, tier: 'standard' });
+    assert.equal(plans.length, planTiles(1000, summary.heightPx, 'standard').length);
     assert.ok(plans.length > 1);
     const thumb = thumbnailPlan(1000, summary.heightPx);
     assert.deepEqual(render.log.tilePlans.slice(0, plans.length), plans);
     assert.deepEqual(render.log.tilePlans[plans.length], thumb);
     assert.equal(render.log.tilePlans.length, plans.length + 1);
-    assert.deepEqual(render.log.events.slice(-2), ['full', 'dispose']);
+    assert.deepEqual(render.log.events.slice(1, 2), ['full']);
+    assert.deepEqual(render.log.events.slice(-1), ['dispose']);
     assert.equal(render.log.disposed, 1);
     assert.equal(summary.thumbnailWidthPx, thumb.outWidth);
     assert.equal(summary.thumbnailHeightPx, thumb.outHeight);
@@ -618,5 +632,137 @@ describe('finalize', () => {
         JSON.stringify(summary.warnings),
       );
     });
+  });
+});
+
+describe('finalize: what version 2 adds to the summary and to the save request', () => {
+  it('puts the tile plan and the detail into the summary, for the capture page', async () => {
+    const { store, finalizer, request, last } = setup();
+    await capture(store, { frames: 3 });
+    const summary = await finalizer.finalize(request);
+    assert.ok(Array.isArray(summary.tiles));
+    assert.equal(summary.tiles.length, summary.tileCount);
+    assert.deepEqual(summary.tiles, planTiles(1000, 1640, 'high'));
+    assert.equal(summary.tileDetail, 'full');
+    // The capture page reads the same summary from the last capture.
+    assert.deepEqual(last.require(SESSION).summary.tiles, summary.tiles);
+  });
+
+  it('hands the autoSave of the request to the saver, and leaves it out when the request has none', async () => {
+    const off = setup();
+    await capture(off.store, { frames: 1 });
+    await off.finalizer.finalize({ ...off.request, autoSave: false });
+    assert.equal(off.saving.requests[0].autoSave, false);
+
+    const on = setup();
+    await capture(on.store, { frames: 1 });
+    await on.finalizer.finalize({ ...on.request, autoSave: true });
+    assert.equal(on.saving.requests[0].autoSave, true);
+
+    const old = setup();
+    await capture(old.store, { frames: 1 });
+    await old.finalizer.finalize(old.request);
+    assert.equal(Object.hasOwn(old.saving.requests[0], 'autoSave'), false);
+  });
+
+  it('names the capture in the save request, so a later save of it goes on in the same set', async () => {
+    const off = setup();
+    await capture(off.store, { frames: 1 });
+    await off.finalizer.finalize(off.request);
+    assert.equal(off.saving.requests[0].captureId, off.request.sessionId);
+  });
+});
+
+describe('finalize: the real tile plan (compact detail, balanced heights, cuts in blank rows)', () => {
+  /** Text-like row data: in every 40 rows, rows 0-19 have ink and rows 20-39 are blank. */
+  const stripes = (/** @type {number} */ totalHeight) => {
+    const ink = new Uint8Array(totalHeight);
+    for (let r = 0; r < totalHeight; r += 1) ink[r] = r % 40 < 20 ? 1 : 0;
+    return ink;
+  };
+
+  it('finalize puts the real plan into the summary', async () => {
+    const { store, finalizer, request, render, last } = setup({ ink: stripes });
+    await capture(store, { frames: 12, tier: 'standard' });
+    const summary = await finalizer.finalize(request);
+    const input = { widthPx: 1000, heightPx: summary.heightPx, tier: /** @type {const} */ ('standard'), detail: /** @type {const} */ ('full'), scale: 1 };
+    const expected = planCaptureTiles({ ...input, rowInk: stripes(summary.heightPx) });
+    assert.notDeepEqual(expected, planCaptureTiles(input), 'the row data moves the cuts');
+    assert.deepEqual(summary.tiles, expected);
+    assert.equal(summary.tileCount, expected.length);
+    assert.equal(summary.fitsOneImage, false);
+    // The tiles were rendered from that plan, after the full image that measured the rows.
+    assert.deepEqual(render.log.tilePlans.slice(0, expected.length), expected);
+    assert.equal(render.log.inkAsked, 1);
+    assert.deepEqual(last.require(SESSION).summary.tiles, expected);
+    // Every moved cut is in the blank half of a stripe.
+    for (const tile of expected.slice(0, -1)) {
+      const cut = tile.srcY + tile.srcHeight;
+      assert.ok(cut % 40 >= 24 && cut % 40 <= 36, `cut ${cut}`);
+    }
+  });
+
+  it('a failed row pass still finishes, with the balanced plan and no warning for the user', async () => {
+    const { store, finalizer, request, logged } = setup({ ink: 'fail' });
+    await capture(store, { frames: 12, tier: 'standard' });
+    const summary = await finalizer.finalize(request);
+    assert.deepEqual(summary.tiles, planCaptureTiles({ widthPx: 1000, heightPx: summary.heightPx, tier: 'standard' }));
+    assert.equal(summary.tileCount, planTiles(1000, summary.heightPx, 'standard').length);
+    assert.equal(logged.length, 1);
+    assert.match(String(/** @type {any[]} */ (logged[0])[0]), /blank-row pass failed/);
+    assert.deepEqual(summary.warnings, ['saver warning'], 'only the fake saver says something');
+  });
+
+  it('a renderer that gives no row data (the version 1 shape) gets the balanced plan', async () => {
+    const { store, finalizer, request, render } = setup();
+    await capture(store, { frames: 12, tier: 'standard' });
+    const summary = await finalizer.finalize(request);
+    assert.equal(render.log.inkAsked, 1);
+    assert.deepEqual(summary.tiles, planCaptureTiles({ widthPx: 1000, heightPx: summary.heightPx, tier: 'standard' }));
+  });
+
+  it('a capture of one tile needs no row pass', async () => {
+    const { store, finalizer, request, render } = setup({ ink: stripes });
+    await capture(store, { frames: 1 });
+    const summary = await finalizer.finalize(request);
+    assert.equal(summary.tileCount, 1);
+    assert.equal(render.log.inkAsked, 0);
+  });
+
+  it('uses the detail of the session and the scale of the manifest: compact at 150%', async () => {
+    const { store, finalizer, request, render } = setup({ ink: stripes });
+    // A viewport of 1000 CSS px captured at 1500 device px: scale 1.5.
+    store.open(SESSION, TAB, 'Chat', 'high', '', 'compact');
+    for (let i = 0; i < 12; i += 1) {
+      const contentY = i * STEP;
+      const dataUrl =
+        PNG_PREFIX +
+        Buffer.from(JSON.stringify({ w: 1500, h: 1200, origin: contentY * 1.5 - RECT.y * 1.5 })).toString('base64');
+      await store.addFrame(SESSION, TAB, dataUrl, {
+        direction: i === 0 ? 'initial' : 'down',
+        viewport: { ...VIEWPORT },
+        rect: { ...RECT },
+        contentY,
+      });
+    }
+    const summary = await finalizer.finalize(request);
+    assert.equal(summary.widthPx, 1500);
+    assert.equal(summary.tileDetail, 'compact');
+    const base = { widthPx: 1500, heightPx: summary.heightPx, tier: /** @type {const} */ ('high'), scale: 1.5 };
+    assert.deepEqual(summary.tiles, planCaptureTiles({ ...base, detail: 'compact', rowInk: stripes(summary.heightPx) }));
+    assert.ok(summary.tiles?.every((t) => t.outWidth === 1000), 'tiles at 1 px per CSS px');
+    assert.ok(summary.tileCount < planCaptureTiles({ ...base, detail: 'full' }).length);
+    assert.ok(render.log.tilePlans.slice(0, summary.tileCount).every((t) => t.outWidth === 1000));
+  });
+
+  it('names the count in the warning of a capture with more than 20 screenshots', async () => {
+    const { store, finalizer, request } = setup();
+    await capture(store, { frames: 50, tier: 'standard' });
+    const summary = await finalizer.finalize(request);
+    assert.ok(summary.tileCount > 20, String(summary.tileCount));
+    assert.ok(
+      summary.warnings.includes(`This capture has ${summary.tileCount} screenshots. Most AI chats take 20 in one message.`),
+      JSON.stringify(summary.warnings),
+    );
   });
 });

@@ -83,13 +83,21 @@ describe('offscreen handler: finalize', () => {
     const reply = await s.handle(MSG.OFF_FINALIZE, {
       sessionId: SESSION,
       tabId: TAB,
+      autoSave: false,
       saveTiles: false,
       saveFull: true,
       folderName: 'Shots',
     });
     assert.deepEqual(reply, { summary: { sessionId: SESSION, marker: 'summary' } });
     assert.deepEqual(s.finalized, [
-      { sessionId: SESSION, tabId: TAB, saveTiles: false, saveFull: true, folderName: 'Shots' },
+      {
+        sessionId: SESSION,
+        tabId: TAB,
+        autoSave: false,
+        saveTiles: false,
+        saveFull: true,
+        folderName: 'Shots',
+      },
     ]);
   });
 });
@@ -236,11 +244,11 @@ describe('offscreen handler: the shelf', () => {
     });
   });
 
-  it('shelf-get with no capture says that there is nothing to insert', async () => {
+  it('shelf-get with no capture says that there is nothing to paste', async () => {
     const s = setup();
     await s.handle(MSG.OFF_SHELF_GRANT, { token: TOKEN, tabId: 3 });
     await assert.rejects(s.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 3, item: 0 }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, 'Nothing to insert yet. Press Alt+Shift+S to spool a page.'),
+      isSpoolError(e, ERR.SESSION_NOT_FOUND, 'Nothing to paste yet. Press Alt+Shift+S to spool a page.'),
     );
   });
 

@@ -24,8 +24,8 @@ test('lazy-grow: a list that grows at the bottom (twice) is captured to its real
   const before = await snapshotPage(page, PANEL, '.band');
 
   const point = panelClickPoint(box);
+  // The default settings: Auto starts as soon as the first frame is stored (no key needed).
   await beginCapture(page, () => clickSelect(page, point.x, point.y));
-  await page.keyboard.press('a'); // Auto
 
   // The list has 200 bands and grows by 100 each of the first two times the bottom is reached.
   const lazy = () =>

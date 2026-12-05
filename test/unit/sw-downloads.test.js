@@ -78,7 +78,7 @@ describe('createDownloader', () => {
     const api = makeApi();
     const { downloadFiles } = createDownloader({ api });
     const outcome = await downloadFiles(FILES);
-    assert.deepEqual(outcome, { saved: 3, rejected: 0, interrupted: 0 });
+    assert.deepEqual(outcome, { saved: 3, rejected: 0, interrupted: 0, done: [true, true, true] });
     assert.deepEqual(
       api.downloadCalls,
       FILES.map((f) => ({
@@ -111,7 +111,8 @@ describe('createDownloader', () => {
       index === 0 ? { reject: 'Invalid filename' } : { state: 'complete', when: 'event' },
     );
     const outcome = await createDownloader({ api }).downloadFiles(FILES);
-    assert.deepEqual(outcome, { saved: 2, rejected: 1, interrupted: 0 });
+    // `done` says which files are complete, so a retry downloads only the first one again.
+    assert.deepEqual(outcome, { saved: 2, rejected: 1, interrupted: 0, done: [false, true, true] });
     assert.equal(api.downloadCalls.length, 3);
   });
 
@@ -121,13 +122,13 @@ describe('createDownloader', () => {
       when: 'event',
     }));
     const outcome = await createDownloader({ api }).downloadFiles(FILES);
-    assert.deepEqual(outcome, { saved: 2, rejected: 0, interrupted: 1 });
+    assert.deepEqual(outcome, { saved: 2, rejected: 0, interrupted: 1, done: [true, false, true] });
   });
 
   it('sees a download that ended before download() returned (from the event or from search)', async () => {
     const api = makeApi(() => ({ state: 'complete', when: 'before' }));
     const outcome = await createDownloader({ api }).downloadFiles(FILES);
-    assert.deepEqual(outcome, { saved: 3, rejected: 0, interrupted: 0 });
+    assert.deepEqual(outcome, { saved: 3, rejected: 0, interrupted: 0, done: [true, true, true] });
   });
 
   it('sees a finished download in search when the event was missed', async () => {
@@ -141,7 +142,7 @@ describe('createDownloader', () => {
       return id;
     };
     const outcome = await createDownloader({ api }).downloadFiles(FILES.slice(0, 1));
-    assert.deepEqual(outcome, { saved: 1, rejected: 0, interrupted: 0 });
+    assert.deepEqual(outcome, { saved: 1, rejected: 0, interrupted: 0, done: [true] });
   });
 
   it('gives up on a download that never ends, after the wait time', async () => {
@@ -162,7 +163,7 @@ describe('createDownloader', () => {
     assert.equal(timers.length, 1);
     assert.equal(timers[0]?.ms, 1234);
     timers[0]?.fn();
-    assert.deepEqual(await pending, { saved: 0, rejected: 0, interrupted: 1 });
+    assert.deepEqual(await pending, { saved: 0, rejected: 0, interrupted: 1, done: [false] });
     assert.equal(api.listeners.length, 0, 'the listener is removed');
   });
 
@@ -180,7 +181,7 @@ describe('createDownloader', () => {
     };
     // search() fails: the event still tells.
     const outcome = await createDownloader({ api }).downloadFiles(FILES.slice(0, 1));
-    assert.deepEqual(outcome, { saved: 1, rejected: 0, interrupted: 0 });
+    assert.deepEqual(outcome, { saved: 1, rejected: 0, interrupted: 0, done: [true] });
     assert.equal(api.listeners.length, 0);
   });
 
@@ -203,7 +204,7 @@ describe('createDownloader', () => {
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(settled, false);
     for (const fn of [...api.listeners]) fn({ id: 1, state: { current: 'complete' } });
-    assert.deepEqual(await pending, { saved: 1, rejected: 0, interrupted: 0 });
+    assert.deepEqual(await pending, { saved: 1, rejected: 0, interrupted: 0, done: [true] });
   });
 
   it('returns zero counts for no files', async () => {
@@ -212,6 +213,7 @@ describe('createDownloader', () => {
       saved: 0,
       rejected: 0,
       interrupted: 0,
+      done: [],
     });
   });
 });
@@ -238,7 +240,7 @@ describe('createDownloader: onComplete', () => {
     /** @type {number[]} */
     const ids = [];
     const outcome = await downloadFiles(FILES, (id) => ids.push(id));
-    assert.deepEqual(outcome, { saved: 1, rejected: 1, interrupted: 1 });
+    assert.deepEqual(outcome, { saved: 1, rejected: 1, interrupted: 1, done: [false, false, true] });
     assert.deepEqual(ids, [2], 'the first file got no ID, the second was interrupted');
   });
 
@@ -248,7 +250,7 @@ describe('createDownloader: onComplete', () => {
     const outcome = await downloadFiles(FILES, () => {
       throw new Error('boom');
     });
-    assert.deepEqual(outcome, { saved: 3, rejected: 0, interrupted: 0 });
+    assert.deepEqual(outcome, { saved: 3, rejected: 0, interrupted: 0, done: [true, true, true] });
   });
 });
 

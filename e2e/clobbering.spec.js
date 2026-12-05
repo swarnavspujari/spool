@@ -23,6 +23,11 @@ import { checkCapture, expectNoProblems } from './verify.js';
 /** The name of the page in chat-inner.html. */
 const PAGE_TITLE = 'Chat with an inner scroller';
 
+// This spec steps by hand: Auto must not start by itself (the setting autoStart is on by default).
+test.beforeEach(async ({ serviceWorker }) => {
+  await serviceWorker.evaluate(() => chrome.storage.sync.set({ settings: { autoStart: false } }));
+});
+
 test('clobbering: a capture works on a page whose markup shadows the extension\'s names', async ({
   page,
   context,

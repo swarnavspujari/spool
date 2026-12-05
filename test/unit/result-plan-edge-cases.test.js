@@ -1,21 +1,22 @@
 // @ts-check
 /**
  * Tests added by mutation testing for the formatters of
- * the result page (src/result/save-plan.js) and the option presets of the form model
- * (src/options/form-model.js). Each pins a value or a boundary that a mutation run showed to be
- * unchecked.
+ * the result page (src/result/save-plan.js). Each pins a value or a boundary that a mutation run
+ * showed to be unchecked. The tests for the option presets of the form model are in
+ * options-form-presets.test.js.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { FIELDS, formatValue } from '../../src/options/form-model.js';
 import { base64ToBytes } from '../../src/render/util.js';
 import {
   formatBytes,
   formatDateTime,
   formatInt,
-  saveInfoLine,
+  focusOnOpen,
+  initialSaveView,
+  targetLabel,
 } from '../../src/result/save-plan.js';
 
 describe('formatBytes: units and rounding', () => {
@@ -94,74 +95,119 @@ describe('base64ToBytes of the result page: input without padding', () => {
   });
 });
 
-describe('saveInfoLine', () => {
-  const NOT_SAVED = 'Not saved. Turn on AI screenshots or the full image in Settings.';
+describe('initialSaveView: what the Save area says when the page opens', () => {
+  const NONE = { location: /** @type {const} */ ('none'), label: 'Not saved', files: 0, needsPermission: false };
+  const FOLDER = { handle: { name: 'Pictures' }, subPath: ['Screenshots'] };
 
-  it('no file or no location: not saved, with the hint, or with the reason as an error', () => {
-    assert.deepEqual(saveInfoLine({ location: 'none', label: 'Not saved', files: 0, needsPermission: false }), {
-      text: NOT_SAVED,
-      tone: 'info',
-      needsPermission: false,
-    });
-    assert.deepEqual(saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 0, needsPermission: false }), {
-      text: NOT_SAVED,
-      tone: 'info',
-      needsPermission: false,
-    });
-    assert.deepEqual(
-      saveInfoLine({ location: 'none', label: 'Not saved', files: 0, needsPermission: false, error: 'Could not save the files.' }),
-      { text: 'Not saved. Could not save the files.', tone: 'error', needsPermission: false },
+  it('nothing saved and auto-save off: no line, no nag (no "Turn on ..." text)', () => {
+    const view = initialSaveView(NONE, { autoSave: false, saveFlag: false, target: null });
+    assert.deepEqual(view, { text: '', tone: 'info', button: 'save', showFolder: false });
+    // A location of 'none' wins over a file count, and a file count of 0 is "not saved".
+    assert.equal(initialSaveView({ ...NONE, files: 5 }, { autoSave: false, saveFlag: false, target: null }).text, '');
+    assert.equal(
+      initialSaveView({ ...NONE, location: 'downloads' }, { autoSave: false, saveFlag: false, target: null }).text,
+      '',
     );
-    // The location wins over a file count.
-    assert.equal(saveInfoLine({ location: 'none', label: 'x', files: 5, needsPermission: false }).text, NOT_SAVED);
   });
 
-  it('one file saved: ok; with an error: error; with a missing permission: ask for access', () => {
-    assert.deepEqual(saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false }), {
+  it('saved: the place, and the button reads Saved; Show in folder only for Downloads', () => {
+    const downloads = initialSaveView(
+      { location: 'downloads', label: 'Downloads/Spool', files: 1, needsPermission: false },
+      { autoSave: true, saveFlag: false, target: null },
+    );
+    assert.deepEqual(downloads, {
       text: 'Saved 1 file in Downloads › Spool.',
       tone: 'ok',
-      needsPermission: false,
+      button: 'saved',
+      showFolder: true,
     });
-    const partial = saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 2, needsPermission: false, error: 'Some files could not be saved.' });
-    assert.equal(partial.tone, 'error');
-    assert.equal(partial.text, 'Saved 2 files in Downloads › Spool. Some files could not be saved.');
-    const ask = saveInfoLine({ location: 'downloads', label: 'Downloads/Spool', files: 3, needsPermission: true });
-    assert.equal(ask.tone, 'info');
-    assert.equal(ask.needsPermission, true);
-    assert.ok(ask.text.startsWith('Saved 3 files in Downloads › Spool. Spool could not use your chosen folder.'));
-  });
-});
-
-describe('form model: the preset lists of the number fields', () => {
-  /** @param {string} key */
-  function presetsOf(key) {
-    const field = FIELDS.find((f) => f.key === key);
-    assert.ok(field && field.type === 'number', `field ${key}`);
-    return [...field.presets];
-  }
-
-  it('wait after each scroll offers 150, 350, 600, 1000 and 2000 ms', () => {
-    assert.deepEqual(presetsOf('settleMs'), [150, 350, 600, 1000, 2000]);
+    const folder = initialSaveView(
+      { location: 'folder', label: 'Pictures/Screenshots', files: 4, needsPermission: false },
+      { autoSave: true, saveFlag: false, target: FOLDER },
+    );
+    assert.equal(folder.text, 'Saved 4 files in Pictures › Screenshots.');
+    assert.equal(folder.showFolder, false);
   });
 
-  it('maximum length offers 20,000, 40,000 and 100,000 px', () => {
-    assert.deepEqual(presetsOf('maxHeightCss'), [20_000, 40_000, 100_000]);
+  it('a partial save shows both and keeps the Save button', () => {
+    const view = initialSaveView(
+      {
+        location: 'folder',
+        label: 'Pictures/Screenshots',
+        files: 2,
+        needsPermission: false,
+        error: 'The disk is full',
+        failed: 3,
+      },
+      { autoSave: true, saveFlag: false, target: FOLDER },
+    );
+    assert.equal(view.button, 'save');
+    assert.equal(view.tone, 'error');
+    assert.equal(view.text, "Saved 2 files in Pictures › Screenshots. The disk is full. 3 of 5 files didn't save.");
   });
 
-  it('overlap offers 32, 64, 80, 96 and 128 px', () => {
-    assert.deepEqual(presetsOf('overlapCss'), [32, 64, 80, 96, 128]);
+  it('auto-save on and the folder needs permission or is missing: a warning line', () => {
+    const permission = initialSaveView(
+      { ...NONE, needsPermission: true, folderLabel: 'Pictures/Screenshots' },
+      { autoSave: true, saveFlag: false, target: FOLDER },
+    );
+    assert.equal(permission.text, 'Not saved: Pictures › Screenshots needs your permission.');
+    assert.equal(permission.tone, 'warn');
+    assert.equal(permission.button, 'save');
+    const missing = initialSaveView(
+      { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' },
+      { autoSave: true, saveFlag: false, target: FOLDER },
+    );
+    assert.equal(missing.text, 'Not saved: Pictures › Screenshots is missing. Choose a folder in Settings.');
+    assert.equal(missing.button, 'settings', 'asking for access to a folder that is gone cannot help');
+    // Auto-save off: the same state says nothing (the user did not ask for a save).
+    assert.equal(
+      initialSaveView({ ...NONE, needsPermission: true }, { autoSave: false, saveFlag: false, target: FOLDER }).text,
+      '',
+    );
   });
-});
 
-describe('form model: formatValue', () => {
-  it('shows a time from one second in seconds with one decimal, rounded to the nearest 0.1 s', () => {
-    assert.equal(formatValue(999, 'ms'), '999 ms');
-    assert.equal(formatValue(1000, 'ms'), '1 s');
-    assert.equal(formatValue(1040, 'ms'), '1 s');
-    assert.equal(formatValue(1050, 'ms'), '1.1 s');
-    assert.equal(formatValue(1949, 'ms'), '1.9 s');
-    assert.equal(formatValue(1950, 'ms'), '2 s');
-    assert.equal(formatValue(2000, 'ms'), '2 s');
-    assert.equal(formatValue(20_000, 'px'), '20,000 px');
+  it('opened to save (&save): one click, with the folder', () => {
+    assert.equal(
+      initialSaveView({ ...NONE, needsPermission: true }, { autoSave: false, saveFlag: true, target: FOLDER }).text,
+      'One click: Chrome needs it to save to Pictures › Screenshots.',
+    );
+    assert.equal(
+      initialSaveView(NONE, { autoSave: false, saveFlag: true, target: null }).text,
+      'One click saves this capture to Downloads.',
+    );
+    // A missing folder says so, not "one click", and the button leads to Settings (the toast's
+    // Save opened this page: a permission request for a folder that is gone cannot succeed).
+    const missing = initialSaveView(
+      { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' },
+      { autoSave: false, saveFlag: true, target: FOLDER },
+    );
+    assert.deepEqual(missing, {
+      text: 'Not saved: Pictures › Screenshots is missing. Choose a folder in Settings.',
+      tone: 'warn',
+      button: 'settings',
+      showFolder: false,
+    });
+    assert.equal(focusOnOpen({ saveFlag: true, window: false, button: missing.button }), 'settings');
+  });
+
+  it('a folder chosen since that save: the old folder state is old news, Save works again', () => {
+    const WORK = { handle: { name: 'Work' }, subPath: ['Screenshots'] };
+    const missing = { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' };
+    assert.deepEqual(initialSaveView(missing, { autoSave: false, saveFlag: true, target: WORK }), {
+      text: 'One click: Chrome needs it to save to Work › Screenshots.',
+      tone: 'warn',
+      button: 'save',
+      showFolder: false,
+    });
+    // Downloads now (the folder was cleared): one click saves there.
+    assert.equal(
+      initialSaveView(missing, { autoSave: true, saveFlag: true, target: null }).text,
+      'One click saves this capture to Downloads.',
+    );
+    const permission = { ...NONE, needsPermission: true, folderLabel: 'Pictures/Screenshots' };
+    assert.equal(initialSaveView(permission, { autoSave: true, saveFlag: false, target: WORK }).text, '');
+    assert.equal(targetLabel(WORK), 'Work/Screenshots');
+    assert.equal(targetLabel(null), '');
   });
 });

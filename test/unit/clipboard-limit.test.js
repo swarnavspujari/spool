@@ -1,8 +1,9 @@
 // @ts-check
 /**
  * Tests for the clipboard size guard: src/lib/clipboard-limit.js, and the copies of it that a page
- * script cannot import (`exceedsClipboard` in src/page/ui-kit.js, the built-in limits in
- * src/page/agent.js and src/page/shelf.js). Both functions run on the same input.
+ * script cannot import (`exceedsClipboard` and the built-in limits in src/page/ui-kit.js, which
+ * the toast and the card of the last capture share). Both functions run on the same input. The
+ * built-in limit of src/page/agent.js is checked in agent-built-in-numbers.test.js.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -81,18 +82,31 @@ describe('the numbers that a page script has built in', () => {
     return /** @type {string} */ (found[1]);
   };
 
-  it('agent.js and shelf.js use the same clipboard limit as constants.js', () => {
+  it('the cards use the same clipboard limit as constants.js', () => {
     const pattern = /DEFAULT_MAX_CLIPBOARD_(?:BITMAP_)?BYTES = ([\d* ]+);/;
-    for (const file of ['src/page/agent.js', 'src/page/shelf.js']) {
-      const value = read(file, pattern)
-        .split('*')
-        .reduce((product, part) => product * Number(part.trim()), 1);
-      assert.equal(value, MAX_CLIPBOARD_BITMAP_BYTES, file);
-    }
+    const file = 'src/page/ui-kit.js';
+    const value = read(file, pattern)
+      .split('*')
+      .reduce((product, part) => product * Number(part.trim()), 1);
+    assert.equal(value, MAX_CLIPBOARD_BITMAP_BYTES, file);
   });
 
-  it('shelf.js inserts as many images as constants.js says a chat takes', () => {
-    assert.equal(Number(read('src/page/shelf.js', /DEFAULT_MAX_IMAGES = (\d+);/)), MAX_IMAGES_PER_MESSAGE);
+  it('the cards count as many images for one message as constants.js says a chat takes', () => {
+    assert.equal(Number(read('src/page/ui-kit.js', /DEFAULT_MAX_IMAGES = (\d+);/)), MAX_IMAGES_PER_MESSAGE);
     assert.equal(MAX_IMAGES_PER_MESSAGE, 20);
+  });
+
+  it('`ui.limitsOf` gives these numbers for a config that has none', () => {
+    const { ns } = setupCards({ files: ['src/page/ui-kit.js'] });
+    const limits = ns.ui.limitsOf(undefined);
+    assert.equal(limits.maxImages, MAX_IMAGES_PER_MESSAGE);
+    assert.equal(limits.maxClipboardBytes, MAX_CLIPBOARD_BITMAP_BYTES);
+  });
+
+  it('neither card keeps its own copy of the numbers', () => {
+    for (const file of ['src/page/toast.js', 'src/page/shelf.js']) {
+      const text = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+      assert.equal(/DEFAULT_MAX_(?:IMAGES|CLIPBOARD)/.test(text), false, file);
+    }
   });
 });

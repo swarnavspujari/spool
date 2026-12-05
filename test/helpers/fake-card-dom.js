@@ -3,7 +3,8 @@
  * A small fake page for the unit tests of the cards (ui-kit.js, toast.js, shelf.js): elements
  * that keep their children, attributes, styles and listeners, a window that dispatches events,
  * timers that the test advances by hand, a fake `chrome.runtime` and the browser APIs the cards
- * use (clipboard, createImageBitmap, DataTransfer, File, ClipboardEvent).
+ * use (clipboard, createImageBitmap, IntersectionObserver, the focus and the visibility of the
+ * document). A test makes a paste, a copy or a key press with `win.dispatch(type, fields)`.
  *
  * The scripts are classic scripts. They load into a node:vm context whose globals are these fakes
  * (see `loadClassic`). The look of the cards and real pointer handling are covered by the e2e tests.
@@ -88,6 +89,18 @@ export class FakeTarget {
   }
 }
 
+/** The box of an element that has no place: what `rect` starts as. */
+const NO_RECT = Object.freeze({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
+
+/**
+ * The boxes that a card has in a real window of 1000 × 800 CSS px, for an element whose `rect` a
+ * test did not set: the area of the host (`.root`) is the window, and a card (`.card`) is
+ * 360 × 360 px, 16 px from the right and the bottom edge. The guard of the card of Alt+Shift+V
+ * checks them (shelf.js `cardFits`). A test that moves or shrinks a card sets `rect`.
+ */
+export const WINDOW_BOX = Object.freeze({ top: 0, left: 0, right: 1000, bottom: 800, width: 1000, height: 800 });
+export const CARD_BOX = Object.freeze({ top: 424, left: 624, right: 984, bottom: 784, width: 360, height: 360 });
+
 /** The inline style of a fake element. */
 class FakeStyle {
   /** @param {string} name @param {string} value */
@@ -120,7 +133,8 @@ export class FakeElement extends FakeTarget {
     this.offsetWidth = 100;
     this.offsetHeight = 40;
     /** What getBoundingClientRect gives. A test sets it for an element that has a place. */
-    this.rect = { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+    /** @type {{ top: number, bottom: number, left: number, right: number, width: number, height: number }} */
+    this.rect = NO_RECT;
     /** What `isContentEditable` says. */
     this.isContentEditable = false;
     this.width = 0;
@@ -177,6 +191,9 @@ export class FakeElement extends FakeTarget {
   }
 
   getBoundingClientRect() {
+    if (this.rect !== NO_RECT) return this.rect;
+    if (this.className === 'root') return WINDOW_BOX;
+    if (this.className === 'card') return CARD_BOX;
     return this.rect;
   }
 
@@ -191,6 +208,12 @@ export class FakeElement extends FakeTarget {
 
   focus() {
     this.focusCalls += 1;
+  }
+
+  /** True when `node` is this element or below it (not across a shadow root). @param {any} node */
+  contains(node) {
+    if (node === this) return true;
+    return this.children.some((c) => c && typeof c === 'object' && 'children' in c && c.contains(node));
   }
 
   /** @param {string} kind */
@@ -240,6 +263,33 @@ export class FakeIntersectionObserver {
   /** @param {{ isIntersecting: boolean, isVisible?: boolean }} entry */
   report(entry) {
     this.callback([{ target: this.targets[0], ...entry }]);
+  }
+}
+
+/**
+ * A fake ResizeObserver: the test calls `resize()` after it changed the box of a card, like the
+ * browser does before it paints a frame.
+ */
+export class FakeResizeObserver {
+  /** @param {(entries: any[]) => void} callback */
+  constructor(callback) {
+    this.callback = callback;
+    /** @type {{ target: any, options: any }[]} */
+    this.targets = [];
+    this.disconnected = false;
+  }
+
+  /** @param {any} target @param {any} [options] */
+  observe(target, options) {
+    this.targets.push({ target, options });
+  }
+
+  disconnect() {
+    this.disconnected = true;
+  }
+
+  resize() {
+    if (!this.disconnected) this.callback(this.targets.map(({ target }) => ({ target })));
   }
 }
 
@@ -362,8 +412,9 @@ const bytesOf = (base64) => Buffer.from(base64, 'base64');
  * A page with the fakes that the cards need, and the scripts loaded.
  * @param {{ files: string[], popover?: boolean, config?: Record<string, unknown>,
  *   replies?: Record<string, (msg: any) => unknown>, intersection?: boolean, hostname?: string,
- *   platform?: string }} options  `intersection`: the page has IntersectionObserver v2 (a fake
- *   that the test drives). `hostname`: the host name of the page (`location.hostname`).
+ *   href?: string, platform?: string }} options  `intersection`: the page has
+ *   IntersectionObserver v2 (a fake that the test drives). `hostname` and `href`: the address of
+ *   the page (`location.hostname`, `location.href`).
  */
 export function setupCards({
   files,
@@ -372,11 +423,14 @@ export function setupCards({
   replies = {},
   intersection = false,
   hostname,
+  href,
   platform = 'Win32',
 }) {
   /** @type {FakeElement[]} */
   const created = [];
   const win = new FakeTarget();
+  /** The document: `visibilitychange` goes to it (`doc.dispatch('visibilitychange')`). */
+  const doc = new FakeTarget();
   const timers = createTimers();
   const documentElement = new FakeElement('html');
   const body = new FakeElement('body');
@@ -391,23 +445,38 @@ export function setupCards({
   const page = {
     /** @type {FakeElement[]} */
     modals: [],
-    /** @type {any} */
-    activeElement: body,
     /** What `document.elementsFromPoint` reports; null: the first host. @type {any[] | null} */
     stack: null,
-    /** The editable elements of the page, as a query for them finds them. @type {any[]} */
-    editables: [],
-    /** Open shadow roots of the page: each one has a `host` and its own `editables`. @type {any[]} */
-    shadowRoots: [],
+    /** The element of the page that has the focus (`document.activeElement`). @type {any} */
+    activeElement: body,
+    /** What `document.hasFocus()` says. */
+    focused: true,
+    /** What `document.visibilityState` says. */
+    visibility: 'visible',
   };
   /** @type {FakeIntersectionObserver[]} */
   const observers = [];
+  /** @type {FakeResizeObserver[]} */
+  const resizeObservers = [];
   const extension = { id: /** @type {string | undefined} */ ('ext-id') };
   const clipboard = {
+    /** Every call of `clipboard.write`, in order. `image` is the promise that the page gave. */
     /** @type {{ types: string[], image: Promise<Blob> }[]} */
     writes: [],
+    /** The images that the browser took: a write that worked, in the order they landed. */
+    /** @type {Blob[]} */
+    landed: [],
+    /** The browser refuses every write, with an error of this name. */
     reject: false,
+    rejectName: 'NotAllowedError',
+    /** The page has no `navigator.clipboard` (an `http:` page). */
     missing: false,
+    /**
+     * A write whose image has arrived does not end before this promise does: the time that the
+     * browser needs to decode and store an image. Null: it ends at once.
+     * @type {Promise<unknown> | null}
+     */
+    hold: null,
   };
   const bitmaps = { closed: 0, fail: false };
 
@@ -417,56 +486,21 @@ export function setupCards({
       this.data = data;
     }
   }
-  class FakeFile {
-    /** @param {any[]} parts @param {string} name @param {{ type?: string }} [options] */
-    constructor(parts, name, options = {}) {
-      this.parts = parts;
-      this.name = name;
-      this.type = options.type ?? '';
-    }
-  }
-  class FakeDataTransfer {
-    constructor() {
-      /** @type {FakeFile[]} */
-      this.files = [];
-      this.items = { add: (/** @type {FakeFile} */ file) => this.files.push(file) };
-    }
-  }
-  class FakeClipboardEvent {
-    /** @param {string} type @param {Record<string, any>} init */
-    constructor(type, init = {}) {
-      this.type = type;
-      this.clipboardData = init.clipboardData;
-      this.bubbles = init.bubbles === true;
-      this.cancelable = init.cancelable === true;
-      this.composed = init.composed === true;
-      this.isTrusted = false;
-      this.defaultPrevented = false;
-    }
-
-    preventDefault() {
-      if (this.cancelable) this.defaultPrevented = true;
-    }
-  }
 
   /** @type {Record<string, any>} */
   const globals = {
     window: win,
     innerWidth: 1000,
     innerHeight: 800,
+    /** The window less its scroll bars (none here), no pinch zoom. A test may replace it. */
+    visualViewport: { width: 1000, height: 800, offsetLeft: 0, offsetTop: 0, scale: 1 },
     devicePixelRatio: 2,
-    document: {
+    document: Object.assign(doc, {
       documentElement,
       body,
-      get activeElement() {
-        return page.activeElement;
-      },
-      querySelectorAll: (/** @type {string} */ selector) => {
-        if (selector === 'dialog:modal') return page.modals;
-        if (selector.includes('contenteditable')) return page.editables;
-        if (selector === '*') return page.shadowRoots.map((root) => root.host);
-        return [];
-      },
+      hasFocus: () => page.focused,
+      querySelectorAll: (/** @type {string} */ selector) =>
+        selector === 'dialog:modal' ? page.modals : [],
       elementsFromPoint: () => page.stack ?? [created[0]],
       createElement: (/** @type {string} */ tag) => {
         createdTags.push(tag);
@@ -479,7 +513,7 @@ export function setupCards({
         return new FakeElement(tag);
       },
       createTextNode: (/** @type {string} */ data) => ({ data, parentNode: null }),
-    },
+    }),
     CSSStyleSheet: class {
       constructor() {
         this.text = '';
@@ -498,9 +532,7 @@ export function setupCards({
     performance: { now: () => timers.now },
     atob: (/** @type {string} */ s) => Buffer.from(s, 'base64').toString('binary'),
     Blob,
-    File: FakeFile,
-    DataTransfer: FakeDataTransfer,
-    ClipboardEvent: FakeClipboardEvent,
+    URL,
     ClipboardItem: FakeClipboardItem,
     createImageBitmap: (/** @type {Blob} */ blob) => {
       if (bitmaps.fail || blob.size === 0) return Promise.reject(new Error('cannot decode'));
@@ -521,8 +553,18 @@ export function setupCards({
             const first = items[0];
             const image = first?.data['image/png'] ?? Promise.reject(new Error('no image'));
             clipboard.writes.push({ types: Object.keys(first?.data ?? {}), image });
-            if (clipboard.reject) return Promise.reject(new Error('NotAllowedError'));
-            return image.then(() => undefined);
+            if (clipboard.reject) {
+              image.catch(() => undefined);
+              return Promise.reject(
+                Object.assign(new Error('Write permission denied.'), { name: clipboard.rejectName }),
+              );
+            }
+            // Like the browser: it waits for the image, takes its time to store it, and a write
+            // whose image failed fails.
+            return image.then(async (blob) => {
+              await clipboard.hold;
+              clipboard.landed.push(blob);
+            });
           },
         };
       },
@@ -541,8 +583,21 @@ export function setupCards({
     },
     __spool: {},
   };
+  Object.defineProperty(doc, 'visibilityState', { get: () => page.visibility, configurable: true });
+  Object.defineProperty(doc, 'activeElement', { get: () => page.activeElement, configurable: true });
   if (config) globals['__spool'].config = config;
-  if (hostname !== undefined) globals['location'] = { hostname };
+  if (hostname !== undefined || href !== undefined) {
+    globals['location'] = { hostname: hostname ?? '', href: href ?? '' };
+  }
+  globals['ResizeObserver'] = class extends FakeResizeObserver {
+    /** @param {(entries: any[]) => void} callback */
+    constructor(callback) {
+      super(callback);
+      resizeObservers.push(this);
+    }
+  };
+  globals['addEventListener'] = win.addEventListener.bind(win);
+  globals['removeEventListener'] = win.removeEventListener.bind(win);
   if (intersection) {
     globals['IntersectionObserver'] = class extends FakeIntersectionObserver {
       /** @param {(entries: any[]) => void} callback @param {any} options */
@@ -563,6 +618,8 @@ export function setupCards({
     /** The global object of the vm context: a test can replace or delete a global of the page. */
     context: /** @type {Record<string, any>} */ (context),
     win,
+    /** The document as an event target (`visibilitychange`). */
+    doc,
     timers,
     documentElement,
     body,
@@ -573,6 +630,8 @@ export function setupCards({
     sent,
     /** The IntersectionObservers that the scripts made, oldest first. */
     observers,
+    /** The ResizeObservers that the scripts made, oldest first. */
+    resizeObservers,
     /** The fake `chrome.runtime`: a test can replace `sendMessage`. */
     runtime: /** @type {any} */ (globals['chrome'].runtime),
     created,

@@ -1,7 +1,8 @@
 // @ts-check
 /**
- * Page helpers for the capture agent: find the element that scrolls, scroll it, find fixed and
- * sticky elements, and change inline styles with a guaranteed undo.
+ * Page helpers for the capture agent: find the element that scrolls, scroll it, find what is
+ * painted over the capture area (overlays, fixed and sticky elements), measure how far the content
+ * moved (anchors), and change inline styles with a guaranteed undo.
  *
  * Classic script for the page's isolated world. Contract: docs/contracts.md section 5.
  * Every injection replaces `__spool.lib` (no "already loaded" guard).
@@ -15,6 +16,8 @@
   /** @typedef {import('../../types/page-globals.js').PinnedKind} PinnedKind */
   /** @typedef {import('../../types/page-globals.js').PinnedElement} PinnedElement */
   /** @typedef {import('../../types/page-globals.js').OverlayScanner} OverlayScanner */
+  /** @typedef {import('../../types/page-globals.js').Anchor} Anchor */
+  /** @typedef {import('../../types/page-globals.js').ScrollRange} ScrollRange */
   /** @typedef {import('../../types/page-globals.js').PageLib} PageLib */
   /** @typedef {{ step: number, max: number }} Grid */
 
@@ -53,6 +56,7 @@
   const DocumentProto = globalThis.Document?.prototype;
   const NodeProto = globalThis.Node?.prototype;
   const ElementProto = globalThis.Element?.prototype;
+  const HTMLElementProto = globalThis.HTMLElement?.prototype;
   const ShadowRootProto = globalThis.ShadowRoot?.prototype;
   const docElement = getterFrom(DocumentProto, 'documentElement');
   const docBody = getterFrom(DocumentProto, 'body');
@@ -64,6 +68,9 @@
   const nodeParentElement = getterFrom(NodeProto, 'parentElement');
   const nodeType = getterFrom(NodeProto, 'nodeType');
   const nodeGetRootNode = methodFrom(NodeProto, 'getRootNode');
+  const nodeIsConnected = getterFrom(NodeProto, 'isConnected');
+  const nodeCompareDocumentPosition = methodFrom(NodeProto, 'compareDocumentPosition');
+  const elOffsetWidth = getterFrom(HTMLElementProto, 'offsetWidth');
   const elShadowRoot = getterFrom(ElementProto, 'shadowRoot');
   const elAssignedSlot = getterFrom(ElementProto, 'assignedSlot');
   const elClientLeft = getterFrom(ElementProto, 'clientLeft');
@@ -141,6 +148,19 @@
   const DOCUMENT_FRAGMENT_NODE = 11;
   /** `NodeFilter.SHOW_ELEMENT` (the constant is not written out: no dependency on the global). */
   const SHOW_ELEMENT = 1;
+  /** `Node.DOCUMENT_POSITION_DISCONNECTED` and `DOCUMENT_POSITION_PRECEDING`. */
+  const POSITION_DISCONNECTED = 1;
+  const POSITION_PRECEDING = 2;
+  /** Anchors: sample columns across the band (share of its width) and rows down it. */
+  const ANCHOR_COLUMNS = [0.5, 0.25, 0.75, 0.1, 0.9];
+  const ANCHOR_ROWS = [0.5, 0.2, 0.8];
+  /** At most this many anchors for one band: the median of three survives one that moved alone. */
+  const MAX_ANCHORS = 3;
+  /**
+   * A scrollbar narrower than this (CSS px) takes no room: an overlay scrollbar, or none. A classic
+   * scrollbar is at least 8 px wide; the slack covers borders of a fraction of a pixel.
+   */
+  const SCROLLBAR_SLACK = 2;
 
   // -----------------------------------------------------------------------------------------
   // Geometry
@@ -496,54 +516,175 @@
     return t.kind === 'document' ? top + rect.y : top + rect.y - t.box.y;
   }
 
-  // -----------------------------------------------------------------------------------------
-  // Fixed and sticky elements
-  // -----------------------------------------------------------------------------------------
-
   /**
-   * @param {Element} el
-   * @returns {PinnedKind | null} `fixed` or `sticky` by the computed `position`, else null.
+   * The real range of `scrollTop`. Most scrollers go from 0 (top) to a positive maximum. A flex
+   * column in reverse (`flex-direction: column-reverse`, the usual chat layout that opens at the
+   * newest message) starts at the bottom: its range is from a negative number (top) to 0.
+   * @param {ScrollTarget} t
+   * @returns {ScrollRange}
    */
-  function pinnedKind(el) {
-    const { position } = computedStyleOf(el);
-    return position === 'fixed' || position === 'sticky' ? position : null;
+  function scrollRange(t) {
+    const size = Math.max(0, elScrollHeight(t.el) - elClientHeight(t.el));
+    let reversed = false;
+    if (t.kind === 'element') {
+      try {
+        const { display, flexDirection } = computedStyleOf(t.el);
+        reversed = /flex$/.test(String(display)) && flexDirection === 'column-reverse';
+      } catch {
+        // Not readable: the usual range.
+      }
+      if (!reversed && elScrollTop(t.el) < -0.5) reversed = true;
+    }
+    return reversed ? { min: -size, max: 0 } : { min: 0, max: size };
   }
 
   /**
-   * Every element under `root` (and under the open shadow roots inside it) with a pinned
-   * `position`, in document order. It reads the computed style of each element, so it is the
-   * costly part: it stops when `budget.left` elements are visited.
+   * The box of the target on screen now: the visible client box of an element (null when nothing
+   * of it is on screen), the viewport without scrollbars for the page.
+   * @param {ScrollTarget} t
+   * @returns {Rect | null}
+   */
+  function targetBox(t) {
+    return t.kind === 'document' ? viewportBox() : visibleClientBox(t.el);
+  }
+
+  /**
+   * True when the vertical scrollbar of `el` takes room beside the content (a classic scrollbar).
+   * Then `scrollbar-width: none` would make the content wider and move it. An overlay scrollbar,
+   * or none, takes no room. `<html>` stands for the scrollbar of the viewport.
+   * @param {Element} el
+   * @returns {boolean}
+   */
+  function scrollbarTakesSpace(el) {
+    try {
+      if (el === docElement(document) || el === viewportElement()) {
+        return innerWidth - elClientWidth(docElement(document)) > SCROLLBAR_SLACK;
+      }
+      const style = computedStyleOf(el);
+      const borders =
+        (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+      return elOffsetWidth(el) - elClientWidth(el) - borders > SCROLLBAR_SLACK;
+    } catch {
+      return false; // An element that cannot say: as before, the scrollbar is hidden.
+    }
+  }
+
+  // -----------------------------------------------------------------------------------------
+  // What is painted over the capture area: overlays, fixed and sticky elements
+  // -----------------------------------------------------------------------------------------
+
+  /**
+   * True for a sticky element that sticks: it has a block inset (`top` or `bottom`) that is not
+   * `auto`. The agent sets both to `auto`; then the element no longer sticks and is no longer found.
+   * @param {CSSStyleDeclaration} style
+   */
+  function sticks(style) {
+    return style.position === 'sticky' && (style.top !== 'auto' || style.bottom !== 'auto');
+  }
+
+  /**
+   * @param {Element} el
+   * @returns {'fixed' | 'sticky' | null} `fixed` by the computed `position`, `sticky` for a sticky
+   *   element that sticks (see `sticks`), else null.
+   */
+  function pinnedKind(el) {
+    const style = computedStyleOf(el);
+    if (style.position === 'fixed') return 'fixed';
+    return sticks(style) ? 'sticky' : null;
+  }
+
+  /**
+   * Every element under `root` (and under the open shadow roots inside it) that the hit test may
+   * not see: a fixed or sticky element (any), and an absolutely positioned one outside the scroll
+   * target that takes no pointer events. In document order. It reads the computed style of each
+   * element, so it is the costly part: it stops when `budget.left` elements are visited.
    * @param {Document | ShadowRoot} root
    * @param {{ left: number }} budget
    * @param {Element[]} out
+   * @param {Element | null} targetEl  Null for the page: everything is inside it.
    */
-  function scanPinned(root, budget, out) {
+  function scanCandidates(root, budget, out, targetEl) {
     const walker = docCreateTreeWalker(document, root, SHOW_ELEMENT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (budget.left <= 0) return;
       budget.left -= 1;
       const el = /** @type {Element} */ (node);
-      if (pinnedKind(el)) out.push(el);
+      const { position, pointerEvents } = computedStyleOf(el);
+      if (
+        position === 'fixed' ||
+        position === 'sticky' ||
+        (position === 'absolute' &&
+          pointerEvents === 'none' &&
+          targetEl !== null &&
+          !isInside(el, targetEl))
+      ) {
+        out.push(el);
+      }
       const shadow = elShadowRoot(el);
-      if (shadow) scanPinned(shadow, budget, out);
+      if (shadow) scanCandidates(shadow, budget, out, targetEl);
     }
   }
 
   /**
-   * Finds the fixed and sticky elements that cover part of the capture area. They would repeat in
-   * every frame (fixed) or sit at the top of every frame (sticky). It never returns:
-   *   - `ignore` and its subtree (the Spool overlay), `<html>` and `<body>`,
-   *   - the scroll target and its ancestors (hiding those would hide the capture itself).
+   * Spool's own hosts: `extra` (the overlay host of this session) and the hosts that the namespace
+   * keeps for the overlay and the cards.
+   * @param {Element | null} extra
+   * @returns {Element[]}
+   */
+  function spoolHosts(extra) {
+    /** @type {Element[]} */
+    const hosts = extra ? [extra] : [];
+    for (const set of [ns.overlayHosts, ns.cardHosts]) {
+      if (set) for (const host of set) if (host !== extra) hosts.push(host);
+    }
+    return hosts;
+  }
+
+  /**
+   * True when `el` comes before `other` in tree order (same tree). False when the order is not
+   * known (another tree, or no `compareDocumentPosition`).
+   * @param {Element} el
+   * @param {Element} other
+   */
+  function precedes(el, other) {
+    try {
+      const position = Number(nodeCompareDocumentPosition(other, el));
+      return (position & POSITION_DISCONNECTED) === 0 && (position & POSITION_PRECEDING) !== 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Finds what is painted over the capture area and is not scrolled content. It would repeat in
+   * every frame, or cover content that no frame then shows. Three kinds:
+   *   - `overlay`: an element that is neither inside the scroll target nor an ancestor of it and
+   *     is painted over the area, whatever its `position` (an absolutely positioned composer, its
+   *     fade, a round "scroll down" button, a fixed bar). For a page target everything is inside.
+   *   - `fixed`: a fixed element inside the scroll target.
+   *   - `sticky`: a sticky element inside the scroll target that sticks (see `sticks`).
+   * It never returns `<html>`, `<body>`, the scroll target or its ancestors (hiding those would
+   * hide the capture itself), `ignore` (the Spool overlay host), Spool's other hosts
+   * (`ns.overlayHosts`, `ns.cardHosts`), or anything inside those.
    *
    * Two ways find an element, and `collect` merges them:
-   *   1. Hit test: a grid of points in the area (`elementsFromPoint`, shadow roots included),
-   *      each hit and each of its ancestors. It sees what is drawn there, also a fixed wrapper
-   *      that has no box of its own (its visible child is hit). It runs on every call.
+   *   1. Hit test, on every call: a grid of points in the area (`elementsFromPoint`, open shadow
+   *      roots included). At each point, every element above the scroll target in the stack that
+   *      is outside it is an overlay, and so are its ancestors up to the first ancestor of the
+   *      target: the outermost of them is returned, which hides the whole branch (also a wrapper
+   *      that takes no pointer events, or has no box of its own). Elements below the target in the
+   *      stack are painted under it and are left alone. Each element inside the target that is hit,
+   *      and its ancestors up to the target, are checked for `fixed` and `sticky`.
    *   2. Full scan, once per scanner: one walk over the document and its open shadow roots finds
-   *      the pinned elements a hit test cannot reach (`pointer-events: none`, for example a fade
-   *      above a chat composer). Per call only these few candidates are checked again: is the
-   *      element still pinned, and does its box meet the area. A pinned element that is created
-   *      later and takes no pointer events is not found by the scan, only by the hit test.
+   *      what a hit test cannot reach (`pointer-events: none`, for example a fade above a chat
+   *      composer): every fixed and sticky element, and every absolutely positioned element that
+   *      takes no pointer events. Per call only these candidates are checked again: does the box
+   *      meet the area, and what kind is it now. An absolutely positioned candidate outside the
+   *      target counts as an overlay unless it comes before the target in tree order or has a
+   *      negative `z-index` (then it is painted under the target, like a background). A candidate
+   *      that is created later and takes no pointer events is not found, only by the hit test.
+   * An overlay that lies inside another overlay that is returned is left out (hiding the outer one
+   * hides it).
    *
    * @param {Element | null} ignore  The overlay host.
    * @param {ScrollTarget} target
@@ -555,18 +696,12 @@
     /** The candidates of the full scan, taken on the first `collect`. @type {Element[] | null} */
     let scanned = null;
 
-    /** @param {Element} el */
-    const isExcluded = (el) =>
-      el === html ||
-      el === body ||
-      (ignore !== null && isInside(el, ignore)) ||
-      isInside(target.el, el);
-
     function candidates() {
       if (scanned === null) {
         scanned = [];
         try {
-          scanPinned(document, { left: SCAN_LIMIT }, scanned);
+          const within = target.kind === 'document' ? null : target.el;
+          scanCandidates(document, { left: SCAN_LIMIT }, scanned, within);
         } catch {
           // Best effort: the hit test still works with the part that was found.
         }
@@ -581,9 +716,29 @@
     function collect(rect) {
       const view = clipRect(rect, viewportBox());
       if (!view) return [];
+      const hosts = spoolHosts(ignore);
+      /** The target and its ancestors. @type {Set<Element>} */
+      const holders = new Set();
+      for (let a = /** @type {Element | null} */ (target.el); a; a = composedParent(a)) holders.add(a);
+      /** @type {Map<Element, boolean>} */
+      const insideCache = new Map();
+      /** @param {Element} el  Inside the target (the target itself counts)? The page holds all. */
+      const inside = (el) => {
+        if (target.kind === 'document') return true;
+        let known = insideCache.get(el);
+        if (known === undefined) {
+          known = isInside(el, target.el);
+          insideCache.set(el, known);
+        }
+        return known;
+      };
+      /** @param {Element} el  Never returned. */
+      const excluded = (el) =>
+        el === html || el === body || holders.has(el) || hosts.some((host) => isInside(el, host));
+
       /** @type {Map<Element, PinnedKind>} */
       const found = new Map();
-      /** @type {Map<Element, PinnedKind | null>} */
+      /** @type {Map<Element, 'fixed' | 'sticky' | null>} */
       const kinds = new Map();
       /** @param {Element} el */
       const kindOf = (el) => {
@@ -594,26 +749,182 @@
         }
         return kind;
       };
-      /** @param {Element} el */
-      const consider = (el) => {
+      /** @param {Element} el  An element inside the target: fixed or sticky? */
+      const considerInside = (el) => {
+        if (found.has(el) || excluded(el)) return;
         const kind = kindOf(el);
-        if (kind && !found.has(el) && !isExcluded(el)) found.set(el, kind);
+        if (kind) found.set(el, kind);
+      };
+      /** @param {Element} el  An element outside the target that is painted over the area. */
+      const addOverlay = (el) => {
+        let top = el;
+        for (let a = composedParent(el); a && a !== html && a !== body && !holders.has(a); a = composedParent(a)) {
+          top = a;
+        }
+        if (!excluded(top)) found.set(top, 'overlay');
       };
 
+      /** Elements outside the target whose branch was handled already, for this call. */
+      const seenOutside = new Set();
+      /** Elements inside the target that were checked already, for this call. */
+      const seenInside = new Set();
       for (const { x, y } of samplePoints(view, OVERLAY_GRID)) {
         /** @type {Element[]} */
         const stack = [];
         stackAt(document, x, y, stack);
-        climb(stack, new Set(), consider);
+        let at = stack.indexOf(target.el);
+        if (at < 0) at = stack.findIndex((el) => holders.has(el));
+        if (at < 0) at = stack.length;
+        for (let i = 0; i < stack.length; i++) {
+          const el = /** @type {Element} */ (stack[i]);
+          if (inside(el)) {
+            // The element and its ancestors up to the target.
+            for (let a = /** @type {Element | null} */ (el); a && a !== target.el && !seenInside.has(a); a = composedParent(a)) {
+              seenInside.add(a);
+              considerInside(a);
+            }
+          } else if (i < at && !seenOutside.has(el) && !holders.has(el)) {
+            seenOutside.add(el);
+            addOverlay(el);
+          }
+        }
       }
       for (const el of candidates()) {
-        if (found.has(el) || !kindOf(el) || isExcluded(el)) continue;
-        if (clipRect(boxOf(el), view)) consider(el);
+        if (found.has(el) || excluded(el)) continue;
+        if (!clipRect(boxOf(el), view)) continue;
+        if (inside(el)) {
+          considerInside(el);
+          continue;
+        }
+        const style = computedStyleOf(el);
+        if (style.position === 'fixed' || style.position === 'sticky') {
+          found.set(el, 'overlay');
+        } else if (
+          style.position === 'absolute' &&
+          style.pointerEvents === 'none' &&
+          !String(style.zIndex).startsWith('-') &&
+          !precedes(el, target.el)
+        ) {
+          found.set(el, 'overlay');
+        }
       }
-      return Array.from(found, ([el, kind]) => ({ el, kind }));
+      // An overlay inside another overlay: hiding the outer one hides it.
+      /** @type {PinnedElement[]} */
+      const out = [];
+      for (const [el, kind] of found) {
+        if (kind === 'overlay') {
+          let nested = false;
+          for (let a = composedParent(el); a && !nested; a = composedParent(a)) {
+            nested = found.get(a) === 'overlay';
+          }
+          if (nested) continue;
+        }
+        out.push({ el, kind });
+      }
+      return out;
     }
 
     return { collect };
+  }
+
+  // -----------------------------------------------------------------------------------------
+  // Anchors: how far the content moved
+  // -----------------------------------------------------------------------------------------
+
+  /**
+   * True when `el`, or an element between it and the target, is fixed or sticks: it does not move
+   * with the content, so it is no anchor.
+   * @param {Element} el
+   * @param {Element} stop  The scroll target.
+   */
+  function pinnedOnTheWay(el, stop) {
+    for (let a = /** @type {Element | null} */ (el); a && a !== stop; a = composedParent(a)) {
+      if (pinnedKind(a)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Picks up to three elements of the content inside `band` (viewport coordinates) and records
+   * where their top edge is now. After a scroll, `anchorShift` tells how far the content really
+   * moved, also when the scroll position says something else (scroll anchoring, content that loads
+   * above, a list that renders late). At each sample point the element that is hit first and is
+   * inside the target is a candidate; one that is less tall than `maxHeight` is preferred (a short
+   * element stands for the content on screen; the top of a tall wrapper moves when content above
+   * it changes). Fixed and sticking elements, and elements inside them, are no anchors.
+   * @param {ScrollTarget} t
+   * @param {Rect} band
+   * @param {number} [maxHeight]  Default: no limit.
+   * @returns {Anchor[]}
+   */
+  function pickAnchors(t, band, maxHeight = Infinity) {
+    const view = clipRect(band, viewportBox());
+    if (!view) return [];
+    const hosts = spoolHosts(null);
+    const body = docBody(document);
+    /** @type {Anchor[]} */
+    const short = [];
+    /** @type {Anchor[]} */
+    const tall = [];
+    /** Elements that are anchors already, and elements that cannot be one. @type {Set<Element>} */
+    const used = new Set();
+    /** @type {Set<Element>} */
+    const rejected = new Set();
+    for (const fy of ANCHOR_ROWS) {
+      for (const fx of ANCHOR_COLUMNS) {
+        if (short.length >= MAX_ANCHORS) break;
+        /** @type {Element[]} */
+        const stack = [];
+        stackAt(document, view.x + view.width * fx, view.y + view.height * fy, stack);
+        for (const el of stack) {
+          if (el === t.el || el === body || rejected.has(el) || !isInside(el, t.el)) continue;
+          if (used.has(el)) break; // the anchor of another point already
+          const r = elGetBoundingClientRect(el);
+          // A bar over the content, or something with no box: look below it.
+          if (
+            hosts.some((host) => isInside(el, host)) ||
+            pinnedOnTheWay(el, t.el) ||
+            !(r.height > 0 && r.width > 0)
+          ) {
+            rejected.add(el);
+            continue;
+          }
+          used.add(el);
+          (r.height < maxHeight ? short : tall).push({ el, top: r.top });
+          break;
+        }
+      }
+    }
+    return [...short, ...tall].slice(0, MAX_ANCHORS);
+  }
+
+  /**
+   * How far the content moved up since the anchors were picked, CSS px (negative: it moved down):
+   * the median of (top then − top now) over the anchors that are still in the page and have a box.
+   * Null when none is left.
+   * @param {readonly Anchor[]} anchors
+   * @returns {number | null}
+   */
+  function anchorShift(anchors) {
+    /** @type {number[]} */
+    const shifts = [];
+    for (const { el, top } of anchors) {
+      try {
+        if (nodeIsConnected(el) === false) continue;
+        const r = elGetBoundingClientRect(el);
+        if (!(r.height > 0 || r.width > 0)) continue; // no box any more (display: none)
+        const shift = top - r.top;
+        if (Number.isFinite(shift)) shifts.push(shift);
+      } catch {
+        // Gone: not counted.
+      }
+    }
+    if (shifts.length === 0) return null;
+    shifts.sort((a, b) => a - b);
+    const mid = shifts.length >> 1;
+    return shifts.length % 2 === 1
+      ? /** @type {number} */ (shifts[mid])
+      : (/** @type {number} */ (shifts[mid - 1]) + /** @type {number} */ (shifts[mid])) / 2;
   }
 
   // -----------------------------------------------------------------------------------------
@@ -701,7 +1012,12 @@
       maxScrollTop,
       setScrollTop,
       contentYOf,
+      scrollRange,
+      targetBox,
+      scrollbarTakesSpace,
       createOverlayScanner,
+      pickAnchors,
+      anchorShift,
       createStyleJar,
       nextFrames,
       sleep,

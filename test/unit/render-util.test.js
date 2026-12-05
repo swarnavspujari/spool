@@ -160,10 +160,13 @@ describe('outputWarnings', () => {
     assert.deepEqual(outputWarnings(base), []);
   });
 
-  it('warns about more tiles than a chat message takes', () => {
+  it('warns about more tiles than a chat message takes, and names the count', () => {
     assert.deepEqual(outputWarnings({ ...base, tileCount: MAX_IMAGES_PER_MESSAGE }), []);
     assert.deepEqual(outputWarnings({ ...base, tileCount: MAX_IMAGES_PER_MESSAGE + 1 }), [
-      'More than 20 screenshots. Send them in more than one message.',
+      'This capture has 21 screenshots. Most AI chats take 20 in one message.',
+    ]);
+    assert.deepEqual(outputWarnings({ ...base, tileCount: 26 }), [
+      'This capture has 26 screenshots. Most AI chats take 20 in one message.',
     ]);
   });
 
@@ -184,7 +187,7 @@ describe('outputWarnings', () => {
         tileCount: 30,
         manifestWarnings: [join, join, '  ', ''],
       }),
-      ['More than 20 screenshots. Send them in more than one message.', join],
+      ['This capture has 30 screenshots. Most AI chats take 20 in one message.', join],
     );
   });
 });
