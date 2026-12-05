@@ -176,6 +176,19 @@ function isPngDataUrl(v) {
   );
 }
 
+const DOCUMENT_ID_RE = /^[0-9A-F]{32}$/i;
+/**
+ * The `documentId` of a document (`sender.documentId`, or the `documentId` of a result of
+ * `chrome.scripting.executeScript`): 32 hexadecimal digits (Chrome writes them in upper case).
+ * The worker passes it to the offscreen document with every request of a page, so that a session,
+ * the last capture and a shelf token serve only the document that owns them (docs/contracts.md 7.4).
+ * @param {unknown} v
+ * @returns {v is string}
+ */
+export function isDocumentId(v) {
+  return typeof v === 'string' && DOCUMENT_ID_RE.test(v);
+}
+
 /**
  * A shelf token: a random UUID v4, like a session ID. The service worker makes it with
  * crypto.randomUUID() and the offscreen document binds it to one tab.
@@ -424,18 +437,25 @@ const SPEC = Object.freeze({
       host: isSourceHost,
       tileTier: isTileTier,
       tileDetail: isTileDetail,
+      documentId: isDocumentId,
     },
   },
   [MSG.OFF_ADD_FRAME]: {
     target: TARGET.OFFSCREEN,
     from: ['worker'],
-    fields: { sessionId: isSessionId, tabId: isNonNegativeInt, dataUrl: isPngDataUrl, meta: isFrameMeta },
+    fields: {
+      sessionId: isSessionId,
+      tabId: isNonNegativeInt,
+      dataUrl: isPngDataUrl,
+      meta: isFrameMeta,
+      documentId: isDocumentId,
+    },
   },
   // Drops an UNFINISHED session of that tab (cancel). The tab comes from the sender tab.
   [MSG.OFF_SESSION_DROP]: {
     target: TARGET.OFFSCREEN,
     from: ['worker'],
-    fields: { sessionId: isSessionId, tabId: isNonNegativeInt },
+    fields: { sessionId: isSessionId, tabId: isNonNegativeInt, documentId: isDocumentId },
   },
   [MSG.OFF_DROP_TAB]: {
     target: TARGET.OFFSCREEN,
@@ -453,32 +473,45 @@ const SPEC = Object.freeze({
       saveTiles: isBoolean,
       saveFull: isBoolean,
       folderName: isFolderName,
+      documentId: isDocumentId,
     },
   },
   [MSG.OFF_OUTPUT_INFO]: {
     target: TARGET.OFFSCREEN,
     from: ['worker'],
-    fields: { sessionId: isSessionId, tabId: isNonNegativeInt },
+    fields: { sessionId: isSessionId, tabId: isNonNegativeInt, documentId: isDocumentId },
   },
   [MSG.OFF_GET_OUTPUT]: {
     target: TARGET.OFFSCREEN,
     from: ['worker'],
-    fields: { sessionId: isSessionId, tabId: isNonNegativeInt, item: isOutputItem },
+    fields: {
+      sessionId: isSessionId,
+      tabId: isNonNegativeInt,
+      item: isOutputItem,
+      documentId: isDocumentId,
+    },
   },
+  // `documentId`: the top-frame document that got the config with this token (the result of the
+  // `chrome.scripting.executeScript` call that probed the tab).
   [MSG.OFF_SHELF_GRANT]: {
     target: TARGET.OFFSCREEN,
     from: ['worker'],
-    fields: { token: isToken, tabId: isNonNegativeInt },
+    fields: { token: isToken, tabId: isNonNegativeInt, documentId: isDocumentId },
   },
   [MSG.OFF_SHELF_INFO]: {
     target: TARGET.OFFSCREEN,
     from: ['worker'],
-    fields: { token: isToken, tabId: isNonNegativeInt },
+    fields: { token: isToken, tabId: isNonNegativeInt, documentId: isDocumentId },
   },
   [MSG.OFF_SHELF_GET]: {
     target: TARGET.OFFSCREEN,
     from: ['worker'],
-    fields: { token: isToken, tabId: isNonNegativeInt, item: isOutputItem },
+    fields: {
+      token: isToken,
+      tabId: isNonNegativeInt,
+      item: isOutputItem,
+      documentId: isDocumentId,
+    },
   },
   // A save that the user asked for on the toast (`page/save`). Always every file ('all').
   [MSG.OFF_SAVE_OUTPUT]: {
@@ -490,12 +523,18 @@ const SPEC = Object.freeze({
       saveTiles: isBoolean,
       saveFull: isBoolean,
       folderName: isFolderName,
+      documentId: isDocumentId,
     },
   },
   [MSG.OFF_DROP_FRAME]: {
     target: TARGET.OFFSCREEN,
     from: ['worker'],
-    fields: { sessionId: isSessionId, tabId: isNonNegativeInt, index: isNonNegativeInt },
+    fields: {
+      sessionId: isSessionId,
+      tabId: isNonNegativeInt,
+      index: isNonNegativeInt,
+      documentId: isDocumentId,
+    },
   },
   [MSG.OFF_LAST_INFO]: {
     target: TARGET.OFFSCREEN,

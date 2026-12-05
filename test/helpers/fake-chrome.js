@@ -17,6 +17,10 @@ export const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
 export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}/`;
 export const PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgo=';
 export const DEFAULT_TITLE = 'Spool it';
+/** The `documentId` of the top frame of every fake tab, unless a test says otherwise. */
+export const DOCUMENT_ID = '0123456789ABCDEF0123456789ABCDEF';
+/** Another document (the tab went to another page). */
+export const OTHER_DOCUMENT_ID = 'FEDCBA9876543210FEDCBA9876543210';
 
 /** Resolves on a later macrotask, so other pending async work can run first. */
 export function macrotask() {
@@ -66,8 +70,9 @@ export function createEvent() {
  * @property {(message: any) => Promise<any>} sendMessage
  *   runtime.sendMessage. Default: { ok: true }.
  * @property {(injection: any, callIndex: number) => Promise<any[]>} executeScript
- *   scripting.executeScript. Default (happy path): files -> no result; func with args
- *   (the config installer) -> false; func without args (the agent starter) -> true.
+ *   scripting.executeScript. Default (happy path), every result in frame 0 of `DOCUMENT_ID`:
+ *   files -> no result; the agent probe (`probeAgent`) -> false; func with args (the config
+ *   installer) -> false; any other func without args (the agent starter) -> true.
  * @property {(windowId: number, options: any) => Promise<string>} captureVisibleTab
  *   Default: PNG_DATA_URL.
  * @property {(queryInfo: any) => Promise<FakeTab[]>} tabsQuery
@@ -77,6 +82,8 @@ export function createEvent() {
  * @property {(params: any) => Promise<void>} createDocument
  *   Runs while the document is being created. Default: one macrotask.
  * @property {() => Promise<void>} closeDocument  Default: one macrotask.
+ * @property {(createData: any) => Promise<any>} windowsCreate  windows.create. Default: a window
+ *   with a new id.
  */
 
 /**
@@ -119,8 +126,11 @@ export function createFakeChrome(options = {}) {
   const behavior = {
     sendMessage: async () => ({ ok: true }),
     executeScript: async (injection) => {
-      if (injection.files) return [{ frameId: 0 }];
-      return [{ frameId: 0, result: !injection.args }];
+      if (injection.files) return [{ frameId: 0, documentId: DOCUMENT_ID }];
+      if (injection.func?.name === 'probeAgent') {
+        return [{ frameId: 0, documentId: DOCUMENT_ID, result: false }];
+      }
+      return [{ frameId: 0, documentId: DOCUMENT_ID, result: !injection.args }];
     },
     captureVisibleTab: async () => PNG_DATA_URL,
     tabsQuery: async (queryInfo) =>
@@ -136,6 +146,7 @@ export function createFakeChrome(options = {}) {
     closeDocument: async () => {
       await macrotask();
     },
+    windowsCreate: async (createData) => ({ id: state.nextTabId++, ...createData }),
   };
 
   let executeScriptCalls = 0;
@@ -240,6 +251,12 @@ export function createFakeChrome(options = {}) {
         record('action.setTitle', [details]);
       },
     },
+    windows: {
+      create: async (/** @type {any} */ createData) => {
+        record('windows.create', [createData]);
+        return behavior.windowsCreate(createData);
+      },
+    },
     commands: { onCommand: events.command },
     storage: {
       sync: {
@@ -335,14 +352,17 @@ export function deferred() {
 /**
  * Message sender objects for tests.
  * @param {{ tabId?: number, windowId?: number, index?: number, frameId?: number, url?: string,
- *   id?: string }} [o]
+ *   id?: string, documentId?: string | null }} [o]  `documentId`: default DOCUMENT_ID; null
+ *   gives a sender without one.
  * @returns {chrome.runtime.MessageSender}
  */
 export function contentSender(o = {}) {
+  const documentId = o.documentId === undefined ? DOCUMENT_ID : o.documentId;
   return /** @type {any} */ ({
     id: o.id ?? EXTENSION_ID,
     url: o.url ?? 'https://example.com/page',
     frameId: o.frameId ?? 0,
+    ...(documentId === null ? {} : { documentId }),
     tab: { id: o.tabId ?? 7, windowId: o.windowId ?? 1, index: o.index ?? 3 },
   });
 }

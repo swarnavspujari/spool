@@ -43,6 +43,17 @@ describe('sourceHostOf', () => {
     assert.equal(sourceHostOf(`https://${'a'.repeat(300)}.example/`), '');
   });
 
+  it('a blob: page has a host: the one of the page that made it', () => {
+    assert.equal(sourceHostOf('blob:https://chat.example/0f9d1e2a-1b2c-4d3e-8f4a-5b6c7d8e9f00'), 'chat.example');
+    assert.equal(sourceHostOf('blob:http://localhost:5173/abc'), 'localhost');
+    assert.equal(sourceHostOf('blob:https://User:pw@Mail.Example.com:8443/x'), 'mail.example.com');
+    // An opaque or local origin inside has no host, and a blob URL inside a blob URL does not exist.
+    assert.equal(sourceHostOf('blob:null/abc'), '');
+    assert.equal(sourceHostOf('blob:file:///C:/x'), '');
+    assert.equal(sourceHostOf('blob:blob:https://chat.example/abc'), '');
+    assert.equal(sourceHostOf('blob:'), '');
+  });
+
   it('what it gives always passes the validator of the message', () => {
     for (const url of [
       'https://github.com/',
@@ -50,6 +61,8 @@ describe('sourceHostOf', () => {
       'https://bücher.example/',
       'file:///x',
       'foo://bar%20baz/',
+      'blob:https://chat.example/x',
+      'blob:foo://bar%20baz/x',
     ]) {
       assert.equal(isSourceHost(sourceHostOf(url)), true, url);
     }

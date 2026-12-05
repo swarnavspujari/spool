@@ -2,7 +2,7 @@
 /**
  * Tests for the service worker side of the paste work:
  *  - `page/show-in-folder` ("Show in folder" of the toast, for a save in Downloads only);
- *  - `page/finish` marks one of the first long captures with `teach`;
+ *  - `page/finish` asks no first-save question and marks nothing (version 2);
  *  - the config that the starter injects has `keys` (written for the system) and `limits`;
  *  - the keys of the manifest are the fallback when the browser says nothing, for each system.
  */
@@ -14,6 +14,7 @@ import { DEFAULT_SETTINGS } from '../../src/shared/settings.js';
 import { createHandlers } from '../../src/sw/handlers.js';
 import { createStarter, readShortcuts, systemPlatform } from '../../src/sw/start.js';
 import {
+  DOCUMENT_ID,
   EXTENSION_ID,
   EXTENSION_ORIGIN,
   contentSender,
@@ -84,11 +85,10 @@ function makeOffscreen() {
 }
 
 /**
- * @param {{ found?: { id: number }[], remembered?: number | null,
- *   teach?: (s: any) => Promise<any> }} [options]
+ * @param {{ found?: { id: number }[], remembered?: number | null }} [options]
  *   `remembered`: the download ID that the last save kept (default 41; null: none).
  */
-function setup({ found = [{ id: 41 }], remembered = 41, teach } = {}) {
+function setup({ found = [{ id: 41 }], remembered = 41 } = {}) {
   const offscreen = makeOffscreen();
   /** @type {Record<string, unknown>[]} */
   const searches = [];
@@ -106,8 +106,6 @@ function setup({ found = [{ id: 41 }], remembered = 41, teach } = {}) {
     showDownload: (id) => {
       shown.push(id);
     },
-    firstSave: async (s) => s,
-    ...(teach ? { teach } : { teach: async (s) => s }),
   });
   return { handlers, offscreen, searches, shown };
 }
@@ -148,7 +146,7 @@ describe('page/show-in-folder', () => {
     assert.deepEqual(reply, {});
     assert.deepEqual(shown, [41]);
     assert.deepEqual(offscreen.sent, [
-      { type: MSG.OFF_OUTPUT_INFO, fields: { sessionId: SESSION_ID, tabId: 7 } },
+      { type: MSG.OFF_OUTPUT_INFO, fields: { sessionId: SESSION_ID, tabId: 7, documentId: DOCUMENT_ID } },
     ]);
     assert.deepEqual(searches, [{ id: 41, state: 'complete', exists: true, limit: 1 }]);
   });
@@ -256,7 +254,7 @@ describe('page/show-in-folder', () => {
   });
 });
 
-describe('page/finish and the first long captures', () => {
+describe('page/finish: no first-save question and no teaching mark (version 2)', () => {
   /** @type {ReturnType<typeof installFakeChrome>} */
   let fake;
   beforeEach(() => {
@@ -266,52 +264,27 @@ describe('page/finish and the first long captures', () => {
     fake.uninstall();
   });
 
-  it('gives the summary to the marker, and replies with what it returns', async () => {
-    /** @type {any[]} */
-    const seen = [];
-    const { handlers, offscreen } = setup({
-      teach: async (s) => {
-        seen.push(s);
-        s.teach = true;
-        return s;
-      },
-    });
-    offscreen.replies[MSG.OFF_FINALIZE] = { ok: true, summary: summary() };
-    const reply = await call(handlers, MSG.PAGE_FINISH, { sessionId: SESSION_ID }, contentSender());
-    assert.equal(seen.length, 1);
-    assert.equal(seen[0].tileCount, 2);
-    assert.equal(reply.summary.teach, true);
-    assert.equal(reply.summary.sourceHost, 'example.com');
-  });
-
-  it('uses the counter in chrome.storage.local by default: three long captures, then none', async () => {
-    /** @type {Record<string, unknown>} */
-    const local = {};
+  it('replies with the checked summary as it is, and reads no counter', async () => {
+    /** @type {string[]} */
+    const localReads = [];
     /** @type {any} */ (fake.chrome).storage.local = {
-      get: async (/** @type {string} */ key) => (Object.hasOwn(local, key) ? { [key]: local[key] } : {}),
-      set: async (/** @type {Record<string, unknown>} */ items) => {
-        Object.assign(local, items);
+      get: async (/** @type {string} */ key) => {
+        localReads.push(key);
+        return {};
+      },
+      set: async () => {
+        localReads.push('set');
       },
     };
-    const handlers = createHandlers({
-      offscreen: /** @type {any} */ (
-        (() => {
-          const o = makeOffscreen();
-          o.replies[MSG.OFF_FINALIZE] = { ok: true, summary: summary() };
-          return o;
-        })()
-      ),
-      loadSettings: async () => ({ ...DEFAULT_SETTINGS }),
-      firstSave: async (s) => s,
-    });
-    /** @type {boolean[]} */
-    const marks = [];
-    for (let i = 0; i < 5; i += 1) {
+    const { handlers, offscreen } = setup();
+    offscreen.replies[MSG.OFF_FINALIZE] = { ok: true, summary: summary() };
+    for (let i = 0; i < 4; i += 1) {
       const reply = await call(handlers, MSG.PAGE_FINISH, { sessionId: SESSION_ID }, contentSender());
-      marks.push(reply.summary.teach === true);
+      assert.deepEqual(reply.summary, summary());
+      assert.equal(reply.summary.teach, undefined);
+      assert.equal(reply.summary.save.askFolder, undefined);
     }
-    assert.deepEqual(marks, [true, true, true, false, false]);
-    assert.deepEqual(local, { longToastsShown: 3 });
+    assert.deepEqual(localReads, [], 'neither first-save.js nor a teaching counter runs');
   });
 });
 
@@ -384,7 +357,9 @@ describe('the config of the page scripts: keys and limits', () => {
       registerShelfToken: async () => {},
     });
     await starter.startShelf(/** @type {any} */ ({ id: 7, url: 'https://example.com/' }));
-    const config = /** @type {any} */ (fake.argsOf('scripting.executeScript')[0]?.[0]).args[0];
+    // The first call probes the tab (no config); the config comes with the second.
+    const injections = fake.argsOf('scripting.executeScript').map((a) => /** @type {any} */ (a[0]));
+    const config = injections.find((i) => i.args)?.args[0];
     assert.equal(config.mode, 'shelf');
     assert.equal(config.keys.insert.text, '⌃⇧V');
     assert.equal(config.limits.maxImagesPerMessage, 20);

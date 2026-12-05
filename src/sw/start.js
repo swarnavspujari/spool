@@ -17,7 +17,7 @@ import {
   RESTRICTED_HOSTS,
   RESTRICTED_SCHEMES,
 } from '../shared/constants.js';
-import { ERR, MSG, PROTOCOL_VERSION, TARGET } from '../shared/protocol.js';
+import { ERR, MSG, PROTOCOL_VERSION, TARGET, isDocumentId } from '../shared/protocol.js';
 import { loadSettings, normalizeSettings } from '../shared/settings.js';
 import { offscreenExists, sendToOffscreen } from './offscreen-client.js';
 
@@ -87,6 +87,8 @@ export const BADGE_CLEAR_MS = 4000;
 export const MSG_RESTRICTED =
   'Spool cannot capture browser pages or the web store. Open a normal web page.';
 export const MSG_INJECT_FAILED = 'Spool cannot capture this page. Reload it or try another page.';
+/** The insert key (Alt+Shift+V) in a tab where a capture runs. */
+export const MSG_CAPTURE_RUNNING = 'Finish or cancel the capture in this tab first.';
 
 /**
  * True when extensions cannot run scripts at `url`. A missing or invalid URL counts as restricted
@@ -107,8 +109,22 @@ export function isRestrictedUrl(url) {
   return RESTRICTED_HOSTS.includes(host);
 }
 
-// The two functions below run in the page (isolated world). They are serialized by
+// The three functions below run in the page (isolated world). They are serialized by
 // chrome.scripting, so they must not use anything from this module.
+
+/**
+ * Step 3, before anything else for the shelf: is a capture agent active in this document? Changes
+ * nothing. The result of the call also names the document (`documentId`), which the shelf token
+ * is bound to before the config is installed.
+ * @returns {boolean}
+ */
+function probeAgent() {
+  /** @type {any} */
+  const ns = Object.hasOwn(globalThis, '__spool') ? Reflect.get(globalThis, '__spool') : null;
+  if (Object.prototype.toString.call(ns) !== '[object Object]') return false;
+  const agent = Object.hasOwn(ns, 'agent') ? ns.agent : null;
+  return Boolean(agent && typeof agent.isActive === 'function' && agent.isActive());
+}
 
 /**
  * Step 3a. Stores the config for the page scripts. Returns true when an agent is already active;
@@ -161,9 +177,10 @@ function startAgent() {
  * @property {() => Promise<Settings>} [readSettings]
  * @property {() => Promise<Shortcuts>} [readShortcutKeys]  Default: `readShortcuts`.
  * @property {Platform} [platform]  The system of the browser. Default: read from `navigator`.
- * @property {(token: string, tabId: number) => Promise<void>} [registerShelfToken]
- *   Makes the offscreen document know the token for the tab. Default: `offscreen/shelf-grant`,
- *   only when an offscreen document exists (without one there is no last capture).
+ * @property {(token: string, tabId: number, documentId: string) => Promise<void>} [registerShelfToken]
+ *   Makes the offscreen document know the token for the tab and its document. Default:
+ *   `offscreen/shelf-grant`, only when an offscreen document exists (without one there is no last
+ *   capture).
  */
 
 /**
@@ -179,9 +196,9 @@ export function createStarter(deps = {}) {
   const readShortcutKeys = deps.readShortcutKeys ?? (() => readShortcuts(platform));
   const registerShelfToken =
     deps.registerShelfToken ??
-    (async (token, tabId) => {
+    (async (token, tabId, documentId) => {
       if (!(await offscreenExists())) return;
-      await sendToOffscreen(MSG.OFF_SHELF_GRANT, { token, tabId });
+      await sendToOffscreen(MSG.OFF_SHELF_GRANT, { token, tabId, documentId });
     });
 
   /** Tabs where a start is running now. Stops a double click from injecting twice. */
@@ -245,23 +262,45 @@ export function createStarter(deps = {}) {
 
   /**
    * Injects the page scripts and starts the agent. Does nothing when an agent is already active.
-   * Returns false when the page scripts did not register an agent.
+   *
+   * With `prepare` (the shelf): first a probe that changes nothing. When no agent is active,
+   * `prepare` gets the `documentId` of the top frame and runs BEFORE the config is installed (it
+   * registers the token, so the page never holds a token that the offscreen document does not
+   * know). The config must then land in that same document; a tab that went to another page in
+   * between fails the start.
    * @param {number} tabId
    * @param {PageConfig} config
-   * @param {() => Promise<void>} [prepare]  Runs after the config is in place and before the agent
-   *   starts, only when no agent was active. A failure stops the start (and is thrown).
-   * @returns {Promise<boolean>}
+   * @param {(documentId: string) => Promise<void>} [prepare]  A failure stops the start (thrown).
+   * @returns {Promise<'started' | 'active' | 'failed'>}  'active': an agent was active and was
+   *   left alone. 'failed': the page scripts did not register an agent, or the document changed.
    */
   async function inject(tabId, config, prepare) {
     const target = { tabId, frameIds: [0] };
-    const [probe] = await chrome.scripting.executeScript({
+    /** @type {string | undefined} */
+    let documentId;
+    if (prepare) {
+      const [probe] = await chrome.scripting.executeScript({
+        target,
+        world: 'ISOLATED',
+        func: probeAgent,
+      });
+      if (probe?.result === true) return 'active';
+      const found = /** @type {{ documentId?: unknown } | undefined} */ (probe)?.documentId;
+      // Without the document the token cannot be bound: refuse (Chrome sets it since 106).
+      if (!isDocumentId(found)) return 'failed';
+      documentId = found;
+      await prepare(documentId);
+    }
+    const [installed] = await chrome.scripting.executeScript({
       target,
       world: 'ISOLATED',
       func: installConfig,
       args: [config],
     });
-    if (probe?.result === true) return true; // An agent is active: leave it alone.
-    if (prepare) await prepare();
+    if (installed?.result === true) return 'active'; // An agent is active: leave it alone.
+    if (documentId !== undefined && /** @type {any} */ (installed)?.documentId !== documentId) {
+      return 'failed';
+    }
     await chrome.scripting.executeScript({
       target,
       world: 'ISOLATED',
@@ -272,7 +311,7 @@ export function createStarter(deps = {}) {
       world: 'ISOLATED',
       func: startAgent,
     });
-    return started?.result === true;
+    return started?.result === true ? 'started' : 'failed';
   }
 
   /**
@@ -291,7 +330,8 @@ export function createStarter(deps = {}) {
       }
       const settings = await settingsOrDefaults();
       const config = buildConfig(settings, PAGE_MODES.CAPTURE, '', await shortcutsOrDefaults());
-      if (!(await inject(tabId, config))) await flagTab(tabId, MSG_INJECT_FAILED);
+      // An active agent handles the keys of its own capture: nothing to say.
+      if ((await inject(tabId, config)) === 'failed') await flagTab(tabId, MSG_INJECT_FAILED);
     } catch {
       await flagTab(tabId, MSG_INJECT_FAILED);
     } finally {
@@ -343,9 +383,10 @@ export function createStarter(deps = {}) {
 
   /**
    * Opens the shelf of the last capture in `tab` (docs/contracts.md 7.1, step 5). The page scripts
-   * get `config.mode = 'shelf'` and a new token for this tab. The token is registered with the
-   * offscreen document only when no agent is active in the tab: a running capture or an open shelf
-   * keeps what it has. Never rejects.
+   * get `config.mode = 'shelf'` and a new token for this tab, bound to the document of its top
+   * frame. The token is registered with the offscreen document before the config is installed, and
+   * only when no capture agent is active in the tab: a running capture keeps what it has, and the
+   * button says why nothing opened. Never rejects.
    * @param {chrome.tabs.Tab | undefined} tab
    * @returns {Promise<void>}
    */
@@ -361,8 +402,11 @@ export function createStarter(deps = {}) {
       const settings = await settingsOrDefaults();
       const token = newToken();
       const config = buildConfig(settings, PAGE_MODES.SHELF, token, await shortcutsOrDefaults());
-      const started = await inject(tabId, config, () => registerShelfToken(token, tabId));
-      if (!started) await flagTab(tabId, MSG_INJECT_FAILED);
+      const outcome = await inject(tabId, config, (documentId) =>
+        registerShelfToken(token, tabId, documentId),
+      );
+      if (outcome === 'active') await flagTab(tabId, MSG_CAPTURE_RUNNING);
+      else if (outcome === 'failed') await flagTab(tabId, MSG_INJECT_FAILED);
     } catch {
       await flagTab(tabId, MSG_INJECT_FAILED);
     } finally {

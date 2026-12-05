@@ -22,7 +22,13 @@ import {
   TARGET,
   makeMessage,
 } from '../../src/shared/protocol.js';
-import { EXTENSION_ID, EXTENSION_ORIGIN, installFakeChrome } from '../helpers/fake-chrome.js';
+import {
+  DOCUMENT_ID,
+  EXTENSION_ID,
+  EXTENSION_ORIGIN,
+  OTHER_DOCUMENT_ID,
+  installFakeChrome,
+} from '../helpers/fake-chrome.js';
 
 /** @typedef {import('../../src/shared/types.js').Direction} Direction */
 /** @typedef {import('../../src/shared/types.js').FrameMeta} FrameMeta */
@@ -1607,7 +1613,7 @@ describe('offscreen document: messages', () => {
   }
 
   const sessions = async () => (await deliver(MSG.OFF_PING, {})).sessions;
-  const open = (/** @type {string} */ id, tabId = TAB) =>
+  const open = (/** @type {string} */ id, tabId = TAB, documentId = DOCUMENT_ID) =>
     deliver(MSG.OFF_SESSION_OPEN, {
       sessionId: id,
       tabId,
@@ -1615,6 +1621,7 @@ describe('offscreen document: messages', () => {
       host: 'example.com',
       tileTier: 'high',
       tileDetail: 'full',
+      documentId,
     });
   const finalize = (/** @type {string} */ id, tabId = TAB) =>
     deliver(MSG.OFF_FINALIZE, {
@@ -1624,9 +1631,10 @@ describe('offscreen document: messages', () => {
       saveTiles: true,
       saveFull: true,
       folderName: 'Spool',
+      documentId: DOCUMENT_ID,
     });
-  const drop = (/** @type {string} */ id, tabId = TAB) =>
-    deliver(MSG.OFF_SESSION_DROP, { sessionId: id, tabId });
+  const drop = (/** @type {string} */ id, tabId = TAB, documentId = DOCUMENT_ID) =>
+    deliver(MSG.OFF_SESSION_DROP, { sessionId: id, tabId, documentId });
 
   it('starts empty', async () => {
     assert.equal(await sessions(), 0);
@@ -1636,6 +1644,15 @@ describe('offscreen document: messages', () => {
     await open(SESSION);
     assert.deepEqual(await drop(SESSION, TAB + 1), { ok: true, remaining: 1 });
     assert.equal(await sessions(), 1);
+    assert.deepEqual(await drop(SESSION), { ok: true, remaining: 0 });
+  });
+
+  it('answers a cancel from another document of the tab with ok, and leaves the session alone', async () => {
+    await open(SESSION);
+    assert.deepEqual(await drop(SESSION, TAB, OTHER_DOCUMENT_ID), { ok: true, remaining: 1 });
+    assert.equal(await sessions(), 1);
+    // The same id opened again from another document of the tab is refused like another tab.
+    assert.equal((await open(SESSION, TAB, OTHER_DOCUMENT_ID)).error?.code, ERR.SESSION_NOT_FOUND);
     assert.deepEqual(await drop(SESSION), { ok: true, remaining: 0 });
   });
 

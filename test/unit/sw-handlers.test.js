@@ -15,6 +15,7 @@ import {
 } from '../../src/sw/offscreen-client.js';
 import { createRouter } from '../../src/sw/router.js';
 import {
+  DOCUMENT_ID,
   EXTENSION_ID,
   EXTENSION_ORIGIN,
   PNG_DATA_URL,
@@ -207,6 +208,7 @@ describe('handlers', () => {
             host: 'example.com',
             tileTier: 'standard',
             tileDetail: 'compact',
+            documentId: DOCUMENT_ID,
           },
         },
       ]);
@@ -357,7 +359,13 @@ describe('handlers', () => {
       assert.deepEqual(offscreen.sent, [
         {
           type: MSG.OFF_ADD_FRAME,
-          fields: { sessionId: SESSION_ID, tabId: 7, dataUrl: PNG_DATA_URL, meta: META },
+          fields: {
+            sessionId: SESSION_ID,
+            tabId: 7,
+            dataUrl: PNG_DATA_URL,
+            meta: META,
+            documentId: DOCUMENT_ID,
+          },
         },
       ]);
     });
@@ -1001,6 +1009,7 @@ describe('handlers', () => {
             saveTiles: true,
             saveFull: true,
             folderName: 'Spool',
+            documentId: DOCUMENT_ID,
           },
         },
       ]);
@@ -1027,6 +1036,7 @@ describe('handlers', () => {
         saveTiles: false,
         saveFull: true,
         folderName: 'Shots',
+        documentId: DOCUMENT_ID,
       });
     });
 
@@ -1045,6 +1055,7 @@ describe('handlers', () => {
         saveTiles: DEFAULT_SETTINGS.saveTiles,
         saveFull: DEFAULT_SETTINGS.saveFull,
         folderName: DEFAULT_SETTINGS.folderName,
+        documentId: DOCUMENT_ID,
       });
     });
 
@@ -1112,7 +1123,7 @@ describe('handlers', () => {
       type: MSG.PAGE_CANCEL,
       sender: contentSender({ tabId: 7, windowId: 3 }),
       offType: MSG.OFF_SESSION_DROP,
-      offFields: { sessionId: SESSION_ID, tabId: 7 },
+      offFields: { sessionId: SESSION_ID, tabId: 7, documentId: DOCUMENT_ID },
     },
   ]) {
     describe(type, () => {
@@ -1162,7 +1173,7 @@ describe('handlers', () => {
         contentSender({ tabId: 7, windowId: 3 }),
       );
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_SESSION_DROP, fields: { sessionId: SESSION_ID, tabId: 7 } },
+        { type: MSG.OFF_SESSION_DROP, fields: { sessionId: SESSION_ID, tabId: 7, documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -1174,7 +1185,11 @@ describe('handlers', () => {
         { sessionId: SESSION_ID },
         contentSender({ tabId: 0, windowId: 1 }),
       );
-      assert.deepEqual(offscreen.sent[0]?.fields, { sessionId: SESSION_ID, tabId: 0 });
+      assert.deepEqual(offscreen.sent[0]?.fields, {
+        sessionId: SESSION_ID,
+        tabId: 0,
+        documentId: DOCUMENT_ID,
+      });
     });
 
     it('refuses a sender without a usable tab, and sends nothing', async () => {
@@ -1342,6 +1357,7 @@ describe('handlers', () => {
               type: MSG.OFF_SESSION_DROP,
               sessionId: SESSION_ID,
               tabId: 42,
+              documentId: DOCUMENT_ID,
             },
           ],
         ]);
@@ -1388,14 +1404,19 @@ describe('handlers', () => {
           MSG.PAGE_CANCEL,
           MSG.PAGE_CAPTURE_FRAME,
           MSG.PAGE_CLIPBOARD_FALLBACK,
+          MSG.PAGE_DROP_FRAME,
           MSG.PAGE_FINISH,
           MSG.PAGE_GET_CLIPBOARD,
           MSG.PAGE_GET_TILE,
           MSG.PAGE_OPEN_OPTIONS,
           MSG.PAGE_OPEN_RESULT,
+          MSG.PAGE_OPEN_WINDOW,
+          MSG.PAGE_SAVE,
           MSG.PAGE_SESSION_OPEN,
+          MSG.PAGE_SHELF_CLIPBOARD_FALLBACK,
           MSG.PAGE_SHELF_GET,
           MSG.PAGE_SHELF_INFO,
+          MSG.PAGE_SHELF_OPEN,
           MSG.PAGE_SHOW_IN_FOLDER,
           MSG.SW_DOWNLOAD,
           MSG.SW_OFFSCREEN_IDLE,

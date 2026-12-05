@@ -36,10 +36,12 @@ function isPositiveInt(v) {
 }
 
 /**
+ * Checks and rebuilds a SaveInfo (the `save` of a summary, or of a `offscreen/save-output` reply).
+ * Throws E_INTERNAL when it does not fit.
  * @param {unknown} raw
  * @returns {SaveInfo}
  */
-function parseSave(raw) {
+export function parseSave(raw) {
   const s = /** @type {any} */ (raw);
   if (
     typeof s !== 'object' ||
@@ -48,6 +50,7 @@ function parseSave(raw) {
     !isText(s.label) ||
     !isNonNegativeInt(s.files) ||
     typeof s.needsPermission !== 'boolean' ||
+    (s.folderMissing !== undefined && typeof s.folderMissing !== 'boolean') ||
     (s.error !== undefined && !isText(s.error)) ||
     (s.failed !== undefined && !isNonNegativeInt(s.failed)) ||
     (s.folderLabel !== undefined && !isText(s.folderLabel))
@@ -61,6 +64,7 @@ function parseSave(raw) {
     files: s.files,
     needsPermission: s.needsPermission,
   };
+  if (s.folderMissing !== undefined) save.folderMissing = s.folderMissing;
   if (s.error !== undefined) save.error = s.error;
   if (s.failed !== undefined) save.failed = s.failed;
   if (s.folderLabel !== undefined) save.folderLabel = s.folderLabel;

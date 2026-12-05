@@ -757,7 +757,8 @@ describe('shelf tokens: expiry bookkeeping', () => {
     now = 1000;
     tokens.grant('new', 2);
     assert.equal(tokens.size, 1);
-    assert.throws(() => tokens.check('old', 1), (e) => e instanceof SpoolError && e.code === ERR.SESSION_NOT_FOUND);
+    // Gone from the live tokens; it ran out of time, so it says "expired".
+    assert.throws(() => tokens.check('old', 1), (e) => e instanceof SpoolError && e.code === ERR.CAPTURE_EXPIRED);
   });
 });
 

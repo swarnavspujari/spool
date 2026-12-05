@@ -27,6 +27,11 @@
  *  - A frame must overlap or touch the rows that the session covers. A page that jumps its
  *    scroll position gets E_CAPTURE_FAILED instead of a frame far away from the others.
  *
+ * Document binding (docs/contracts.md 7.4): a session remembers the `documentId` of the page that
+ * opened it, when the caller passes one. A later call that names another document of the same tab
+ * gets the same error as a call of another tab. No document recorded, or none passed: no check
+ * (finalize and the unit tests of other modules call without one).
+ *
  * Every session has one timer at a time. An unfinished session has the idle timer: it starts at
  * open, restarts at every frame and drops the session after `idleMs` without one. Finish stops
  * the idle timer and starts the finished timer, which drops the session after `ttlMs` if no
@@ -129,6 +134,7 @@ import { ERR, SpoolError } from '../shared/protocol.js';
  * @typedef {Object} Session
  * @property {string} id
  * @property {number} tabId
+ * @property {string | undefined} documentId  The document of the page agent. Missing: not checked.
  * @property {string} title
  * @property {string} sourceHost   Host name of the captured page, or ''.
  * @property {TileTier} tileTier
@@ -138,6 +144,8 @@ import { ERR, SpoolError } from '../shared/protocol.js';
  * @property {number} widthPx      0 until the first frame.
  * @property {Slice[]} slices      Sorted by yPx.
  * @property {number} nextIndex
+ * @property {number} lastIndex    Index of the slice that the last frame stored, or -1 (none, a
+ *                                 duplicate, or that slice was dropped). Only it can be dropped.
  * @property {number} storedBytes
  * @property {boolean} finished
  * @property {{ handle: unknown } | null} idle  The timer that drops an unfinished session.
@@ -413,13 +421,26 @@ export function createSessionStore(options) {
   const sessions = new Map();
 
   /**
+   * True when a call of `tabId` and `documentId` may use the session. A missing `tabId` or
+   * `documentId` (or a session with no document) is not checked.
+   * @param {Session} session
+   * @param {number | undefined} tabId
+   * @param {string | undefined} documentId
+   */
+  function ownedBy(session, tabId, documentId) {
+    if (tabId !== undefined && session.tabId !== tabId) return false;
+    return session.documentId === undefined || documentId === undefined || session.documentId === documentId;
+  }
+
+  /**
    * @param {string} sessionId
    * @param {number} [tabId]  When given, the session must belong to this tab.
+   * @param {string} [documentId]  When given, the session must belong to this document.
    * @returns {Session}
    */
-  function requireSession(sessionId, tabId) {
+  function requireSession(sessionId, tabId, documentId) {
     const session = sessions.get(sessionId);
-    if (session === undefined || (tabId !== undefined && session.tabId !== tabId)) {
+    if (session === undefined || !ownedBy(session, tabId, documentId)) {
       throw notFound();
     }
     return session;
@@ -597,6 +618,7 @@ export function createSessionStore(options) {
       const scale = first ? box.scale : session.scale;
       const yPx = contentYToPx(meta.contentY, scale);
       if (isDuplicate(session.slices, yPx, box.sh)) {
+        session.lastIndex = -1;
         return buildIntake(session, -1, SEAM_DUPLICATE);
       }
       // A page can jump its scroll position (a script, a virtual list). A slice far from the
@@ -647,6 +669,7 @@ export function createSessionStore(options) {
         seamStatus: placed.seam.status,
       };
       session.nextIndex += 1;
+      session.lastIndex = slice.index;
       insertSorted(session.slices, slice);
       session.storedBytes += crop.blob.size;
       if (first) {
@@ -681,11 +704,13 @@ export function createSessionStore(options) {
      *   sender.
      * @param {TileDetail} [tileDetail]  `Settings.tileDetail`. Default 'full' (the tiles of
      *   version 1), so a caller that does not pass it gets the plan of `planTiles`.
+     * @param {string} [documentId]  The document of the page agent (`sender.documentId`). Later
+     *   calls that pass another one are refused like calls of another tab.
      */
-    open(sessionId, tabId, title, tileTier, sourceHost = '', tileDetail = 'full') {
+    open(sessionId, tabId, title, tileTier, sourceHost = '', tileDetail = 'full', documentId) {
       const existing = sessions.get(sessionId);
       if (existing !== undefined) {
-        if (existing.tabId !== tabId) throw notFound();
+        if (!ownedBy(existing, tabId, documentId)) throw notFound();
         if (!existing.finished) restartIdleTimer(existing);
         return;
       }
@@ -693,6 +718,7 @@ export function createSessionStore(options) {
       const session = {
         id: sessionId,
         tabId,
+        documentId,
         title,
         sourceHost,
         tileTier,
@@ -702,6 +728,7 @@ export function createSessionStore(options) {
         widthPx: 0,
         slices: [],
         nextIndex: 0,
+        lastIndex: -1,
         storedBytes: 0,
         finished: false,
         idle: null,
@@ -719,10 +746,11 @@ export function createSessionStore(options) {
      * @param {number} tabId
      * @param {string} dataUrl
      * @param {FrameMeta} meta
+     * @param {string} [documentId]
      * @returns {Promise<IntakeResult>}
      */
-    async addFrame(sessionId, tabId, dataUrl, meta) {
-      const session = requireSession(sessionId, tabId);
+    async addFrame(sessionId, tabId, dataUrl, meta, documentId) {
+      const session = requireSession(sessionId, tabId, documentId);
       if (session.finished) throw new SpoolError(ERR.SESSION_NOT_FOUND, MSG_FINISHED);
       restartIdleTimer(session);
       return enqueue(session, () => intake(session, dataUrl, meta));
@@ -733,10 +761,11 @@ export function createSessionStore(options) {
      * starts the timer of the finished session. Calling it again does nothing.
      * @param {string} sessionId
      * @param {number} tabId
+     * @param {string} [documentId]
      * @returns {Promise<void>}
      */
-    async finish(sessionId, tabId) {
-      const session = requireSession(sessionId, tabId);
+    async finish(sessionId, tabId, documentId) {
+      const session = requireSession(sessionId, tabId, documentId);
       await enqueue(session, async () => {
         if (sessions.get(session.id) !== session) throw notFound();
         if (session.finished) return;
@@ -753,15 +782,59 @@ export function createSessionStore(options) {
      * session id of another tab or of a finished session cannot remove it.
      * @param {string} sessionId
      * @param {number} tabId
+     * @param {string} [documentId]  A session of another document of the tab stays.
      * @returns {{ remaining: number }}
      */
-    drop(sessionId, tabId) {
+    drop(sessionId, tabId, documentId) {
       const session = sessions.get(sessionId);
-      if (session !== undefined && session.tabId === tabId && !session.finished) {
+      if (session !== undefined && ownedBy(session, tabId, documentId) && !session.finished) {
         removeSession(session);
         notifyIfEmpty();
       }
       return { remaining: sessions.size };
+    },
+
+    /**
+     * Takes the slice that the last frame stored out of an UNFINISHED session of this tab (and
+     * document): the page saw that it moved while that frame was captured. It frees the bytes of
+     * the slice. Any other case changes nothing and is not an error: an unknown session, another
+     * tab or document, a finished session, a slice that is not the last one stored (or was
+     * dropped already). Runs after the frames in progress of the session.
+     * @param {string} sessionId
+     * @param {number} tabId
+     * @param {number} index  `IntakeResult.index` of the slice.
+     * @param {string} [documentId]
+     * @returns {Promise<{ dropped: boolean }>}
+     */
+    async dropFrame(sessionId, tabId, index, documentId) {
+      const session = sessions.get(sessionId);
+      if (session === undefined || !ownedBy(session, tabId, documentId) || session.finished) {
+        return { dropped: false };
+      }
+      return enqueue(session, async () => {
+        if (sessions.get(session.id) !== session || session.finished) return { dropped: false };
+        if (index < 0 || session.lastIndex !== index) return { dropped: false };
+        const at = session.slices.findIndex((s) => s.index === index);
+        if (at < 0) return { dropped: false };
+        const [slice] = session.slices.splice(at, 1);
+        session.storedBytes -= slice?.blob.size ?? 0;
+        session.lastIndex = -1;
+        if (session.slices.length === 0) {
+          // The next frame is the first again: it sets the width and the zoom.
+          session.scale = 0;
+          session.widthPx = 0;
+        }
+        return { dropped: true };
+      });
+    },
+
+    /**
+     * The document that opened a session, or undefined (unknown session, or none recorded).
+     * @param {string} sessionId
+     * @returns {string | undefined}
+     */
+    documentOf(sessionId) {
+      return sessions.get(sessionId)?.documentId;
     },
 
     /**
@@ -809,12 +882,13 @@ export function createSessionStore(options) {
      * `E_SESSION_NOT_FOUND`; a session with no slice gives `E_CAPTURE_FAILED`.
      * @param {string} sessionId
      * @param {number} tabId
+     * @param {string} [documentId]
      * @returns {{ manifest: SessionManifest, tileTier: TileTier, tileDetail: TileDetail,
      *   blobs: Map<number, Blob> }}
      */
-    takeForAssembly(sessionId, tabId) {
+    takeForAssembly(sessionId, tabId, documentId) {
       const session = requireFinished(sessionId);
-      if (session.tabId !== tabId) throw notFound();
+      if (!ownedBy(session, tabId, documentId)) throw notFound();
       return {
         manifest: manifestOf(session),
         tileTier: session.tileTier,
@@ -824,14 +898,16 @@ export function createSessionStore(options) {
     },
 
     /**
-     * The state of a session, for finalize: 'open', 'finished' or null (unknown or another tab).
+     * The state of a session, for finalize: 'open', 'finished' or null (unknown, another tab, or
+     * another document when `documentId` is given).
      * @param {string} sessionId
      * @param {number} tabId
+     * @param {string} [documentId]
      * @returns {'open' | 'finished' | null}
      */
-    stateOf(sessionId, tabId) {
+    stateOf(sessionId, tabId, documentId) {
       const session = sessions.get(sessionId);
-      if (session === undefined || session.tabId !== tabId) return null;
+      if (session === undefined || !ownedBy(session, tabId, documentId)) return null;
       return session.finished ? 'finished' : 'open';
     },
   });
