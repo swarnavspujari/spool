@@ -58,6 +58,9 @@
  * @property {Rect} rect          Capture rect. Clipped to the scroll target's visible box.
  *                                The same for every frame of a session.
  * @property {number} contentY    Content coordinate (inside the scroll target) of rect's top edge.
+ *                                Only the differences between the frames of a session count: the
+ *                                first frame has its place in the scroll range, and content that
+ *                                loads above it later can give a negative value.
  */
 
 /** @typedef {'first'|'exact'|'corrected'|'ambiguous'|'unmatched'|'duplicate'} SeamStatus */

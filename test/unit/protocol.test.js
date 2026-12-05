@@ -732,12 +732,14 @@ describe('isFrameMeta', () => {
     assert.equal(ok({ x: 0, y: 400, width: 100, height: 402 }), false);
   });
 
-  it('contentY must be finite, at least -1 and at most 10 million', () => {
-    for (const contentY of [-1, 0, 123.5, 200_000, 9_999_999, 10_000_000]) {
+  it('contentY must be finite and at most 10 million either side of 0', () => {
+    // Negative: content that a chat loaded above the first frame while Auto went up.
+    for (const contentY of [-10_000_000, -9_999_999, -100, -1.01, -1, 0, 123.5, 200_000, 9_999_999, 10_000_000]) {
       assert.equal(isFrameMeta({ ...validMeta(), contentY }), true, String(contentY));
     }
-    const bad = [-1.01, -100, NaN, Infinity, -Infinity, '0', null, undefined];
-    for (const contentY of [...bad, 10_000_000.5, 10_000_001, 30_000_000, 1e9, Number.MAX_VALUE]) {
+    const bad = [NaN, Infinity, -Infinity, '0', null, undefined];
+    const far = [10_000_000.5, 10_000_001, 30_000_000, 1e9, Number.MAX_VALUE];
+    for (const contentY of [...bad, ...far, ...far.map((y) => -y)]) {
       assert.equal(isFrameMeta({ ...validMeta(), contentY }), false, String(contentY));
     }
   });

@@ -122,10 +122,15 @@ const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 const MAX_DATA_URL_LENGTH = 60 * 1024 * 1024;
 const MAX_VIEWPORT = 100_000;
 /**
- * Largest `contentY` (CSS px). Blink lays out in fixed-point `LayoutUnit`s (1/64 px in 32 bits),
- * so a page can be about 33.5 million px tall, and a hostile page can scroll near that end.
- * Real pages stay far below 10 million px (that is 10,000 screens). With this bound, every
- * position stays a small, safe integer in device px (at most 16 x 10,000,000).
+ * Largest `contentY` (CSS px), either side of 0. Blink lays out in fixed-point `LayoutUnit`s
+ * (1/64 px in 32 bits), so a page can be about 33.5 million px tall, and a hostile page can scroll
+ * near that end. Real pages stay far below 10 million px (that is 10,000 screens). With this
+ * bound, every position stays a small, safe integer in device px (at most 16 x 10,000,000).
+ *
+ * `contentY` may be negative: only the differences between the frames of a session count (the
+ * offscreen store places each slice relative to the others and the manifest counts from the top
+ * slice). The first frame has its position in the scroll range, and content that a chat loads
+ * above it while Auto goes up gets a negative contentY.
  */
 const MAX_CONTENT_Y = 10_000_000;
 
@@ -316,7 +321,7 @@ function isRect(v) {
 
 /**
  * True when v is a valid FrameMeta and its rect lies inside its viewport (1 px tolerance).
- * `contentY` is at least -1 and at most MAX_CONTENT_Y.
+ * `contentY` is finite and at most MAX_CONTENT_Y away from 0 (it may be negative).
  * @param {unknown} v
  * @returns {v is import('./types.js').FrameMeta}
  */
@@ -329,7 +334,7 @@ export function isFrameMeta(v) {
   if (rect.x < -1 || rect.y < -1) return false;
   if (rect.x + rect.width > viewport.width + 1) return false;
   if (rect.y + rect.height > viewport.height + 1) return false;
-  if (!isFiniteNumber(v.contentY) || v.contentY < -1 || v.contentY > MAX_CONTENT_Y) return false;
+  if (!isFiniteNumber(v.contentY) || Math.abs(v.contentY) > MAX_CONTENT_Y) return false;
   return true;
 }
 

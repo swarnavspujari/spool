@@ -778,17 +778,14 @@
 
   /**
    * The contentY of the first frame: the content coordinate of the top of the area, counted from
-   * the top of the scroll range. A start that is not at the top gets `maxHeightCss` more: Auto
-   * goes up from there, and content that loads above while it goes up must still get a contentY
-   * of at least 0 (the frame check of the service worker refuses less than -1). The covered height
-   * never exceeds `maxHeightCss`, so this room is enough.
+   * the top of the scroll range. Only the differences between frames count, so content that a chat
+   * loads above while Auto goes up simply gets a negative contentY (the frame check of the service
+   * worker accepts either sign).
    * @param {Session} s
    * @param {Area} area
-   * @param {boolean} atTop
    */
-  function initialContentY(s, area, atTop) {
-    const y = s.lib.contentYOf(area.target, area.rect) - rangeMin(s, area.target);
-    return atTop ? y : y + s.settings.maxHeightCss;
+  function initialContentY(s, area) {
+    return s.lib.contentYOf(area.target, area.rect) - rangeMin(s, area.target);
   }
 
   /**
@@ -808,7 +805,7 @@
     const shift = shiftSince(s, ref, direction);
     const contentY =
       ref === null
-        ? initialContentY(s, area, atTop)
+        ? initialContentY(s, area)
         : ref.contentY + (shift ?? scrollTop - ref.scrollTop);
     return {
       meta: {

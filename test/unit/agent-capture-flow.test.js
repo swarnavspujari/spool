@@ -20,7 +20,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
-import { ERR, MSG, PROTOCOL_VERSION, TARGET } from '../../src/shared/protocol.js';
+import { ERR, MSG, PROTOCOL_VERSION, TARGET, isFrameMeta } from '../../src/shared/protocol.js';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.js';
 
 const read = (/** @type {string} */ path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
@@ -36,7 +36,6 @@ const REGION = Object.freeze({ x: 150, y: 120, width: 400, height: 400 });
 const STEP = 300;
 /** The offset of the region in the box: contentY = scrollTop + 20. */
 const OFFSET = REGION.y - BOX.y;
-const HEADROOM = DEFAULT_SETTINGS.maxHeightCss;
 const MSG_MOVING = 'The page keeps moving. Spool could not verify this step.';
 const MSG_RESIZED =
   'The window or the panel changed size. Finish now to keep what you have, or cancel and start again.';
@@ -373,8 +372,8 @@ function harness(settings = {}, options = {}) {
   };
 }
 
-/** [direction, contentY - base] of every frame. @param {ReturnType<typeof harness>} h @param {number} [base] */
-const log = (h, base = 0) => h.frames().map((/** @type {any} */ f) => [f.direction, f.contentY - base]);
+/** [direction, contentY] of every frame. @param {ReturnType<typeof harness>} h */
+const log = (h) => h.frames().map((/** @type {any} */ f) => [f.direction, f.contentY]);
 
 describe('frames are placed by what moved, not by scrollTop', () => {
   it('the next frame is placed by the anchor, not by scrollTop', async () => {
@@ -405,12 +404,31 @@ describe('frames are placed by what moved, not by scrollTop', () => {
     });
     await h.cmd('up');
     await h.cmd('up');
-    assert.deepEqual(log(h, HEADROOM), [
+    assert.deepEqual(log(h), [
       ['initial', 1000 + OFFSET],
       ['up', 1000 + OFFSET - STEP],
       ['up', 1000 + OFFSET - 2 * STEP],
     ]);
-    assert.ok(h.frames().every((/** @type {any} */ f) => f.contentY >= 0), 'never below 0');
+  });
+
+  it('content that loads above the first frame gets a negative contentY, and the frame check takes it', async () => {
+    const h = harness({}, { scrollTop: STEP });
+    await h.begin();
+    h.settleHook(() => {
+      h.settleHook(null);
+      h.growAbove(2000); // older messages load while the first up step settles
+    });
+    await h.cmd('up');
+    await h.cmd('up');
+    await h.cmd('up');
+    // The first frame has its place in the scroll range; the frames above it count down from there.
+    assert.deepEqual(log(h), [
+      ['initial', STEP + OFFSET],
+      ['up', OFFSET],
+      ['up', OFFSET - STEP],
+      ['up', OFFSET - 2 * STEP],
+    ]);
+    for (const meta of h.frames()) assert.equal(isFrameMeta(meta), true, JSON.stringify(meta));
   });
 
   it('a detached anchor falls back to scrollTop', async () => {
@@ -467,7 +485,7 @@ describe('frames are placed by what moved, not by scrollTop', () => {
     await h.cmd('up');
     await h.cmd('up');
     assert.equal(h.page.scrollTop, -2 * STEP);
-    assert.deepEqual(log(h, HEADROOM), [
+    assert.deepEqual(log(h), [
       ['initial', 2000 + OFFSET],
       ['up', 2000 + OFFSET - STEP],
       ['up', 2000 + OFFSET - 2 * STEP],
@@ -611,7 +629,7 @@ describe('Auto goes both ways and starts by itself', () => {
     const directions = h.frames().map((/** @type {any} */ f) => f.direction);
     // Down to the end (1300, 1600, 1900, 2000), back to 1000 without a frame, up to the top.
     assert.deepEqual(directions, ['initial', 'down', 'down', 'down', 'down', 'up', 'up', 'up', 'up']);
-    assert.deepEqual(log(h, HEADROOM).slice(5), [
+    assert.deepEqual(log(h).slice(5), [
       ['up', 700 + OFFSET],
       ['up', 400 + OFFSET],
       ['up', 100 + OFFSET],
