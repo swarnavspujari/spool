@@ -22,8 +22,9 @@
  * A request with a `captureId` (the session ID) is remembered for the last few captures: where its
  * files went (the place and the base name) and which files are written. A later save of the same
  * capture to the same place uses the same base name, so the screenshots saved one at a time end up
- * in one capture folder, and it writes only the files that are not written yet, so a retry after a
- * save that stopped part-way writes the files that failed and not a second set. In the chosen
+ * in one capture folder, and a save of every file writes only the files that are not written yet,
+ * so a retry after a save that stopped part-way writes the files that failed and not a second set.
+ * A save of one item that the user asks for writes that file again (in the same set). In the chosen
  * folder a file that is there but was not written by Spool for this capture is never replaced: the
  * save then starts a new set under a free name.
  *
@@ -240,13 +241,27 @@ export function createSaver(deps) {
   }
 
   /**
-   * Downloads the files, and adds the ones that are complete to `set`.
+   * The files of `all` that this request writes: for a save of every file, the ones that are not
+   * written yet; for one item, that item (the user asked for it again).
+   * @template {CaptureFile} F
+   * @param {SaveRequest} request
+   * @param {F[]} all
+   * @param {SavedSet} set
+   * @returns {F[]}
+   */
+  function toWrite(request, all, set) {
+    return request.only === undefined ? all.filter((file) => !set.written.has(keyOf(file))) : all;
+  }
+
+  /**
+   * Downloads the files, and adds the ones that are complete to `set`. No file: nothing to ask.
    * @param {SaveRequest} request
    * @param {(CaptureFile & { blob: Blob })[]} files
    * @param {SavedSet} set
    * @returns {Promise<DownloadResult>}
    */
   async function downloadAll(request, files, set) {
+    if (files.length === 0) return { saved: 0, rejected: 0, interrupted: 0, done: [] };
     /** @type {string[]} */
     const urls = [];
     try {
@@ -284,8 +299,7 @@ export function createSaver(deps) {
         written: new Set(),
       };
       let all = withBlobs(makeFiles(set.base), request);
-      const known = set.written;
-      let result = await downloadAll(request, all.filter((file) => !known.has(keyOf(file))), set);
+      let result = await downloadAll(request, toWrite(request, all, set), set);
       // Chrome refuses a name that its rules do not accept. The sanitized title can still hold
       // something new. Then the whole set goes again, once, without the title.
       if (earlier === null && result.saved === 0 && result.rejected > 0) {
@@ -370,7 +384,7 @@ export function createSaver(deps) {
       }
       keep(request, set);
       const known = set.written;
-      const todo = all.filter((file) => !known.has(keyOf(file)));
+      const todo = toWrite(request, all, set);
       try {
         await writeFiles(root, todo, progress);
       } finally {

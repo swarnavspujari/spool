@@ -764,6 +764,24 @@ describe('saver: the saves of one capture', () => {
     assert.deepEqual(retry.save, { location: 'downloads', label: 'Downloads/Spool', files: 4, needsPermission: false });
   });
 
+  it('one screenshot saved again after a full save is written again, in the same set', async () => {
+    const { saver, downloadCalls } = makeSaver({
+      downloads: (files) => ({ saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) }),
+    });
+    await saver.save(request({ captureId: ID }));
+    const one = await saver.save(request({ captureId: ID, only: 1 }));
+    assert.deepEqual(downloadCalls[1]?.map((f) => f.path), [`Spool/Spool for AI/${BASE}/screenshot-02-of-03.png`]);
+    assert.equal(one.save.files, 1);
+    assert.equal(one.save.error, undefined);
+
+    const folder = makeDir('Screenshots');
+    const inFolder = makeSaver({ folder });
+    await inFolder.saver.save(request({ captureId: ID }));
+    const again = await inFolder.saver.save(request({ captureId: ID, only: 1 }));
+    assert.equal(again.save.files, 1);
+    assert.equal(listFiles(folder).length, 4, 'the same file, not a second set');
+  });
+
   it('the saver forgets the oldest capture after MAX_REMEMBERED_CAPTURES', async () => {
     const folder = makeDir('Screenshots');
     const { saver } = makeSaver({ folder });

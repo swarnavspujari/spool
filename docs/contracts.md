@@ -1755,8 +1755,8 @@ no warning lines: the save reports in `save` only). The rules (section 8.3):
 - **The saves of one capture are one set.** A request with `captureId` (the session ID: finalize and
   the offscreen handlers pass it) is remembered for the last `MAX_REMEMBERED_CAPTURES` (4) captures: the
   place (`folder:<label>` or `downloads:<label>`), the base name, and the files that are written. A
-  later save of the same capture to the same place uses the same base name and writes only the files
-  that are not written yet. So a retry after a save that stopped part-way writes the files that
+  later save of the same capture to the same place uses the same base name; a save of every file
+  writes only the files that are not written yet, and a save of one item writes that file again. So a retry after a save that stopped part-way writes the files that
   failed (not a second set " (2)"), and the screenshots saved one at a time go into one capture
   folder. `SaveInfo.files` counts every file of the request that is written now, from this save or
   an earlier one. In the chosen folder, a file at the place of a file still to write that this
