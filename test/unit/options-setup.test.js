@@ -1,8 +1,8 @@
 // @ts-check
 /**
- * The words and the choices of the welcome page and the reconnect card (src/options/
+ * The words and the choices of the welcome page and the addresses of the options page (src/options/
  * setup-model.js), and the checks of the markup and the styles that no browser run covers here:
- * every element that a script needs exists, the buttons of the welcome page are 44 px high, and
+ * every element that a script needs exists, the folder link of the welcome page is 44 px high, and
  * the colors that carry text pass the contrast rule in both color schemes.
  */
 
@@ -10,27 +10,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-import { downloadsPlace, targetPlace } from '../../src/lib/labels.js';
+import { targetPlace } from '../../src/lib/labels.js';
 import {
-  DEFAULT_KEYS,
   PICTURES_PLACE,
-  describeKeeping,
-  describeLayout,
-  describeMoves,
-  describeReconnect,
-  describeSetup,
+  describeRoute,
+  describeWelcome,
   platformKind,
   richParts,
   systemWords,
 } from '../../src/options/setup-model.js';
-
-const DOWNLOADS = downloadsPlace('Spool');
-
-/**
- * @param {Partial<Parameters<typeof describeSetup>[0]>} over
- */
-const setup = (over = {}) =>
-  describeSetup({ phase: 'pick', platform: 'windows', downloads: DOWNLOADS, ...over });
 
 describe('platformKind and systemWords', () => {
   it('knows Windows, Mac and Linux from the platform string of the browser', () => {
@@ -44,160 +32,54 @@ describe('platformKind and systemWords', () => {
     assert.equal(platformKind(undefined), 'linux');
   });
 
-  it('names the button of the folder window, the paste key and the key for text only', () => {
-    assert.deepEqual(systemWords('windows'), {
-      selectFolder: 'Select Folder',
-      paste: 'Ctrl+V',
-      plainPaste: 'Ctrl+Shift+V',
-    });
-    assert.deepEqual(systemWords('mac'), { selectFolder: 'Open', paste: '⌘V', plainPaste: '⌘⇧V' });
-    assert.deepEqual(systemWords('linux'), {
-      selectFolder: 'Open',
-      paste: 'Ctrl+V',
-      plainPaste: 'Ctrl+Shift+V',
-    });
+  it('names the paste key and the key for text only', () => {
+    assert.deepEqual(systemWords('windows'), { paste: 'Ctrl+V', plainPaste: 'Ctrl+Shift+V' });
+    assert.deepEqual(systemWords('mac'), { paste: '⌘V', plainPaste: '⌘⇧V' });
+    assert.deepEqual(systemWords('linux'), { paste: 'Ctrl+V', plainPaste: 'Ctrl+Shift+V' });
   });
 });
 
-describe('describeSetup: the welcome page', () => {
-  it('first run: one click, three choices in the order of the design', () => {
-    const view = setup({ intro: 'welcome' });
-    assert.equal(view.heading, 'One click and Spool is ready.');
+describe('describeWelcome', () => {
+  const view = describeWelcome({ platform: 'windows', startKey: 'Alt+Shift+S', insertKey: 'Alt+Shift+V' });
+
+  it('the welcome page teaches the two keys and does not ask for a folder', () => {
+    assert.equal(view.heading, 'Welcome to Spool');
+    assert.deepEqual(view.steps, [
+      'Press **Alt+Shift+S** and choose the area. Spool scrolls it for you.',
+      'Press **Finish**. Screenshot 1 is on your clipboard.',
+      'Paste it in your chat.',
+    ]);
     assert.equal(
-      view.lead,
-      'Select. Scroll. Paste. Pick where your screenshots go, and your browser will remember it.',
+      view.rest,
+      'For the rest, press **Alt+Shift+V** there and paste once per screenshot.',
     );
-    assert.deepEqual(
-      view.actions.map((a) => [a.id, a.label, a.tone, a.disabled]),
-      [
-        ['pictures', 'Save to Pictures › Screenshots', 'primary', false],
-        ['other', 'Choose another folder', 'secondary', false],
-        ['downloads', 'Keep using Downloads', 'quiet', false],
-      ],
-    );
-    assert.equal(view.message, null);
-    assert.equal(view.callout, null);
+    // One quiet line about files, and it leads to Settings: the page has no folder button.
+    assert.deepEqual(view.files, {
+      text: 'Want files as well?',
+      link: 'Choose a folder in Settings.',
+      hash: 'save',
+    });
+    const all = [view.heading, ...view.steps, view.rest, view.note].join(' ');
+    assert.doesNotMatch(all, /folder|Downloads|Pictures|saved|Reconnect|You're set/i);
+    assert.doesNotMatch(all, /\b(tile|tray|shelf|insert)s?\b/i);
   });
 
-  it('"Set up" from the toast has its own heading and says where it saves until then', () => {
-    const view = setup({ intro: 'setup' });
-    assert.equal(view.heading, 'Where should screenshots go?');
-    assert.ok(view.lead.includes(DOWNLOADS));
-    assert.equal(view.actions[0]?.label, 'Save to Pictures › Screenshots');
-  });
-
-  it('says what the folder window and the browser will ask, with the key of the system', () => {
-    for (const [platform, button] of /** @type {const} */ ([
-      ['windows', 'Select Folder'],
-      ['mac', 'Open'],
-      ['linux', 'Open'],
-    ])) {
-      const view = setup({ platform });
-      assert.equal(
-        view.next[0],
-        `A folder window opens in Pictures. Press **${button}**, then **Edit files**. ` +
-          "Spool creates a Screenshots folder if you don't have one.",
-        platform,
-      );
-      assert.equal(
-        view.next[1],
-        'Your browser will say Spool can edit Pictures. Spool only ever writes inside Screenshots.',
-      );
-    }
-  });
-
-  it('while the folder window is open: nothing to click, and the words for this system', () => {
-    const view = setup({ phase: 'waiting', kind: 'pictures', platform: 'windows' });
-    assert.equal(view.heading, 'Choose Pictures in the window.');
-    assert.equal(view.lead, 'Press **Select Folder**, then **Edit files** when your browser asks.');
-    assert.ok(view.actions.length > 0 && view.actions.every((a) => a.disabled));
-    assert.equal(setup({ phase: 'waiting', kind: 'other' }).heading, 'Choose a folder in the window.');
+  it('the paste key note names the key of the system and the one that drops the image', () => {
     assert.equal(
-      setup({ phase: 'waiting', platform: 'mac' }).lead,
-      'Press **Open**, then **Edit files** when your browser asks.',
+      view.note,
+      'Paste with Ctrl+V. Ctrl+Shift+V pastes text only, so the image would vanish.',
     );
-  });
-
-  it('connected: names the place, the key to start, and the tip about "Allow on every visit"', () => {
-    const view = setup({ phase: 'connected', label: 'Pictures › Screenshots', startKey: 'Alt+Shift+S' });
-    assert.equal(view.heading, "You're set.");
     assert.equal(
-      view.lead,
-      'Screenshots now save to **Pictures › Screenshots**. ' +
-        'Go to any long page and press **Alt+Shift+S**.',
+      describeWelcome({ platform: 'mac' }).note,
+      'Paste with ⌘V. ⌘⇧V pastes text only, so the image would vanish.',
     );
-    assert.deepEqual(view.callout, {
-      title: 'One more click, once',
-      text:
-        'Your browser may forget this folder when you close this tab or restart. ' +
-        'If a capture lands in Downloads, click Reconnect and choose **Allow on every visit**. ' +
-        "It won't ask again.",
-    });
-    assert.deepEqual(
-      view.actions.map((a) => [a.id, a.label]),
-      [['change', 'Change folder']],
-    );
-  });
-
-  it('connected without a key for the command: says to click the toolbar button', () => {
-    const view = setup({ phase: 'connected', label: 'Pictures › Screenshots', startKey: '' });
-    assert.ok(view.lead.endsWith('click the Spool button in the toolbar.'));
-  });
-
-  it('downloads: says where, how to change it, and offers a folder again', () => {
-    const view = setup({ phase: 'downloads', startKey: 'Alt+Shift+S' });
-    assert.equal(view.heading, 'Downloads it is.');
-    assert.equal(
-      view.lead,
-      'Screenshots save to **Downloads › Spool**. Change this any time in Settings. ' +
-        'Press **Alt+Shift+S** on any long page to start.',
-    );
-    assert.deepEqual(
-      view.actions.map((a) => [a.id, a.label, a.tone]),
-      [['again', 'Choose a folder instead', 'secondary']],
-    );
-  });
-
-  it('a browser that cannot pick folders: Downloads, and no buttons', () => {
-    const view = setup({ phase: 'no-picker' });
-    assert.equal(view.heading, "This browser can't pick folders.");
-    assert.equal(view.lead, 'Screenshots save to Downloads › Spool instead. Everything else works.');
-    assert.deepEqual(view.actions, []);
-  });
-
-  it('what the last try gave: cancelled, blocked, failed', () => {
-    assert.deepEqual(setup({ problem: 'cancelled' }).message, {
-      level: 'info',
-      title: '',
-      text: 'No folder was chosen. Nothing changed.',
-    });
-    assert.deepEqual(setup({ problem: 'blocked' }).message, {
-      level: 'error',
-      title: 'Your browser blocks that folder.',
-      text: 'Browsers refuse system folders, Desktop and Downloads themselves. Pictures works.',
-    });
-    assert.deepEqual(setup({ problem: 'failed' }).message, {
-      level: 'error',
-      title: '',
-      text: 'Spool could not use that folder. Try again.',
-    });
-    assert.equal(setup({ problem: null }).message, null);
-    // A failed try keeps the three choices, so the user can try again.
-    assert.equal(setup({ problem: 'blocked' }).actions.length, 3);
   });
 
   it('every sentence is short and no text holds markup', () => {
-    for (const phase of /** @type {const} */ (['pick', 'waiting', 'connected', 'downloads', 'no-picker'])) {
-      for (const platform of /** @type {const} */ (['windows', 'mac', 'linux'])) {
-        const view = setup({ phase, platform, label: 'Pictures › Screenshots', problem: 'blocked' });
-        const texts = [
-          view.heading,
-          view.lead,
-          ...view.next,
-          ...(view.callout ? [view.callout.title, view.callout.text] : []),
-          ...(view.message ? [view.message.title, view.message.text] : []),
-          ...view.actions.map((a) => a.label),
-        ];
+    for (const platform of /** @type {const} */ (['windows', 'mac', 'linux'])) {
+      for (const keys of [{}, { startKey: '', insertKey: '' }]) {
+        const v = describeWelcome({ platform, ...keys });
+        const texts = [v.heading, ...v.steps, v.rest, v.note, v.files.text, v.files.link];
         for (const text of texts) {
           assert.doesNotMatch(text, /[<>&]/, text);
           for (const sentence of text.replace(/\*\*/g, '').split(/(?<=[.?!])\s+/)) {
@@ -209,140 +91,21 @@ describe('describeSetup: the welcome page', () => {
   });
 });
 
-describe('describeLayout, describeMoves and describeKeeping', () => {
-  it('shows the layout on disk with the real names', () => {
-    const layout = describeLayout({
-      place: 'Pictures › Screenshots',
-      base: 'Spool 2026-11-06 14.03.05',
-      tilesFolder: 'Spool for AI',
-      tileName: (i) => `screenshot-0${i + 1}-of-03.png`,
-    });
-    assert.equal(layout.place, 'Pictures › Screenshots');
-    assert.deepEqual(
-      layout.lines.map((l) => [l.depth, l.text]),
-      [
-        [1, 'Spool 2026-11-06 14.03.05.png'],
-        [1, 'Spool for AI'],
-        [2, 'Spool 2026-11-06 14.03.05'],
-        [3, 'screenshot-01-of-03.png'],
-        [3, 'screenshot-02-of-03.png'],
-        [3, 'screenshot-03-of-03.png'],
-      ],
-    );
-    assert.deepEqual(layout.notes, {
-      full: 'The full image. Also on your clipboard.',
-      ai: 'Sized so your AI reads every line.',
-    });
+describe('describeRoute: what each address of the options page shows', () => {
+  it('#welcome is the welcome page', () => {
+    assert.deepEqual(describeRoute('#welcome'), { view: 'welcome', target: null });
   });
 
-  it('lists the three moves with the keys, and warns about the key that pastes text only', () => {
-    const windows = describeMoves({ platform: 'windows', startKey: 'Alt+Shift+S', insertKey: 'Alt+Shift+V' });
-    assert.deepEqual(windows.rows, [
-      { label: 'Spool a page', keys: 'Alt+Shift+S' },
-      { label: 'Paste the full image', keys: 'Ctrl+V' },
-      { label: 'Insert all AI screenshots', keys: 'Alt+Shift+V' },
-    ]);
-    assert.equal(
-      windows.warning,
-      'Use Ctrl+V, not Ctrl+Shift+V: that one pastes text only, so images vanish.',
-    );
-    assert.equal(
-      describeMoves({ platform: 'mac' }).warning,
-      'Use ⌘V, not ⌘⇧V: that one pastes text only, so images vanish.',
-    );
-  });
-
-  it('uses the keys of the manifest when it is not told, and says "Not set" for no key', () => {
-    const rows = describeMoves({ platform: 'linux' }).rows;
-    assert.equal(rows[0]?.keys, DEFAULT_KEYS.start);
-    assert.equal(rows[2]?.keys, DEFAULT_KEYS.insert);
-    const none = describeMoves({ platform: 'linux', startKey: '', insertKey: '' }).rows;
-    assert.equal(none[0]?.keys, 'Not set');
-    assert.equal(none[2]?.keys, 'Not set');
-  });
-
-  it('the notice says that captures stay on disk and may stay in the clipboard history', () => {
-    const keeping = describeKeeping();
-    assert.match(keeping.text, /saved as files/);
-    assert.match(keeping.text, /copied to your clipboard/);
-    assert.match(keeping.text, /stay until you delete them/);
-    assert.match(keeping.text, /clipboard history/);
-    assert.equal(keeping.link, 'Change this in Settings');
-  });
-});
-
-describe('describeReconnect', () => {
-  const base = { label: 'Pictures › Screenshots', downloads: DOWNLOADS };
-
-  it('default: one button with the name of the folder, and the tip', () => {
-    const view = describeReconnect({ ...base, phase: 'idle' });
-    assert.equal(view.heading, 'Your browser forgot this folder.');
-    assert.equal(
-      view.lead,
-      'It can do this after the last Spool tab closes, or after a restart. ' +
-        'One click brings it back.',
-    );
-    assert.equal(view.tip, 'Choose **Allow on every visit** when asked.');
-    assert.deepEqual(
-      view.actions.map((a) => [a.id, a.label, a.tone, a.disabled]),
-      [['reconnect', 'Reconnect Pictures › Screenshots', 'primary', false]],
-    );
-  });
-
-  it('while the prompt is open the button waits', () => {
-    const view = describeReconnect({ ...base, phase: 'waiting' });
-    assert.equal(view.actions[0]?.disabled, true);
-  });
-
-  it('success says where new screenshots go', () => {
-    const view = describeReconnect({ ...base, phase: 'done' });
-    assert.equal(view.heading, 'Reconnected.');
-    assert.equal(view.lead, 'New screenshots save to Pictures › Screenshots.');
-    assert.deepEqual(view.actions, []);
-  });
-
-  it('repeated: says that the browser keeps forgetting, and offers Downloads', () => {
-    for (const reconnects of [2, 3, 10]) {
-      const view = describeReconnect({ ...base, phase: 'idle', reconnects });
-      assert.equal(view.heading, 'Your browser keeps forgetting.');
-      assert.equal(
-        view.lead,
-        'Pick **Allow on every visit** next time. If that option never shows, ' +
-          'keep one Spool tab open, or use Downloads.',
-      );
-      assert.deepEqual(
-        view.actions.map((a) => [a.id, a.label, a.tone]),
-        [
-          ['reconnect', 'Reconnect Pictures › Screenshots', 'primary'],
-          ['downloads', 'Use Downloads', 'secondary'],
-        ],
-      );
+  it('#reconnect, #setup and #save land on the folder block of the settings', () => {
+    for (const hash of ['#reconnect', '#setup', '#save']) {
+      assert.deepEqual(describeRoute(hash), { view: 'settings', target: 'folder' }, hash);
     }
-    assert.equal(describeReconnect({ ...base, phase: 'idle', reconnects: 1 }).heading, 'Your browser forgot this folder.');
   });
 
-  it('the folder is gone: pick it again in Pictures', () => {
-    const view = describeReconnect({ ...base, phase: 'missing' });
-    assert.equal(view.heading, 'That folder is gone.');
-    assert.equal(view.lead, 'It may have moved or been deleted. Pick it again.');
-    assert.deepEqual(
-      view.actions.map((a) => [a.id, a.label]),
-      [['pictures', 'Save to Pictures › Screenshots']],
-    );
-  });
-
-  it('declined: says that nothing changed and where Spool saves until then', () => {
-    const view = describeReconnect({ ...base, phase: 'declined' });
-    assert.equal(
-      view.lead,
-      'Not reconnected yet. Spool saves to Downloads › Spool until you allow it.',
-    );
-    assert.equal(view.actions[0]?.id, 'reconnect', 'the user can try again');
-  });
-
-  it('a folder with no name has a plain place', () => {
-    const view = describeReconnect({ ...base, label: '', phase: 'idle' });
-    assert.equal(view.actions[0]?.label, 'Reconnect the folder you chose');
+  it('no address, and an address that nobody knows, show the settings', () => {
+    for (const hash of ['', '#', '#nothing', '#welcome2']) {
+      assert.deepEqual(describeRoute(hash), { view: 'settings', target: null }, hash);
+    }
   });
 });
 
@@ -391,24 +154,34 @@ describe('options.html has every element that the scripts need', () => {
     });
   }
 
-  it('the welcome page and the reconnect card start hidden, and the headings can take focus', () => {
+  it('the welcome page starts hidden, and its heading can take focus', () => {
     assert.match(HTML, /<div id="welcome" class="welcome" hidden>/);
-    assert.match(HTML, /<section\s+id="reconnect"[^>]*\bhidden\b/);
     assert.match(HTML, /id="welcome-heading"[^>]*tabindex="-1"/);
-    assert.match(HTML, /id="reconnect-heading"[^>]*tabindex="-1"/);
   });
 
-  it('the changing text is a live region', () => {
-    assert.match(HTML, /id="welcome-live"[^>]*aria-live="polite"/);
-    assert.match(HTML, /id="reconnect"[^>]*aria-live="polite"/);
+  it('the welcome page has no folder button, and the reconnect card is gone', () => {
+    const welcome = /<div id="welcome"[\s\S]*?<\/div>\s*<div id="settings-view"/.exec(HTML)?.[0] ?? '';
+    assert.ok(welcome.length > 0);
+    // The one button is the link to Settings.
+    assert.deepEqual([...welcome.matchAll(/<button\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]), [
+      'welcome-files-link',
+    ]);
+    assert.doesNotMatch(HTML, /id="reconnect|welcome-actions|welcome-callout|keeping-/);
+    const source = read('src/options/setup-ui.js');
+    assert.doesNotMatch(source, /showDirectoryPicker|requestPermission|first-save/);
+  });
+
+  it('the settings have the groups of the owner, and the shortcut rows are named for pasting', () => {
+    const model = read('src/options/form-model.js');
+    for (const title of ['Capture', 'Screenshots', 'Saving']) {
+      assert.match(model, new RegExp(`title: '${title}'`), title);
+    }
+    assert.ok(!/Save location|Output/.test(model.replace(/@property[^\n]*/g, '')), 'old group titles');
   });
 });
 
 describe('styles: 44 px targets, focus, motion', () => {
-  it('the large button is 44 px high, and the welcome page uses it for every choice', () => {
-    assert.match(BASE_CSS, /\.sp-btn-lg\s*\{[^}]*height:\s*44px/);
-    const source = read('src/options/setup-ui.js');
-    assert.match(source, /sp-btn sp-btn-lg/);
+  it('the link of the welcome page is 44 px high', () => {
     assert.match(CSS, /\.welcome \.sp-btn-link\s*\{[^}]*min-height:\s*44px/);
   });
 
@@ -457,7 +230,7 @@ describe('styles: text colors pass the contrast rule (4.5 to 1) in both color sc
     return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
   }
 
-  // Text color on the ground that the welcome page and the reconnect card put it on.
+  // Text color on the ground that the welcome page and the folder block put it on.
   const pairs = [
     ['text', 'bg'],
     ['text', 'surface'],

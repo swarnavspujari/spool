@@ -9,12 +9,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { defaultShortcut, platformKind as libPlatformKind } from '../../src/lib/keys.js';
 import { FIELDS, shortcutParts } from '../../src/options/form-model.js';
-import {
-  describeMoves,
-  describeSetup,
-  platformKind,
-  systemWords,
-} from '../../src/options/setup-model.js';
+import { describeWelcome, platformKind, systemWords } from '../../src/options/setup-model.js';
 import { shortcutParts as libShortcutParts } from '../../src/lib/keys.js';
 
 describe('one implementation of the key code', () => {
@@ -24,67 +19,51 @@ describe('one implementation of the key code', () => {
   });
 
   it('systemWords gives the Paste key and the plain-paste key of each system', () => {
-    assert.deepEqual(systemWords('windows'), {
-      selectFolder: 'Select Folder',
-      paste: 'Ctrl+V',
-      plainPaste: 'Ctrl+Shift+V',
-    });
-    assert.deepEqual(systemWords('linux'), {
-      selectFolder: 'Open',
-      paste: 'Ctrl+V',
-      plainPaste: 'Ctrl+Shift+V',
-    });
-    assert.deepEqual(systemWords('mac'), { selectFolder: 'Open', paste: '⌘V', plainPaste: '⌘⇧V' });
+    assert.deepEqual(systemWords('windows'), { paste: 'Ctrl+V', plainPaste: 'Ctrl+Shift+V' });
+    assert.deepEqual(systemWords('linux'), { paste: 'Ctrl+V', plainPaste: 'Ctrl+Shift+V' });
+    assert.deepEqual(systemWords('mac'), { paste: '⌘V', plainPaste: '⌘⇧V' });
   });
 });
 
 describe('the keys that the welcome page names', () => {
   it('a Mac with no answer from the browser gets the keys of the manifest for a Mac', () => {
-    const moves = describeMoves({ platform: 'mac' });
-    assert.deepEqual(
-      moves.rows.map((r) => r.keys),
-      [defaultShortcut('mac', 'start'), '⌘V', defaultShortcut('mac', 'insert')],
+    const view = describeWelcome({ platform: 'mac' });
+    assert.ok(view.steps[0]?.startsWith(`Press **${defaultShortcut('mac', 'start')}** `));
+    assert.ok(view.steps[0]?.startsWith('Press **⌃⇧S** '));
+    assert.equal(
+      view.rest,
+      `For the rest, press **${defaultShortcut('mac', 'insert')}** there and paste once per screenshot.`,
     );
-    assert.deepEqual(
-      moves.rows.map((r) => r.keys),
-      ['⌃⇧S', '⌘V', '⌃⇧V'],
-    );
-    assert.equal(moves.warning, 'Use ⌘V, not ⌘⇧V: that one pastes text only, so images vanish.');
+    assert.ok(view.rest.includes('**⌃⇧V**'));
+    assert.equal(view.note, 'Paste with ⌘V. ⌘⇧V pastes text only, so the image would vanish.');
   });
 
   it('Windows and Linux keep Alt+Shift', () => {
     for (const platform of /** @type {const} */ (['windows', 'linux'])) {
-      assert.deepEqual(
-        describeMoves({ platform }).rows.map((r) => r.keys),
-        ['Alt+Shift+S', 'Ctrl+V', 'Alt+Shift+V'],
-        platform,
-      );
+      const view = describeWelcome({ platform });
+      assert.ok(view.steps[0]?.includes('**Alt+Shift+S**'), platform);
+      assert.ok(view.rest.includes('**Alt+Shift+V**'), platform);
+      assert.ok(view.note.startsWith('Paste with Ctrl+V. Ctrl+Shift+V pastes text only'), platform);
     }
   });
 
   it('a key that the browser gives is shown as it is (the page writes it for the system first)', () => {
-    const moves = describeMoves({ platform: 'mac', startKey: '⌥⇧S', insertKey: '' });
-    assert.deepEqual(
-      moves.rows.map((r) => r.keys),
-      ['⌥⇧S', '⌘V', 'Not set'],
-    );
+    const view = describeWelcome({ platform: 'mac', startKey: '⌥⇧S', insertKey: '⌥⇧P' });
+    assert.ok(view.steps[0]?.includes('**⌥⇧S**'));
+    assert.ok(view.rest.includes('**⌥⇧P**'));
   });
 
-  it('the lead of the connected page says which key starts a capture, per system', () => {
-    const mac = describeSetup({
-      phase: 'connected',
-      platform: 'mac',
-      label: 'Pictures › Screenshots',
-      downloads: 'Downloads › Spool',
-    });
-    assert.ok(mac.lead.includes('press **⌃⇧S**'));
-    const pc = describeSetup({
-      phase: 'connected',
-      platform: 'windows',
-      label: 'Pictures › Screenshots',
-      downloads: 'Downloads › Spool',
-    });
-    assert.ok(pc.lead.includes('press **Alt+Shift+S**'));
+  it('a command with no key says what to do instead of naming a key', () => {
+    const view = describeWelcome({ platform: 'windows', startKey: '', insertKey: '' });
+    assert.equal(
+      view.steps[0],
+      'Click the Spool button in the toolbar and choose the area. Spool scrolls it for you.',
+    );
+    assert.equal(
+      view.rest,
+      'For the rest, set a key for Paste last capture in Settings. ' +
+        'Press it in your chat and paste once per screenshot.',
+    );
   });
 });
 
@@ -97,13 +76,13 @@ describe('copy that is not about one system', () => {
     }
   });
 
-  it('the clipboard setting names the systems that keep a history of what you copy', () => {
+  it('the clipboard setting says when it copies, and names no system', () => {
     const field = FIELDS.find((f) => f.key === 'copyOnDone');
     assert.ok(field);
+    assert.equal(field.label, 'Copy screenshot 1 when you finish');
     assert.equal(
       field.help,
-      'Some systems keep a history of what you copy (Windows, and a Mac with Universal Clipboard). ' +
-        'Turn this off to copy only when you ask.',
+      'It is ready to paste at once. Turn this off to copy only when you click a number.',
     );
   });
 

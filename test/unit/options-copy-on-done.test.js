@@ -37,12 +37,12 @@ describe('the setting copyOnDone', () => {
     assert.equal(/** @type {any} */ (data['settings']).copyOnDone, false);
   });
 
-  it('has a field in the Output group of the options page, with the words of the setting', () => {
+  it('has a field in the Screenshots group of the options page, with the words of the setting', () => {
     const field = FIELDS.find((f) => f.key === 'copyOnDone');
     assert.ok(field);
     assert.equal(field.type, 'boolean');
-    assert.equal(field.group, 'output');
-    assert.equal(field.label, 'Copy the full image when you finish');
+    assert.equal(field.group, 'screenshots');
+    assert.equal(field.label, 'Copy screenshot 1 when you finish');
     assert.equal(field.defaultValue, true);
     assert.ok(GROUPS.some((g) => g.id === field.group));
     assert.ok(field.help.length > 0);

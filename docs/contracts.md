@@ -1183,83 +1183,95 @@ Owner: `src/result/*`, `src/options/*`, `src/ui/*`. Both pages link `../ui/token
   ends. It is never made in the repository folder (see `e2e/build-extension.mjs`).
 
 ### 6.3 Options page
-- Layout: app bar; "Settings"; groups **Capture**, **Output**,
-  **Save location** (the form), then **Shortcut**: one row for each command, "Start Spool"
-  (`start-capture`) and "Insert last capture" (`insert-capture`). The key belongs to the browser:
-  each row shows the keycaps that `chrome.commands.getAll()` gives, or "Not set" when the command
-  has no key, and a **Change** button (`aria-label` "Change shortcut", described by the row label)
-  that opens the shortcuts page of the browser. Each setting is a row: label, one help line, the
-  control on the right.
+Owner: options (`src/options/*`, `src/ui/folder-store.js`, `src/lib/labels.js`, `src/lib/keys.js`).
+Spool is copy-first: the page presents saving as optional, and it never claims a state that the
+browser has not confirmed.
+- Layout: app bar; "Settings"; groups **Capture**, **Screenshots**, **Saving** (the form), then
+  **Shortcut**: one row for each command, "Start Spool" (`start-capture`) and "Paste last capture"
+  (`insert-capture`; the id of the command is a constant, the words of the interface never say
+  "insert"). The key belongs to the browser: each row shows the keycaps that
+  `chrome.commands.getAll()` gives, or "Not set" when the command has no key, and a **Change** button
+  (`aria-label` "Change shortcut", described by the row label) that opens the shortcuts page of the
+  browser. Each setting is a row: label, one help line, the control on the right.
   - Capture: overlap between steps, wait after each scroll, maximum length (each a list of
     presets, `NumberField.presets`: a saved value that is not a preset stays in the list as its own
-    entry, so the form never changes it by accident), hide sticky and fixed bars (a switch).
-  - Output: AI tile size (two cards, one for each tier, with the long edge of the tier), save AI
-    tiles, save full image, "Copy the full image when you press Done" (`copyOnDone`, on by default)
-    (switches).
-  - Save location: the chosen folder (below), and the name of the folder in Downloads.
+    entry, so the form never changes it by accident; help of the length: "Auto stops here. Counted in
+    page pixels."), "Hide bars and buttons that float over the page" (`hideOverlays`, a switch), "Start
+    scrolling by itself" (`autoStart`).
+  - Screenshots: AI screenshot size (`tileTier`, two cards with the long edge of the tier), AI
+    screenshot detail (`tileDetail`: Compact, Full detail), "Copy screenshot 1 when you finish"
+    (`copyOnDone`, on; help "It is ready to paste at once. Turn this off to copy only when you click a
+    number."), "Copy the next screenshot after each paste" (`pasteAdvance`) and "Copy the next screenshot
+    when you come back" (`copyOnFocus`).
+  - Saving: first the folder block (below), then "Save every capture" (`autoSave`, off; help "Off:
+    nothing is written to disk until you press Save."), "A save includes the AI screenshots"
+    (`saveTiles`), "A save includes the full image" (`saveFull`) and the name of the folder in Downloads
+    (`folderName`).
+  - **Every key of `Settings` has a control** (`FIELDS` has one entry for each key; a test compares
+    them). `options.js` saves `formToSettings(readForm())`, so a key that the form left out would go back to
+    its default on every save and undo, for one, the copy-on-focus switch of the capture page.
+  - The two "A save includes" boxes are never both off: unticking the last one that is on ticks the other
+    (`keepOneSaveChoice`; `normalizeSettings` enforces the same on stored values). There is no warning
+    about "nothing to save".
 - A bar at the bottom (sticky) holds the status line, **Discard** (back to the saved values, active
   when the form changed) and **Save**. Values still go through `normalizeSettings`, and the status
   line tells what the browser changed: "Spool changed N value(s) to fit the limits. <name>: <typed>
   became <saved>." for a value that the browser moved, and a plain sentence for an empty value ("The
   folder name was empty, so Spool used "Spool"."). **Reset to defaults** is a text button in the
   footer.
-- Save folder (section 7.5): the chosen folder is not a setting in `chrome.storage`. Its handle and the
-  names of the folders below it are in IndexedDB (`folder-store.js`). The row has a title, one help line,
-  and the buttons that fit its state (`describeSaveFolder` in `form-model.js`; the actions are in
-  `save-actions.js`):
-  - No folder: title "Downloads › Spool", "Default until you pick.", **Save to Pictures › Screenshots**
-    (main button) and **Choose another folder**.
-  - Connected (permission `granted` and the folder exists): the place ("Pictures › Screenshots"),
-    "Connected.", **Change folder** and **Use Downloads instead**, and the line "Your browser may forget this
-    folder when you close this tab or restart. When you reconnect, choose “Allow on every visit” to stop that."
-  - Needs permission (`prompt`): the place, "Needs one click. Saving to Downloads › Spool until then.",
-    **Reconnect** (main button), **Change folder**, **Use Downloads instead**, and the same line.
-  - Folder not found (`denied`, or `granted` while the folder is gone: `folderExists`): "Folder not found",
-    "Saving to Downloads › Spool until you pick again.", **Pick again** (main button) and **Use Downloads
-    instead**.
-  **Save to Pictures › Screenshots** calls `showDirectoryPicker({ id: 'spool-pictures', mode: 'readwrite',
-  startIn: 'pictures' })` directly in the click, makes `Screenshots` in the picked folder, and stores the
-  picked handle with the sub path `['Screenshots']` (a pick that is already named Screenshots gets `[]`).
-  **Choose another folder**, **Change folder** and **Pick again** (after a folder that was picked as it is)
-  call `showDirectoryPicker({ id: 'spool-shots', mode: 'readwrite', startIn: 'pictures' })` and store the
-  handle with `[]`. **Reconnect** calls `requestFolderPermission` directly in the click, and then makes the
-  sub folder again (which shows that the picked folder still exists). **Use Downloads instead** clears the
-  folder and ends the question of the toast (`saveFolderAsks` is set to its limit). A browser that has no
-  `showDirectoryPicker` shows none of the picker buttons. The page reads the folder again when it gets the
-  focus.
-- Addresses (the hash of `options.html`):
+- **Folder block** (first row of the Saving group; section 7.5). The chosen folder is not a setting in
+  `chrome.storage`: its handle and the names of the folders below it are in IndexedDB. The row is one line
+  of text, an optional note, and the buttons that fit the state (`describeSaveFolder` in `form-model.js`;
+  the actions are in `save-actions.js`). The state comes from `getSaveTarget`, `folderPermission` and
+  `folderExists` (`folderState` in `folder-store.js`; `folderExists` is asked only when Chrome says
+  `granted`):
+  - **none**: "Save writes to Downloads › Spool." and **Choose a folder**.
+  - **granted**: "Pictures › Screenshots · ready", **Change folder**, **Use Downloads instead**.
+  - **prompt** (Chrome does not allow it now): "Pictures › Screenshots · Chrome asks again after you
+    close Spool's tabs or restart the browser.", the note "If Chrome offers 'Allow on every visit',
+    choose it. Then saving never asks again.", **Allow now** (main button), **Change folder**, **Use
+    Downloads instead**. The text does not say that Spool saves to Downloads: a chosen folder never falls
+    back to Downloads (section 8.3).
+  - **denied** (`queryPermission` says `denied`, or throws): "Pictures › Screenshots · Chrome is blocking
+    this folder. Choose it again." with **Choose a folder** and **Use Downloads instead**. Never "Folder
+    not found".
+  - **missing** (`granted` and `folderExists` is false): "Pictures › Screenshots · This folder is
+    missing. Choose another." with the same two buttons.
+  The status line says what a click gave: after **Choose a folder** "Saves go to Pictures › Screenshots.
+  Chrome may ask once more when you save." (never "You're set"); after **Allow now** "Chrome allows saving
+  to <place> for now.", "Not allowed. Spool will not save to <place> until you allow it." (the user closed
+  the prompt), "Chrome is blocking this folder. Choose it again.", "This folder is missing. Choose
+  another.", and, when the permission call threw `SecurityError` or `NotAllowedError` (no user
+  activation, so no prompt was shown), "Chrome didn't show the prompt. Click again." (`requestFolderAccess`
+  reports `prompted: false`).
+  **Choose a folder** calls `showDirectoryPicker({ id: 'spool-pictures', mode: 'readwrite', startIn:
+  'pictures' })` directly in the click, makes `Screenshots` in the picked folder, and stores the picked handle
+  with the sub path `['Screenshots']` (a pick already named Screenshots gets `[]`). **Change folder** picks any
+  folder as it is (`id: 'spool-shots'`, sub path `[]`); **Choose a folder** after a folder that was picked as
+  it is (version 1.0.0) does the same. **Allow now** calls `requestFolderAccess` directly in the click, and
+  then makes the sub folder again (which shows that the picked folder still exists). **Use Downloads
+  instead** clears the folder. A browser that has no `showDirectoryPicker` shows no picker button. The page
+  reads the folder again when it gets the focus. The design does not rest on a lasting grant: Chrome
+  ends the permission when the last Spool tab closes unless the user chooses "Allow on every visit", and
+  whether Chrome offers that choice to an extension is not confirmed (docs/browser-behavior.md).
+- Addresses (the hash of `options.html`, `describeRoute` in `setup-model.js`):
   - `#welcome`: the welcome page replaces the settings. The service worker opens it once, when the
-    extension is installed (7.10).
-  - `#setup`: the same page with the heading "Where should screenshots go?". The toast opens it (**Set up**
-    and **Change**).
-  - `#reconnect`: the settings, with the reconnect card above them. The toast opens it (**Reconnect**).
-  - `#save`: scrolls to the Save location group and shows it with a ring for 1.6 s.
-- Welcome page (`setup-ui.js`, the words in `setup-model.js`). Two columns (one when the window is narrow). Main column:
-  the heading and the lead for the phase, the three choices (**Save to Pictures › Screenshots**, **Choose
-  another folder**, **Keep using Downloads**; each button is 44 px high), "What happens next" (the folder
-  window, with the button of the system: "Select Folder" on Windows, "Open" on Mac and Linux, then "Edit
-  files"; Spool only writes inside Screenshots), and the notice "What Spool keeps" (each capture is
-  saved as files and copied to the clipboard; the files stay until deleted, clipboard history may keep the
-  image; the link **Change this in Settings** opens the settings). Side column: "Every capture gives you"
-  (the layout of 7.3 with real names) and "Your three moves" (the keys of `chrome.commands.getAll()`, the
-  paste key of the system, and "Use Ctrl+V, not Ctrl+Shift+V: that one pastes text only, so images vanish.").
-  Phases: `pick`; `waiting` (the buttons are disabled; "Choose Pictures in the window."); `connected`
-  ("You're set." with the callout "One more click, once": the browser may forget the folder when the tab
-  closes or on a restart, and if a capture lands in Downloads, **Reconnect** and "Allow on every visit"
-  fix it); `downloads` ("Downloads it is."); `no-picker`
-  ("This browser can't pick folders."). A try that gives nothing shows a line above the buttons: the picker
-  was closed ("No folder was chosen. Nothing changed."), the browser blocks the folder (`SecurityError`:
-  "Your browser blocks that folder."), or another error. The text lives in a polite live region, and the focus
-  moves to the first enabled button (or the heading) after each change. **Keep using Downloads** clears the
-  folder and sets `saveFolderAsks` to its limit.
-- Reconnect card (`describeReconnect`): "Your browser forgot this folder." ("It can do this after the last
-  Spool tab closes, or after a restart. One click brings it back.") with **Reconnect <place>** and the
-  tip "Choose Allow on every visit when asked."; after the third use it says "Your browser keeps forgetting."
-  and adds **Use Downloads** (the count is `saveReconnects` in `chrome.storage.local`; a new folder resets
-  it); "Reconnected." when access is back; "Not reconnected yet." when the user closes the prompt; "That
-  folder is gone." with **Save to Pictures › Screenshots** when the folder does not exist.
-- The permission prompt and the picker need the click: `requestFolderPermission` and the picker call start
-  in the first statement of the click handler, before any `await`.
+    extension is installed.
+  - `#save`, `#setup`, `#reconnect`: the settings, scrolled to the folder block, which shows a ring for
+    1.6 s; the focus moves to its main button (**Allow now**, **Choose a folder**, or **Change folder**).
+    Older toasts and the capture page open these addresses.
+  - Any other address: the settings.
+- Welcome page (`setup-ui.js`, the words in `describeWelcome`). It teaches the flow and the two keys, and
+  says nothing about folders. Heading "Welcome to Spool"; a numbered list: "1. Press Alt+Shift+S and choose
+  the area. Spool scrolls it for you." "2. Press Finish. Screenshot 1 is on your clipboard." "3. Paste it in
+  your chat."; then "For the rest, press Alt+Shift+V there and paste once per screenshot."; a quiet note about
+  the paste key ("Paste with Ctrl+V. Ctrl+Shift+V pastes text only, so the image would vanish."); and one quiet
+  line, "Want files as well? Choose a folder in Settings.", whose link opens `#save`. The keys are those of
+  `chrome.commands.getAll()`, written for the system (a Mac gets glyphs); a command with no key says to click the
+  toolbar button (start) or to set a key in Settings (paste). The page has no folder button, no "You're set",
+  no "What Spool keeps" card and no first-save counter (`save-actions.js` does not import `src/sw/first-save.js`).
+- The permission prompt and the picker need the click: `requestFolderAccess` and the picker call start in the
+  first statement of the click handler, before any `await`.
 
 ## 7. Post-capture flow (Done, clipboard, save, toast, shelf)
 
@@ -1438,9 +1450,9 @@ Other messages (the pages never send them): worker → offscreen: `offscreen/ses
 `offscreen/session-release` and `sw/release` do not exist any more: nothing sent them.
 
 ### 7.5 Folder store (`src/ui/folder-store.js`)
-ES module used by the options page and the offscreen document. The save target is a handle plus a
-`subPath`: the user picks Pictures, and Spool writes into `Pictures/Screenshots`. **The stored handle can be
-a parent of the folder that Spool writes in.** The browser grants write access to the picked folder and
+ES module used by the options page, the capture page and the offscreen document. The save target is a handle
+plus a `subPath`: the user picks Pictures, and Spool writes into `Pictures/Screenshots`. **The stored handle can
+be a parent of the folder that Spool writes in.** The browser grants write access to the picked folder and
 everything below it, so the grant covers all of Pictures, and Spool itself writes only below the sub path.
 - `getSaveTarget()` → `Promise<{ handle, subPath: string[] } | null>`. `subPath` has at most two names, each
   unchanged by `sanitizePathSegment` (`cleanSubPath`); anything else reads as `[]`. A handle stored without
@@ -1456,13 +1468,22 @@ everything below it, so the grant covers all of Pictures, and Spool itself write
 - `folderPermission(handle)` → `'granted' | 'prompt' | 'denied'` (never throws; a handle that cannot be
   queried is `'denied'`). `folderExists(handle)` reads the first entry of the folder: false only for
   `NotFoundError` (the browser keeps a permission by path, so a deleted folder can still read as
-  `granted`). `requestFolderPermission(handle)`: extension-page click only.
+  `granted`). `folderState(handle)` → `'granted' | 'prompt' | 'denied' | 'missing'`: the permission, and
+  `'missing'` when it is `granted` and the folder is gone (a folder without access is not looked at, so it is
+  never `missing`); never throws. These are the three states that a page may name; a refused folder is never
+  called missing.
+- `requestFolderPermission(handle)` → the state after the call. It may show the browser prompt, so call it only
+  in a click on an extension page; without a click the browser refuses, and the answer is the state as it is.
+  `requestFolderAccess(handle)` → `{ state, prompted, error }`: the same call, and it reports whether a prompt
+  was possible. `prompted: false` means that the call threw `SecurityError` or `NotAllowedError` (no user
+  activation, so nothing was shown and the user answered nothing); the page then says "Chrome didn't show the
+  prompt. Click again." `error` is the name of what the call threw, or `''`. Never throws.
 - Pickers (extension page, in a click, before any `await`): `PICKER_OPTIONS` = `{ id: 'spool-shots', mode:
-  'readwrite', startIn: 'pictures' }` for "Choose another folder"; `SETUP_PICKER_OPTIONS` = `{ id:
-  'spool-pictures', mode: 'readwrite', startIn: 'pictures' }` for "Save to Pictures › Screenshots" (its own
-  id: the remembered folder of an id replaces `startIn`). `chooseScreenshotsFolder(picker)` picks, makes
-  `Screenshots` (not for a pick named Screenshots) to show that the browser lets Spool write, and gives
-  `{ handle, subPath }`; `null` when the user closes the picker; `SecurityError` for a blocked folder.
+  'readwrite', startIn: 'pictures' }` for "Change folder"; `SETUP_PICKER_OPTIONS` = `{ id: 'spool-pictures',
+  mode: 'readwrite', startIn: 'pictures' }` for "Choose a folder" (its own id: the remembered folder of an
+  id replaces `startIn`). `chooseScreenshotsFolder(picker)` picks, makes `Screenshots` (not for a pick named
+  Screenshots) to show that the browser lets Spool write, and gives `{ handle, subPath }`; `null` when the user
+  closes the picker; `SecurityError` for a blocked folder.
 IndexedDB holds the directory handle and the folder names only, never image data. The offscreen document
 calls `getSaveTarget` and `folderPermission` only (and `ensureSubPath`, which asks for nothing); the first
 two never throw into the pipeline: it treats a failure as "no folder". `npm run policy` allows `indexedDB`

@@ -1,21 +1,20 @@
 // @ts-check
 /**
- * The setup of the save location (docs/contracts.md 7.5 and 6.3): "Save to Pictures ›
- * Screenshots" (`chooseScreenshotsFolder`), and the actions of the buttons (`save-actions.js`).
+ * The folder block of the settings (docs/contracts.md 7.5 and 6.3): "Choose a folder"
+ * (`chooseScreenshotsFolder`), and the actions of the buttons (`save-actions.js`).
  * The picker and the handles are fakes. What the real browser shows is in e2e/save-folder.spec.js
  * and in the manual checks.
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
+  allowFolder,
   chooseFolder,
   permissionOf,
-  readReconnects,
-  reconnectFolder,
   useDownloads,
-  writeReconnects,
 } from '../../src/options/save-actions.js';
 import { SETUP_PICKER_OPTIONS, chooseScreenshotsFolder } from '../../src/ui/folder-store.js';
 
@@ -193,95 +192,102 @@ describe('chooseFolder (the buttons)', () => {
   });
 });
 
-describe('reconnectFolder', () => {
+describe('allowFolder ("Allow now")', () => {
   const target = { handle: fakeDir('Pictures'), subPath: ['Screenshots'] };
+  /**
+   * @param {'granted' | 'prompt' | 'denied'} state
+   * @param {boolean} [prompted]
+   * @param {string} [error]
+   */
+  const access = (state, prompted = true, error = '') => async () => ({ state, prompted, error });
 
   it('asks in its first statement, and makes the sub folder when access is back', async () => {
     /** @type {string[]} */
     const log = [];
-    const pending = reconnectFolder(target, {
+    const pending = allowFolder(target, {
       request: async () => {
         log.push('request');
-        return 'granted';
+        return { state: 'granted', prompted: true, error: '' };
       },
       ensure: async () => void log.push('ensure'),
     });
     assert.deepEqual(log, ['request'], 'the request starts in the same task');
-    assert.equal(await pending, 'granted');
+    assert.deepEqual(await pending, { state: 'granted', prompted: true });
     assert.deepEqual(log, ['request', 'ensure']);
   });
 
   it('says "prompt" or "denied" when the user does not allow it, and makes nothing', async () => {
     for (const answer of /** @type {const} */ (['prompt', 'denied'])) {
       let ensured = false;
-      const outcome = await reconnectFolder(target, {
-        request: async () => answer,
+      const outcome = await allowFolder(target, {
+        request: access(answer),
         ensure: async () => void (ensured = true),
       });
-      assert.equal(outcome, answer);
+      assert.deepEqual(outcome, { state: answer, prompted: true });
       assert.equal(ensured, false);
     }
   });
 
+  it('a prompt that was not shown says so, so the page can say "Click again"', async () => {
+    let ensured = false;
+    const outcome = await allowFolder(target, {
+      request: access('prompt', false, 'SecurityError'),
+      ensure: async () => void (ensured = true),
+    });
+    assert.deepEqual(outcome, { state: 'prompt', prompted: false });
+    assert.equal(ensured, false);
+  });
+
+  it('with the real request: a call that throws SecurityError is "not prompted"', async () => {
+    const handle = {
+      ...fakeDir('Pictures'),
+      async requestPermission() {
+        throw new DOMException('Needs a click', 'SecurityError');
+      },
+      async queryPermission() {
+        return 'prompt';
+      },
+    };
+    const outcome = await allowFolder({ handle, subPath: [] });
+    assert.deepEqual(outcome, { state: 'prompt', prompted: false });
+  });
+
   it('says "missing" when the folder is gone and "failed" for another error', async () => {
-    const gone = await reconnectFolder(target, {
-      request: async () => 'granted',
+    const gone = await allowFolder(target, {
+      request: access('granted'),
       ensure: async () => {
         throw new DOMException('gone', 'NotFoundError');
       },
     });
-    assert.equal(gone, 'missing');
-    const other = await reconnectFolder(target, {
-      request: async () => 'granted',
+    assert.deepEqual(gone, { state: 'missing', prompted: true });
+    const asked = await allowFolder(target, { request: access('denied', true, 'NotFoundError') });
+    assert.equal(asked.state, 'missing');
+    const other = await allowFolder(target, {
+      request: access('granted'),
       ensure: async () => {
         throw new Error('boom');
       },
     });
-    assert.equal(other, 'failed');
+    assert.deepEqual(other, { state: 'failed', prompted: true });
   });
 });
 
-describe('useDownloads and the counters', () => {
-  it('forgets the folder and ends the question on the toast', async () => {
+describe('useDownloads', () => {
+  it('forgets the folder and does nothing else', async () => {
     /** @type {string[]} */
     const log = [];
-    await useDownloads({
-      clear: async () => void log.push('clear'),
-      silence: async () => void log.push('silence'),
-    });
-    assert.deepEqual(log, ['clear', 'silence']);
+    await useDownloads({ clear: async () => void log.push('clear') });
+    assert.deepEqual(log, ['clear']);
+  });
+
+  it('does not use the first-save question any more', () => {
+    const source = readFileSync(new URL('../../src/options/save-actions.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /first-save|silenceSaveQuestion|Reconnects/);
   });
 
   it('permissionOf: no folder means nothing to ask', async () => {
     assert.equal(await permissionOf(null, async () => 'granted'), 'prompt');
     const t = { handle: fakeDir('Pictures'), subPath: [] };
     assert.equal(await permissionOf(t, async () => 'denied'), 'denied');
-  });
-
-  it('reads and writes the number of reconnects, and never throws', async () => {
-    /** @type {Record<string, unknown>} */
-    const data = {};
-    const area = {
-      get: async (/** @type {string} */ key) => ({ [key]: data[key] }),
-      set: async (/** @type {Record<string, unknown>} */ items) => void Object.assign(data, items),
-    };
-    assert.equal(await readReconnects(/** @type {any} */ (area)), 0);
-    await writeReconnects(2, /** @type {any} */ (area));
-    assert.equal(await readReconnects(/** @type {any} */ (area)), 2);
-    await writeReconnects(-3, /** @type {any} */ (area));
-    assert.equal(await readReconnects(/** @type {any} */ (area)), 0);
-    data['saveReconnects'] = 'many';
-    assert.equal(await readReconnects(/** @type {any} */ (area)), 0, 'a value that is no count');
-
-    const broken = {
-      get: async () => {
-        throw new Error('storage');
-      },
-      set: async () => {
-        throw new Error('storage');
-      },
-    };
-    assert.equal(await readReconnects(/** @type {any} */ (broken)), 0);
-    await writeReconnects(1, /** @type {any} */ (broken));
   });
 });
