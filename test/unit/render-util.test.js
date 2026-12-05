@@ -167,6 +167,16 @@ describe('outputWarnings', () => {
     ]);
   });
 
+  it('names the count when the caller asks for it (what finalize does)', () => {
+    assert.deepEqual(outputWarnings({ ...base, tileCount: MAX_IMAGES_PER_MESSAGE, namesCount: true }), []);
+    assert.deepEqual(outputWarnings({ ...base, tileCount: 26, namesCount: true }), [
+      'This capture has 26 screenshots. Most AI chats take 20 in one message.',
+    ]);
+    assert.deepEqual(outputWarnings({ ...base, tileCount: 26, namesCount: false }), [
+      'More than 20 screenshots. Send them in more than one message.',
+    ]);
+  });
+
   it('warns when the full image is too wide, too tall or too big', () => {
     const line = 'The full image is too large for most chats. Use the AI screenshots.';
     assert.deepEqual(outputWarnings({ ...base, widthPx: MAX_IMAGE_DIMENSION_PX }), []);
