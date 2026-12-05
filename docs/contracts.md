@@ -5,9 +5,14 @@ with all affected modules. Types are in `src/shared/types.js`. Message rules are
 `src/shared/protocol.js`. Constants are in `src/shared/constants.js`.
 
 Words: in the code and in this file a cut of the full image is a **tile**. In the user interface the
-same thing is an **AI screenshot** (in code: `tile*`). A scroll step of the user is a `slice` in the code
-and a **step** in the interface. The overlay and the toast are the HUD and the toast; the shelf (a card
-that inserts the last capture) is never named in the interface.
+same thing is an **AI screenshot** (in code: `tile*`), or "screenshot 3". A scroll step of the user is a
+`slice` in the code and a **step** in the interface. The overlay and the toast are the HUD and the
+toast. The **tray** is the row of numbered buttons that copy one AI screenshot each, with their state.
+It lives in three places: the toast, the card that Alt+Shift+V opens in any tab (the shelf, `shelf.js`),
+and the capture page (`result`, also as a small window). One numbered button of the tray is a **chip**. "Tray" and "shelf" are never named in the
+interface, and neither is "insert" (the command keeps its id `insert-capture`). **Done** in this file is
+the code name of the finish button (command `'done'`): its label is "Copy", "Copy & save", "Save" or
+"Finish" (section 5, `overlay.js`).
 
 Units: plain names are CSS px. Names that end in `Px` are device px (pixels of a
 `captureVisibleTab` image). Names that end in `Ms` are milliseconds.
@@ -224,7 +229,7 @@ SW handlers (every `page/*` handler takes the tab and the document from the send
 | `page/session-open` | Reads the tile tier and detail from the settings (the defaults when the storage fails) and the host name from `sender.url`. Calls `ensureAndSend('offscreen/session-open', ...)` with the `documentId` of the sender. Then shows the "capturing" state on the toolbar button of the tab: the badge `●` (amber) and a title (`src/sw/capturing.js`; best effort, never an error). |
 | `page/capture-frame` | Needs the offscreen document, else `E_SESSION_NOT_FOUND` with the text "This capture has ended. Start a new capture." Registers the temporary `tabs.onActivated` listener, checks the active tab, captures, checks the active tab again, removes the listener, sends `offscreen/add-frame`. Replies with `PageIntake` only. |
 | `page/drop-frame` | Sends `offscreen/drop-frame` and replies `{ dropped }` (`true` only when the reply says exactly `true`). No offscreen document: `{ dropped: false }`, and it creates none. |
-| `page/finish` | Needs the offscreen document (same error). Sends `offscreen/finalize` with `sessionId`, the tab and the document of the sender, and `autoSave`, `saveTiles`, `saveFull`, `folderName` of the settings (the defaults when the storage fails). Replies `{ summary }`: `parseSummary` in `src/sw/summary.js` checks it and copies only the known fields (`E_INTERNAL` when it does not fit). Clears the badge of the tab. It asks no first-save question and marks no teaching toast (version 2; `src/sw/first-save.js` stays only for the options page until the final cleanup). Opens no tab. |
+| `page/finish` | Needs the offscreen document (same error). Sends `offscreen/finalize` with `sessionId`, the tab and the document of the sender, and `autoSave`, `saveTiles`, `saveFull`, `folderName` of the settings (the defaults when the storage fails). Replies `{ summary }`: `parseSummary` in `src/sw/summary.js` checks it and copies only the known fields (`E_INTERNAL` when it does not fit). Clears the badge of the tab. It asks no first-save question and marks no teaching toast (version 2). Opens no tab. |
 | `page/get-clipboard`, `page/get-tile` | Need the offscreen document. Send `offscreen/get-output` (`item` `'full'` or the tile index). Reply `{ pngBase64 }`. |
 | `page/clipboard-fallback`, `page/shelf-clipboard-fallback` | Read the output that `item` names (a tile index or `'full'`; by session, or by token like `page/shelf-get`), then write the clipboard in the worker (`src/sw/clipboard.js`). Reply `{ copied }`. An output over the message limit, no full image, or a write that fails: `{ copied: false }`. A capture that is gone passes its error on (the page says why). |
 | `page/open-result`, `page/open-window` | Send `offscreen/output-info` (the capture of this session, tab and document), then open `result.html#` + `resultHash(sessionId)` in a tab next to the sender, or `resultHash(sessionId, { window: true })` with `chrome.windows.create({ type: 'popup', width: 420, height: 560, focused: true })` (no permission needed). A tab or window that cannot open: `E_INTERNAL` "Could not open the capture page. Try again." |
@@ -594,8 +599,8 @@ free a session that nobody claims.
     overlaps). `matchSeam` gets the `SEAM` constants.
   - `IntakeResult = { index, sliceCount, widthPx, totalHeightPx, tileCount, seam, storedBytes }`.
     `index` is the stable insertion number of the slice (never changes). `totalHeightPx` is the
-    height of the assembled image so far. `tileCount` is `planTiles` for the tile tier of the
-    session. `seam.shiftPx` is the **change applied to the new slice's `yPx`** (positive =
+    height of the assembled image so far. `tileCount` is `planCaptureTiles` without row data, for the tile
+    tier and the tile detail of the session (8.5), so it is the count that the finish will make. `seam.shiftPx` is the **change applied to the new slice's `yPx`** (positive =
     down): `+shift` when the new slice is the lower one, `−shift` when it is the upper one
     (direction `up`). `seam.status` is `first` for the first slice, `duplicate` (see above),
     `unmatched` with `meanDiff` 255 when no stored slice overlaps the new one, and else the
@@ -1572,7 +1577,7 @@ browser has not confirmed.
     1.6 s; the focus moves to its main button (**Allow now**, **Choose a folder**, or **Change folder**).
     Older toasts and the capture page open these addresses.
   - Any other address: the settings.
-- Welcome page (`setup-ui.js`, the words in `describeWelcome`). It teaches the flow and the two keys, and
+- Welcome page (`setup-ui.js`, the words in `describeWelcome`). It shows the flow and the two keys, and
   says nothing about folders. Heading "Welcome to Spool"; a numbered list: "1. Press Alt+Shift+S and choose
   the area. Spool scrolls it for you." "2. Press Finish. Screenshot 1 is on your clipboard." "3. Paste it in
   your chat."; then "For the rest, press Alt+Shift+V there and paste once per screenshot."; a quiet note about
@@ -1944,10 +1949,17 @@ need no manifest permission.
    reply, does not build twice). Two calls at the same time share one build.
 2. One finalize runs at a time. The old last capture is dropped (reason `'replaced'`, 7.6). The
    session is finished (frames in progress end first) and read with `takeForAssembly`.
-3. `planAssembly`, `planCaptureTiles`; `src/render` builds each tile with at most 2 decoded bitmaps,
-   then the thumbnail, then the full PNG in chunks of at most 512 rows (`png-stream.js`). One tile
-   that is not scaled (`fitsOneImage`) is the same `Blob` as the full image. One tile that is scaled
-   is built on its own, and `fitsOneImage` is false.
+3. `planAssembly`; `planCaptureTiles` without row data, only to learn whether the capture is one tile
+   that is not scaled (`fitsOneImage`) and so needs no row pass. Then `src/render` builds the **full
+   PNG first**, in chunks of at most 512 rows (`png-stream.js`), and the same pass measures the blank
+   rows (`createRowInkMeter`); a failed pass gives no row data and the cuts stay balanced (logged,
+   no warning). Then `planCaptureTiles` again, with the row data; then each tile with at most 2
+   decoded bitmaps; then the thumbnail. One tile that is not scaled (`fitsOneImage`) is the same
+   `Blob` as the full image. One tile that is scaled is built on its own, and `fitsOneImage` is
+   false. A full image that fails to build fails the finalize only for a capture of one tile that
+   is the image; otherwise the tiles stay and the summary has the warning "The full image could not
+   be built. You can still use the AI screenshots." `summary.tiles` is the plan that the tiles were
+   built from.
 4. The session is released (its slices are freed) and the outputs become the last capture, bound to
    the document of the session.
 5. The saver runs with `autoSave` (7.3): with auto-save off it writes nothing and `summary.save` is
@@ -1977,7 +1989,7 @@ complete file in `chrome.storage.session` (`lastSaveDownloadId`, one number, rep
 save, cleared when the browser closes) for **Show in folder**. The reply to the offscreen document has
 the counts only.
 
-### 7.10 Toolbar state and the first-save question
+### 7.10 Toolbar state, the Welcome page and the shortcut keys
 - **Capturing state** (`src/sw/capturing.js`). While a capture session is open in a tab, the toolbar
   button shows a badge `●` (amber, `#FFB224`, dark text) on that tab, with the title "Spool is capturing
   this tab. Press Esc to cancel." The worker sets it after `page/session-open` worked, and clears it (empty
@@ -1993,10 +2005,10 @@ the counts only.
   itself; the result tab still never opens by default.
 - **No save question, no teaching toast** (version 2). `page/finish` no longer sets
   `summary.save.askFolder` or `summary.teach`: nothing is saved by default, and the toast of a long
-  capture stays until the user closes it. `src/sw/teach.js` is gone. `src/sw/first-save.js` (the count
-  `saveFolderAsks` in `chrome.storage.local`) stays only because the options page still imports
-  `silenceSaveQuestion`; the worker does not call it, and the last cleanup removes it. No image data goes
-  into `chrome.storage`.
+  capture stays until the user closes it. `src/sw/teach.js` is gone. Nothing imports
+  `src/sw/first-save.js` (the count `saveFolderAsks` in `chrome.storage.local`) any more, and no
+  code reads or writes `chrome.storage.local`; version 1 counters that an updated install still
+  holds are inert. No image data goes into `chrome.storage`.
 - **Shortcut keys.** The worker reads `chrome.commands.getAll()` for each start and puts
   `shortcuts: { start, insert }` into the `PageConfig` as the browser spells them, and `keys` written for the system. Windows and
   Linux give words joined by "+", a Mac gives glyphs with no "+" ("⌃⇧V"); `shortcutParts` in `src/lib/keys.js` reads both on every system and
@@ -2042,11 +2054,16 @@ number that the user chose in version 1 (an overlap of 80) stays.
 | `page/shelf-clipboard-fallback` | content → SW | `token, item` | `{ copied: boolean }` |
 | `page/clipboard-fallback` (changed) | content → SW | `sessionId, item` | `{ copied: boolean }` |
 | `page/drop-frame` | content → SW | `sessionId, index` | `{ dropped: boolean }` |
-| `offscreen/drop-frame` | worker → offscreen | `sessionId, tabId, index` | `{ dropped: boolean }` |
-| `offscreen/save-output` | worker → offscreen | `sessionId, tabId, saveTiles, saveFull, folderName` | `{ save: SaveInfo }` |
+| `offscreen/drop-frame` | worker → offscreen | `sessionId, tabId, index, documentId` | `{ dropped: boolean }` |
+| `offscreen/save-output` | worker → offscreen | `sessionId, tabId, saveTiles, saveFull, folderName, documentId` | `{ save: SaveInfo }` |
 | `offscreen/last-save` | result → offscreen | `sessionId, item` (`'all' \| 'full' \|` tile index), `saveTiles, saveFull, folderName` | `{ save: SaveInfo }` |
-| `offscreen/session-open` (changed) | worker → offscreen | `…, tileTier, tileDetail` | `{}` |
-| `offscreen/finalize` (changed) | worker → offscreen | `sessionId, tabId, autoSave, saveTiles, saveFull, folderName` | `{ summary }` |
+| `offscreen/session-open` (changed) | worker → offscreen | `sessionId, tabId, title, host, tileTier, tileDetail, documentId` | `{}` |
+| `offscreen/finalize` (changed) | worker → offscreen | `sessionId, tabId, autoSave, saveTiles, saveFull, folderName, documentId` | `{ summary }` |
+
+Every worker → offscreen message that carries `tabId` for a page request also carries `documentId`,
+the `sender.documentId` of the page (section 3, "Document binding"). The pages never send it. The
+rows above that came from the foundation without it were completed when the pipeline package added
+the binding.
 
 - `page/save`: the user pressed **Save** on the toast. The worker saves every file of the last capture
   of this session and tab (`offscreen/save-output`, with the save settings). `opened` is `true` when

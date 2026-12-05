@@ -109,12 +109,27 @@ end-to-end step on purpose: the tests compare pixels against Chromium on the Lin
 and what matters on a Mac or a Windows PC (shortcut labels, the Option key, Retina capture) a
 headless run cannot see. A person checks those by hand before a release.
 
+## Documents that tests read
+
+A few unit tests read Markdown files and fail when the text and the code part. When one fails, the
+document changes, not the code, unless the code is wrong.
+
+| Test | What it reads |
+|---|---|
+| `test/unit/release-assets.test.js` | `README.md`, `docs/guides/install.md`, `docs/guides/update.md` (the stable download link, the same PowerShell block in the README and the update guide, "click **Reload** on the Spool card", "you must keep the same folder"), `docs/guides/releasing.md` (the third asset, the rule about the tag, "Check the direct link") and `.github/RELEASE_TEMPLATE.md`. It also reads the release workflow. |
+| `test/unit/release-notes.test.js` | The script `.github/scripts/release-notes.mjs`, with its own example changelog. The real `CHANGELOG.md` is not read, but the release workflow fails when the section `## [<version>]` of the manifest version is missing, empty, or marked Unreleased. |
+
+No test checks the labels and the shortcuts that the guides quote. `test/unit/keys.test.js` checks the
+keys of the manifest. When you change a label, a key or a default, search the Markdown files for the
+old text.
+
 ## Add a permission
 
 A permission gives the extension more access to the browser. Add one only when a feature needs it
 and no smaller permission works. A new permission with an install warning also disables the
 extension for every store user until they accept it. `clipboardWrite` is an example of a permission
-that earns its place: the service worker needs it to write the clipboard when the page cannot.
+that earns its place: the service worker needs it to write the clipboard when the page cannot, and
+the capture page and the card use it for writes that have no click of their own.
 
 1. Write down the feature, the reason, and why no smaller permission works.
 2. Do a security review. Describe what the permission allows in practice and what the code limits
@@ -142,12 +157,12 @@ change to the list of forbidden keys needs its own review.
 | Path | Content |
 |---|---|
 | `manifest.json` | The extension manifest (Manifest V3). |
-| `src/sw/` | Service worker: entry points, injection, capture queue, offscreen client, downloads, clipboard fallback, Welcome tab, save question. |
-| `src/page/` | Page scripts: scroll and style logic, overlay, toast, Insert card, agent. They run in the isolated world. |
-| `src/offscreen/` | Offscreen document: session store, finalize, last capture, save step, Insert tokens. |
-| `src/render/` | Image pipeline for the tiles, the thumbnail and the full PNG. |
-| `src/result/` | The capture page: AI screenshots, full image, copy and save. |
-| `src/options/` | The Settings page, the Welcome tab and the Reconnect card. |
+| `src/sw/` | Service worker: entry points, injection, capture queue, offscreen client, downloads, clipboard fallback, the Welcome page on install. |
+| `src/page/` | Page scripts: scroll and style logic (`page-lib.js`), overlay, `ui-kit.js` (the tray), toast, the card of the last capture (`shelf.js`), agent. They run in the isolated world. |
+| `src/offscreen/` | Offscreen document: session store, finalize, last capture, save step, shelf tokens. |
+| `src/render/` | Image pipeline for the tiles, the thumbnail, the full PNG and the blank-row pass. |
+| `src/result/` | The capture page and the small window: the tray, the keys, copy and save. |
+| `src/options/` | The Settings page and the Welcome page. |
 | `src/ui/` | The shared look of the extension pages, icons and the folder store. |
 | `src/lib/` | Pure functions: geometry, seam search, tiles, assembly, PNG encoder, file names, key labels. |
 | `src/shared/` | Constants, types, settings and the message protocol. |
@@ -169,7 +184,7 @@ change to the list of forbidden keys needs its own review.
 
 | File | Audience | Content |
 |---|---|---|
-| `README.md` | Everyone | What Spool does, install in three steps, shortcuts, where files go. |
+| `README.md` | Everyone | What Spool does, install in three steps, update, shortcuts, where files go. |
 | `docs/guides/install.md`, `update.md`, `troubleshooting.md`, `using-spool.md` | Users | Step-by-step help with no jargon. |
 | `docs/guides/releasing.md`, `publishing-to-chrome-web-store.md` | The maintainer | How to release and how to publish to the store. |
 | `docs/privacy.md` | Users and the store | The privacy policy. |
@@ -186,7 +201,7 @@ change to the list of forbidden keys needs its own review.
   `src/sw/handlers.js` is a security control. Do not remove it.
 - Playwright's `deviceScaleFactor` does not change the capture pixels. The tests use
   `--force-device-scale-factor`.
-- Chromium cannot drag several files to another tab. Spool has the Insert card instead. Check again
+- Chromium cannot drag several files to another tab. Spool has the numbered row instead. Check again
   when the feature `DragAndDropJSFileObjects` ships.
 - The folder permission ends when the last Spool page closes. The offscreen document must never
   ask for it. Only a click on an extension page can.
@@ -196,3 +211,18 @@ change to the list of forbidden keys needs its own review.
   version can compress differently.
 - A message listener in the capture page or the Settings page would receive the full frames that the
   service worker broadcasts. The policy check forbids it.
+- Spool is copy-first. `autoSave` is off, so an end-to-end test that looks for saved files turns it
+  on, and a unit test of the saver must say what `autoSave` is. The default capture writes nothing.
+- Every message that reads a session, the last capture or a card token goes through the document of
+  the sender (`documentId`). A test that calls the offscreen handlers directly must pass one. A
+  message without a `documentId` is refused.
+- Playwright turns on focus emulation for the pages it drives, so no end-to-end test can cover the
+  copy on return of the capture page. A person checks it, with a real window switch.
+- A page of the extension that Playwright opens has no real user gesture and no real window focus.
+  Where a behaviour depends on them (the first write of the card, the copy on return), the specs say
+  what they could not cover, and [browser-behavior.md](browser-behavior.md) lists the checks that a
+  person does by hand.
+- `src/sw/first-save.js` is no longer imported by any file. It is a leftover of version 1.
+- A page script writes the clipboard in a trusted gesture. The exceptions are the first screenshot
+  of a visible card and the next one after a trusted image paste. Never read the clipboard, and never
+  make a `ClipboardEvent` or a `DataTransfer` in `src/`.
