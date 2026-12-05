@@ -222,6 +222,8 @@ describe('offscreen/save-output and offscreen/last-save', () => {
       assert.equal(reply.save && /** @type {any} */ (reply.save).files, 4);
     }
     assert.deepEqual(s.saves.map((r) => r.only), ['full', 2]);
+    // Each save names the capture: the saver keeps its files in one set (one folder, no repeats).
+    assert.deepEqual(s.saves.map((r) => r.captureId), [SESSION_A, SESSION_A]);
     assert.deepEqual(s.last.latest()?.summary.save, before);
   });
 

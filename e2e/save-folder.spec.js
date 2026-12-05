@@ -705,8 +705,39 @@ test('save: a folder that is gone is never replaced by Downloads: the capture pa
   await capturePage.waitForLoadState();
   expect(capturePage.url()).toMatch(new RegExp(`/src/result/result\\.html#${sessionId}&save$`));
   await capturePage.waitForFunction(() => document.body.dataset['state'] === 'ready', null, { timeout: 60_000 });
-  await expect(capturePage.locator('#save-note')).toHaveText('Not saved: Pictures › Screenshots is missing.');
+  await expect(capturePage.locator('#save-note')).toHaveText(
+    'Not saved: Pictures › Screenshots is missing. Choose a folder in Settings.',
+  );
+  // The way out is Settings: a permission request for a folder that is gone cannot succeed.
+  const openSettings = capturePage.locator('#save-settings');
+  await expect(openSettings).toBeVisible();
+  await expect(openSettings).toBeFocused();
+  await expect(capturePage.locator('#save')).toBeHidden();
   expect(await savedDownloads(context), 'no download').toEqual([]);
+
+  // The user chooses another folder in Settings and comes back: the page reads the folder again,
+  // and Save writes there.
+  const settingsOpened = context.waitForEvent('page');
+  await openSettings.click();
+  const settings = await settingsOpened;
+  await expect(settings).toHaveURL(/options\.html#save$/);
+  await expect(settings.locator('#folder-primary')).toHaveText('Choose a folder');
+  await stubPicker(settings, { name: 'Work' });
+  await settings.locator('#folder-primary').click();
+  await expect(settings.locator('#folder-name')).toHaveText('Work › Screenshots · ready');
+  await capturePage.bringToFront();
+  await capturePage.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(capturePage.locator('#save-label')).toHaveText('Save to Work › Screenshots');
+  await expect(capturePage.locator('#save')).toBeVisible();
+  await expect(openSettings).toBeHidden();
+  await capturePage.locator('#save').click();
+  await expect(capturePage.locator('#save-note')).toHaveText(/^Saved \d+ files? in Work › Screenshots\.$/, {
+    timeout: 60_000,
+  });
+  const files = await opfsFiles(options);
+  expect(files.length, files.join(', ')).toBeGreaterThan(0);
+  expect(files.every((file) => file.startsWith('Work/Screenshots/')), files.join(', ')).toBe(true);
+  expect(await savedDownloads(context), 'still no download').toEqual([]);
 });
 
 test('binding: a page that the tab loads later cannot read the capture of the page before', async ({

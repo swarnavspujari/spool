@@ -34,8 +34,8 @@ each paste), and paste the next one. A long capture is a row of screenshots, one
 Spool loads the next screenshot about a quarter of a second after an image paste that it sees in the
 tab where the row is open. It does not do that when:
 
-- the setting "Copy the next screenshot after each paste" is off (also the switch "Load the next one
-  after each paste" on the card),
+- the setting "Load the next one after each paste" is off in Settings, or the switch of the same
+  name on the card is off,
 - you pasted text, or you copied or cut something, which pauses it. Click the next number.
 - you pasted into a desktop app. Spool cannot see that. Click the next number, or use the small
   window (**Desktop app**), where Space copies the next one.

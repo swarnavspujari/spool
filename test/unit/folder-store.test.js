@@ -270,6 +270,19 @@ test('folder store: getSaveTarget never throws, also when the database fails', a
   assert.equal(await none.getSaveTarget(), null);
 });
 
+test('folder store: readSaveTarget tells "no folder chosen" from "could not read"', async () => {
+  // No folder: null, as getSaveTarget.
+  assert.equal(await storeOn(fakeIndexedDB()).readSaveTarget(), null);
+  // A folder: the same target as getSaveTarget.
+  const idb = fakeIndexedDB();
+  const store = storeOn(idb);
+  await store.setSaveFolder(/** @type {any} */ (fakeHandle('Pictures')), ['Screenshots']);
+  assert.deepEqual(await store.readSaveTarget(), await store.getSaveTarget());
+  // The database fails: a folder may be chosen, so it throws instead of saying "none".
+  await assert.rejects(storeOn(fakeIndexedDB({ failOpen: true })).readSaveTarget());
+  await assert.rejects(storeOn(fakeIndexedDB({ failTransaction: true })).readSaveTarget());
+});
+
 test('cleanSubPath: keeps up to two clean names and nothing else', () => {
   assert.deepEqual(cleanSubPath(['Screenshots']), ['Screenshots']);
   assert.deepEqual(cleanSubPath(['Spool', 'Shots 2026']), ['Spool', 'Shots 2026']);

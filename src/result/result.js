@@ -26,7 +26,7 @@ import { exceedsClipboardLimit } from '../lib/clipboard-limit.js';
 import { defaultShortcut, joinKeys, platformKind, shortcutParts } from '../lib/keys.js';
 import { captureBaseName } from '../lib/names.js';
 import { parseResultHash, resultHash } from '../lib/result-url.js';
-import { getSaveTarget, requestFolderPermission } from '../ui/folder-store.js';
+import { getSaveTarget, readSaveTarget, requestFolderPermission } from '../ui/folder-store.js';
 import { recallSaveDownload } from '../sw/downloads.js';
 import {
   base64ToBlob,
@@ -45,6 +45,7 @@ import {
   stackLayout,
   startSave,
   summaryLine,
+  targetLabel,
   tileLabelParts,
   windowSubtitle,
 } from './save-plan.js';
@@ -966,11 +967,16 @@ addEventListener('blur', (event) => {
   if (event.target === window) returnCopier.left();
 });
 addEventListener('focus', (event) => {
-  if (event.target === window) onReturn();
+  if (event.target !== window) return;
+  onReturn();
+  void refreshSaveTarget();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') returnCopier.left();
-  else onReturn();
+  else {
+    onReturn();
+    void refreshSaveTarget();
+  }
 });
 
 ui.returnInput.addEventListener('change', () => {
@@ -1013,6 +1019,52 @@ function saveDeps() {
         }),
       ),
   };
+}
+
+/**
+ * True when two save targets are the same folder: the same label and, for a folder, the same
+ * entry (a folder chosen again elsewhere can have the same name).
+ * @param {import('./save-plan.js').SaveTargetLike} a
+ * @param {import('./save-plan.js').SaveTargetLike} b
+ * @returns {Promise<boolean>}
+ */
+async function sameTarget(a, b) {
+  if (targetLabel(a) !== targetLabel(b)) return false;
+  if (!a || !b) return a === b;
+  try {
+    return await /** @type {FileSystemDirectoryHandle} */ (a.handle).isSameEntry(
+      /** @type {FileSystemDirectoryHandle} */ (b.handle),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads the save target again (the page got the focus back: the user may have chosen a folder in
+ * Settings meanwhile). When it changed, the Save button names the new place and saves there; a
+ * Save area that says "Saved", or a save on its way, stays as it is. Never rejects.
+ */
+async function refreshSaveTarget() {
+  // Before the page is built the first read is still on its way.
+  if (!state.summary || !tray) return;
+  /** @type {import('./save-plan.js').SaveTargetLike} */
+  let next;
+  try {
+    next = await readSaveTarget();
+  } catch {
+    return; // Could not read: keep what the page knows rather than guess "no folder".
+  }
+  if (await sameTarget(state.saveTarget, next)) return;
+  state.saveTarget = next;
+  if (saveButton.state === 'saving' || saveButton.state === 'saved') return;
+  applySaveView(
+    initialSaveView(state.summary.save, {
+      autoSave: settings.autoSave,
+      saveFlag: target.save,
+      target: state.saveTarget,
+    }),
+  );
 }
 
 /**
@@ -1144,11 +1196,12 @@ async function loadKeys() {
 }
 
 /**
- * "In a chat tab: press Alt+Shift+V, then paste once per screenshot. In a desktop app: use this
- * page, or open the small window." The key is the one that the browser has for the paste command.
+ * "In a chat tab: press Alt+Shift+V, then paste once per screenshot. In a desktop app or a
+ * terminal: use this page, or press Desktop app." The key is the one that the browser has for the
+ * paste command. "Desktop app" is the button that opens the small window, named as on the cards.
  */
 function showInsertHint() {
-  const desktop = 'In a desktop app: use this page, or open the small window.';
+  const desktop = 'In a desktop app or a terminal: use this page, or press Desktop app.';
   if (keys.insertParts.length === 0) {
     ui.insertHint.textContent = desktop;
     return;

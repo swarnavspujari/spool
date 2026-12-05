@@ -37,9 +37,10 @@ is a button you press.
 - **A better capture of chat pages.** Spool hides everything that is painted over the panel (a
   composer, a fade, a round "scroll down" button), not only fixed and sticky bars. It places each
   step by an element of the content, so a chat that loads older messages above no longer repeats
-  bands. **Auto** starts by itself when you choose the area, and it goes down and then up. The
+  bands. **Auto** starts by itself when you choose the area, and it goes down and then up. Pressed
+  again after you stopped it or switched tabs, it goes on where content is still missing. The
   default overlap is 160 px (it was 80) and the default maximum length is 100,000 px (it was
-  40,000).
+  40,000). If 1.1.0 stored exactly the old defaults, Spool moves them to the new ones once.
 - **A quieter first run.** The Welcome tab no longer asks you to choose a folder. It shows three
   steps. A folder is a choice in Settings, and Settings says what it knows: ready, allowed only
   after you click, blocked or missing.
@@ -51,8 +52,9 @@ is a button you press.
 ### What to do after you update
 
 1. Open `chrome://extensions` and click **Reload** on the Spool card.
-2. Your settings stay. Auto-save is off. If you want the 1.1.0 behaviour, turn on **Save every
-   capture** in Settings.
+2. Your settings stay, except an overlap of 80 px and a maximum length of 40,000 px, the old
+   defaults, which move to 160 px and 100,000 px once. Auto-save is off. If you want the 1.1.0
+   behaviour, turn on **Save every capture** in Settings.
 3. A folder that you chose in 1.1.0 stays. Spool uses it when you press **Save**, or when you turn
    on **Save every capture**.
 4. Try one capture: press Alt+Shift+S, choose the panel, press **Copy**, and paste.
@@ -82,25 +84,27 @@ is a button you press.
 - The numbered tray in three places: the toast of the captured tab, the card that Alt+Shift+V
   opens in any tab, and the capture page. Each number has a state: ready, copying, on the
   clipboard, pasted or copied, or failed with a reason.
-- Paste-to-advance (setting "Copy the next screenshot after each paste", on).
-- The small capture window (**Desktop app**, or **Small window** on the capture page) with digit
-  keys, Space, arrows, `F` for the full image and `S` to save, and "Copy the next screenshot when
-  you come back" (on).
+- Paste-to-advance (setting "Load the next one after each paste", on).
+- The small capture window (**Desktop app** on the toast, the card and the capture page) with digit
+  keys, Space, arrows, `F` for the full image and `S` to save, and "Copy the next one when I come
+  back" (on).
 - **Save** on the toast and on the capture page. It saves to the chosen folder, or to Downloads
   when no folder is chosen. One click on the capture page asks the browser for the folder
   permission.
 - **Copy full image** as a link on the toast and the card. The full image is never copied without
   your click.
 - Settings: **Save every capture**, **Start scrolling by itself**, **AI screenshot detail**,
-  **Copy screenshot 1 when you finish**, **Copy the next screenshot after each paste** and **Copy
-  the next screenshot when you come back**, in the groups **Capture**, **Screenshots** and
-  **Saving**.
+  **Copy screenshot 1 when you finish**, **Load the next one after each paste** and **Copy the next
+  one when I come back** (the same names as the switches on the card and on the capture page), in
+  the groups **Capture**, **Screenshots** and **Saving**.
 - A `spool.zip` copy of every release.
 
 ### Changed
 
 - Defaults: overlap 160 px, maximum length 100,000 px, AI screenshot detail Compact, Auto starts
-  by itself, copy screenshot 1 on finish, auto-save off. A value that you chose in 1.1.0 stays.
+  by itself, copy screenshot 1 on finish, auto-save off. A stored overlap of 80 px or maximum length
+  of 40,000 px (the defaults of 1.1.0, which 1.1.0 stored at every save) moves to the new default
+  once. Any other value that you chose in 1.1.0 stays.
 - The Alt+Shift+V command is "Paste the last capture, one screenshot at a time". Its id is still
   `insert-capture`, so a key that you set for it stays.
 - A capture that is gone says why: "A newer capture replaced this one." or "This capture has
@@ -124,6 +128,21 @@ is a button you press.
 - Hiding the scrollbar no longer shifts the page when the scrollbar takes room on Windows.
 - A window or panel that changes size stops the capture with a message.
 - Alt+Shift+V while a capture runs in the tab shows the `!` badge and the reason.
+- **Auto** pressed again after a stop or a tab switch on the way up goes on up from the highest
+  screenshot. It no longer walks down over what it has, finds three repeats and stops with "No new
+  content found." before the top of the thread. Manual steps in between do not change that.
+- Saving in Settings no longer undoes a switch that you changed meanwhile on the capture page (or
+  in another Settings tab). Settings saves only what you changed there, and the form follows
+  changes made elsewhere.
+- A second **Save** after a save that stopped part-way writes only the files that failed, in the
+  same folder, not a second set with "(2)". Screenshots that you save one at a time go into one
+  folder.
+- When Spool cannot read which folder you chose, it saves nothing and says so, instead of saving
+  to Downloads.
+- On the capture page, a folder that is gone leads to **Open Settings** instead of a permission
+  request that cannot work, and a folder that you choose in Settings meanwhile is used when you
+  come back to the page.
+- The Welcome page names the **Copy** button that you see.
 
 ### Security
 

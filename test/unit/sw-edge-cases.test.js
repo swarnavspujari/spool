@@ -291,7 +291,7 @@ describe('downloader: waiting rules', () => {
       },
       clearTimer: () => {},
     });
-    assert.deepEqual(await downloader.downloadFiles(FILE), { saved: 0, rejected: 0, interrupted: 1 });
+    assert.deepEqual(await downloader.downloadFiles(FILE), { saved: 0, rejected: 0, interrupted: 1, done: [false] });
     assert.deepEqual(asked, [120_000]);
   });
 
@@ -305,7 +305,7 @@ describe('downloader: waiting rules', () => {
       },
       clearTimer: () => {},
     });
-    assert.deepEqual(await downloader.downloadFiles(FILE), { saved: 1, rejected: 0, interrupted: 0 });
+    assert.deepEqual(await downloader.downloadFiles(FILE), { saved: 1, rejected: 0, interrupted: 0, done: [true] });
     assert.equal(stats.searches, 0, 'the early event was enough');
   });
 
@@ -320,7 +320,7 @@ describe('downloader: waiting rules', () => {
       },
       clearTimer: () => {},
     });
-    assert.deepEqual(await downloader.downloadFiles(FILE), { saved: 0, rejected: 0, interrupted: 1 });
+    assert.deepEqual(await downloader.downloadFiles(FILE), { saved: 0, rejected: 0, interrupted: 1, done: [false] });
     assert.equal(timers, 0);
   });
 
@@ -335,7 +335,7 @@ describe('downloader: waiting rules', () => {
       },
       clearTimer: () => {},
     });
-    assert.deepEqual(await downloader.downloadFiles(FILE), { saved: 1, rejected: 0, interrupted: 0 });
+    assert.deepEqual(await downloader.downloadFiles(FILE), { saved: 1, rejected: 0, interrupted: 0, done: [true] });
     assert.equal(timers, 0);
   });
 });

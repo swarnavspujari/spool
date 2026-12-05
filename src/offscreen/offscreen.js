@@ -59,6 +59,12 @@ async function requestDownloads(files) {
     saved: count(reply.saved),
     rejected: count(reply.rejected),
     interrupted: count(reply.interrupted),
+    // Which files are complete, in order. Missing or of another length: not known.
+    ...(Array.isArray(reply.done) &&
+    reply.done.length === files.length &&
+    reply.done.every((/** @type {unknown} */ d) => typeof d === 'boolean')
+      ? { done: reply.done }
+      : {}),
   };
 }
 

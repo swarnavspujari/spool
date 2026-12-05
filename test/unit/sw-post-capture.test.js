@@ -95,7 +95,7 @@ function setup(overrides = {}) {
     },
     downloadFiles: async (files) => {
       downloads.push(files);
-      return { saved: files.length, rejected: 0, interrupted: 0 };
+      return { saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) };
     },
     ...overrides,
   });
@@ -517,14 +517,20 @@ describe('post-capture handlers', () => {
 
     it('downloads the files and replies with the counts', async () => {
       const { handlers, downloads } = setup({
-        downloadFiles: async (files) => ({ saved: files.length - 1, rejected: 1, interrupted: 0 }),
+        downloadFiles: async (files) => ({
+          saved: files.length - 1,
+          rejected: 1,
+          interrupted: 0,
+          done: [false, true],
+        }),
       });
       const files = [
         { path: 'Spool/Spool 2026-11-06 15.22.48 A.png', url: goodUrl },
         { path: 'Spool/Spool for AI/B/screenshot-01-of-02.png', url: goodUrl },
       ];
       const reply = await call(handlers, MSG.SW_DOWNLOAD, { files }, offscreenSender());
-      assert.deepEqual(reply, { saved: 1, rejected: 1, interrupted: 0 });
+      // `done` goes back too: a retry downloads only the files that did not complete.
+      assert.deepEqual(reply, { saved: 1, rejected: 1, interrupted: 0, done: [false, true] });
       assert.deepEqual(downloads, []);
     });
 
@@ -535,7 +541,7 @@ describe('post-capture handlers', () => {
         downloadFiles: async (files, onComplete) => {
           onComplete?.(41); // the full image
           onComplete?.(42); // the first tile
-          return { saved: files.length, rejected: 0, interrupted: 0 };
+          return { saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) };
         },
         rememberDownload: async (id) => {
           kept.push(id);
@@ -548,14 +554,14 @@ describe('post-capture handlers', () => {
         offscreenSender(),
       );
       assert.deepEqual(kept, [41]);
-      assert.deepEqual(reply, { saved: 1, rejected: 0, interrupted: 0 }, 'the reply has the counts only');
+      assert.deepEqual(reply, { saved: 1, rejected: 0, interrupted: 0, done: [true] }, 'the reply has the outcome only');
     });
 
     it('keeps no ID when no file is complete', async () => {
       /** @type {number[]} */
       const kept = [];
       const { handlers } = setup({
-        downloadFiles: async () => ({ saved: 0, rejected: 1, interrupted: 1 }),
+        downloadFiles: async () => ({ saved: 0, rejected: 1, interrupted: 1, done: [false, false] }),
         rememberDownload: async (id) => {
           kept.push(id);
         },
@@ -575,7 +581,7 @@ describe('post-capture handlers', () => {
       const { handlers } = setup({
         downloadFiles: async (files) => {
           seen.push(files);
-          return { saved: files.length, rejected: 0, interrupted: 0 };
+          return { saved: files.length, rejected: 0, interrupted: 0, done: files.map(() => true) };
         },
       });
       const files = [{ path: 'Spool/a.png', url: goodUrl }];

@@ -14,7 +14,9 @@ import {
   formatBytes,
   formatDateTime,
   formatInt,
+  focusOnOpen,
   initialSaveView,
+  targetLabel,
 } from '../../src/result/save-plan.js';
 
 describe('formatBytes: units and rounding', () => {
@@ -156,7 +158,8 @@ describe('initialSaveView: what the Save area says when the page opens', () => {
       { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' },
       { autoSave: true, saveFlag: false, target: FOLDER },
     );
-    assert.equal(missing.text, 'Not saved: Pictures › Screenshots is missing.');
+    assert.equal(missing.text, 'Not saved: Pictures › Screenshots is missing. Choose a folder in Settings.');
+    assert.equal(missing.button, 'settings', 'asking for access to a folder that is gone cannot help');
     // Auto-save off: the same state says nothing (the user did not ask for a save).
     assert.equal(
       initialSaveView({ ...NONE, needsPermission: true }, { autoSave: false, saveFlag: false, target: FOLDER }).text,
@@ -173,13 +176,38 @@ describe('initialSaveView: what the Save area says when the page opens', () => {
       initialSaveView(NONE, { autoSave: false, saveFlag: true, target: null }).text,
       'One click saves this capture to Downloads.',
     );
-    // A missing folder says so, not "one click".
-    assert.equal(
-      initialSaveView(
-        { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' },
-        { autoSave: false, saveFlag: true, target: FOLDER },
-      ).text,
-      'Not saved: Pictures › Screenshots is missing.',
+    // A missing folder says so, not "one click", and the button leads to Settings (the toast's
+    // Save opened this page: a permission request for a folder that is gone cannot succeed).
+    const missing = initialSaveView(
+      { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' },
+      { autoSave: false, saveFlag: true, target: FOLDER },
     );
+    assert.deepEqual(missing, {
+      text: 'Not saved: Pictures › Screenshots is missing. Choose a folder in Settings.',
+      tone: 'warn',
+      button: 'settings',
+      showFolder: false,
+    });
+    assert.equal(focusOnOpen({ saveFlag: true, window: false, button: missing.button }), 'settings');
+  });
+
+  it('a folder chosen since that save: the old folder state is old news, Save works again', () => {
+    const WORK = { handle: { name: 'Work' }, subPath: ['Screenshots'] };
+    const missing = { ...NONE, folderMissing: true, folderLabel: 'Pictures/Screenshots' };
+    assert.deepEqual(initialSaveView(missing, { autoSave: false, saveFlag: true, target: WORK }), {
+      text: 'One click: Chrome needs it to save to Work › Screenshots.',
+      tone: 'warn',
+      button: 'save',
+      showFolder: false,
+    });
+    // Downloads now (the folder was cleared): one click saves there.
+    assert.equal(
+      initialSaveView(missing, { autoSave: true, saveFlag: true, target: null }).text,
+      'One click saves this capture to Downloads.',
+    );
+    const permission = { ...NONE, needsPermission: true, folderLabel: 'Pictures/Screenshots' };
+    assert.equal(initialSaveView(permission, { autoSave: true, saveFlag: false, target: WORK }).text, '');
+    assert.equal(targetLabel(WORK), 'Work/Screenshots');
+    assert.equal(targetLabel(null), '');
   });
 });

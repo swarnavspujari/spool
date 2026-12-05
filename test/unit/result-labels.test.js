@@ -7,7 +7,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { folderPlace, saveButtonLabel, saveOutcomeView } from '../../src/result/save-plan.js';
-import { DEFAULT_KEYS } from '../../src/result/tray-model.js';
+
+/** The default keys of the two commands (the page reads the real ones from the browser). */
+const DEFAULT_KEYS = Object.freeze({ start: 'Alt+Shift+S', insert: 'Alt+Shift+V' });
 
 /**
  * The line after a save of everything that wrote `files` files with this label.

@@ -7,7 +7,10 @@ import {
   DEFAULT_SETTINGS,
   SETTINGS_LIMITS,
   SETTINGS_STORAGE_KEY,
+  SETTINGS_VERSION,
+  SETTINGS_VERSION_KEY,
   loadSettings,
+  migrateSettings,
   normalizeSettings,
   saveSettings,
 } from '../../src/shared/settings.js';
@@ -570,5 +573,100 @@ describe('loadSettings and saveSettings', () => {
       await saveSettings({ saveFull: false });
       assert.deepEqual(fake.state.storage.settings, { ...DEFAULTS, saveFull: false });
     });
+  });
+});
+
+describe('migrateSettings: the old defaults of version 1, once', () => {
+  /**
+   * A storage area that keeps its data, records each set() call, and can fail the next set().
+   * @param {Record<string, unknown>} [start]
+   */
+  function area(start = {}) {
+    const data = structuredClone(start);
+    /** @type {Record<string, unknown>[]} */
+    const sets = [];
+    const state = { failNextSet: false };
+    return {
+      data,
+      sets,
+      state,
+      /** @param {string} key */
+      async get(key) {
+        return Object.hasOwn(data, key) ? { [key]: structuredClone(data[key]) } : {};
+      },
+      /** @param {Record<string, unknown>} items */
+      async set(items) {
+        if (state.failNextSet) {
+          state.failNextSet = false;
+          throw new Error('the worker stopped');
+        }
+        sets.push(structuredClone(items));
+        Object.assign(data, structuredClone(items));
+      },
+    };
+  }
+  const V1 = { ...DEFAULTS, overlapCss: 80, maxHeightCss: 40_000, settleMs: 600, autoSave: true };
+
+  it('moves exactly the two old defaults to the new ones, and keeps everything else as stored', async () => {
+    const a = area({ [SETTINGS_STORAGE_KEY]: { ...V1, unknownKey: 'kept' } });
+    assert.equal(await migrateSettings(/** @type {any} */ (a)), true);
+    assert.deepEqual(a.data[SETTINGS_STORAGE_KEY], {
+      ...V1,
+      overlapCss: 160,
+      maxHeightCss: 100_000,
+      unknownKey: 'kept',
+    });
+    // One write: the values and the mark together, so a stop can never leave one without the other.
+    assert.equal(a.sets.length, 1);
+    assert.deepEqual(Object.keys(a.sets[0] ?? {}).sort(), [SETTINGS_STORAGE_KEY, SETTINGS_VERSION_KEY].sort());
+    assert.equal(a.data[SETTINGS_VERSION_KEY], SETTINGS_VERSION);
+  });
+
+  it('keeps a value that the user chose, and moves only the one that is the old default', async () => {
+    const a = area({ [SETTINGS_STORAGE_KEY]: { ...V1, overlapCss: 96 } });
+    await migrateSettings(/** @type {any} */ (a));
+    const stored = /** @type {any} */ (a.data[SETTINGS_STORAGE_KEY]);
+    assert.equal(stored.overlapCss, 96);
+    assert.equal(stored.maxHeightCss, 100_000);
+    const b = area({ [SETTINGS_STORAGE_KEY]: { ...V1, overlapCss: 64, maxHeightCss: 20_000 } });
+    assert.equal(await migrateSettings(/** @type {any} */ (b)), false);
+    assert.deepEqual(b.data[SETTINGS_STORAGE_KEY], { ...V1, overlapCss: 64, maxHeightCss: 20_000 });
+    assert.deepEqual(b.sets, [{ [SETTINGS_VERSION_KEY]: SETTINGS_VERSION }], 'only the mark');
+  });
+
+  it('runs once: after the mark, an 80 that the user sets later stays', async () => {
+    const a = area({ [SETTINGS_STORAGE_KEY]: V1 });
+    await migrateSettings(/** @type {any} */ (a));
+    /** @type {any} */ (a.data[SETTINGS_STORAGE_KEY]).overlapCss = 80; // chosen in Settings later
+    assert.equal(await migrateSettings(/** @type {any} */ (a)), false);
+    assert.equal(/** @type {any} */ (a.data[SETTINGS_STORAGE_KEY]).overlapCss, 80);
+    assert.equal(a.sets.length, 1, 'nothing written the second time');
+  });
+
+  it('a worker that stops before the write runs it again at its next start', async () => {
+    const a = area({ [SETTINGS_STORAGE_KEY]: V1 });
+    a.state.failNextSet = true;
+    await assert.rejects(migrateSettings(/** @type {any} */ (a)));
+    assert.deepEqual(a.data[SETTINGS_STORAGE_KEY], V1, 'nothing half done');
+    assert.equal(a.data[SETTINGS_VERSION_KEY], undefined);
+    assert.equal(await migrateSettings(/** @type {any} */ (a)), true);
+    assert.equal(/** @type {any} */ (a.data[SETTINGS_STORAGE_KEY]).overlapCss, 160);
+  });
+
+  it('a new install (nothing stored) only gets the mark: the defaults are the new ones already', async () => {
+    const a = area();
+    assert.equal(await migrateSettings(/** @type {any} */ (a)), false);
+    assert.deepEqual(a.sets, [{ [SETTINGS_VERSION_KEY]: SETTINGS_VERSION }]);
+    assert.equal(a.data[SETTINGS_STORAGE_KEY], undefined);
+  });
+
+  it('the worker migrates on an update and before it first reads the settings', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const read = (/** @type {string} */ path) => readFile(new URL(path, import.meta.url), 'utf8');
+    const worker = await read('../../src/sw/service-worker.js');
+    assert.match(worker, /details\.reason === 'update'\) void settingsMigrated\(\)/);
+    for (const file of ['../../src/sw/start.js', '../../src/sw/handlers.js']) {
+      assert.match(await read(file), /settingsMigrated\(\)\.then\(\(\) => load(Stored)?Settings\(\)\)/, file);
+    }
   });
 });

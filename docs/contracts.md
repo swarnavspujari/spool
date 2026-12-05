@@ -156,9 +156,9 @@ Senders use `chrome.runtime.sendMessage`. Listeners use `sendResponse` and retur
 | `page/drop-frame` | content → SW | `sessionId, index` | `{ dropped: boolean }` |
 | `page/finish` | content → SW | `sessionId` | `{ summary: FinishSummary }` |
 | `page/cancel` | content → SW | `sessionId` | `{}` |
-| `page/get-clipboard`, `page/clipboard-fallback`, `page/get-tile`, `page/open-result`, `page/open-window`, `page/save`, `page/open-options`, `page/show-in-folder`, `page/shelf-info`, `page/shelf-get`, `page/shelf-open`, `page/shelf-clipboard-fallback` | content → SW | section 7.4 | section 7.4 |
+| `page/get-clipboard`, `page/clipboard-fallback`, `page/get-tile`, `page/open-result`, `page/open-window`, `page/save`, `page/show-in-folder`, `page/shelf-info`, `page/shelf-get`, `page/shelf-open`, `page/shelf-clipboard-fallback` | content → SW | section 7.4 | section 7.4 |
 | `sw/offscreen-idle` | offscreen → SW | none | `{}` |
-| `sw/download` | offscreen → SW | `files: [{ path, url }]` | `{ saved, rejected, interrupted }` |
+| `sw/download` | offscreen → SW | `files: [{ path, url }]` | `{ saved, rejected, interrupted, done }` |
 | `offscreen/session-open` | worker → offscreen | `sessionId, tabId, title, host, tileTier, tileDetail, documentId` | `{}` |
 | `offscreen/add-frame` | worker → offscreen | `sessionId, tabId, dataUrl, meta, documentId` | `{ intake: IntakeResult }` |
 | `offscreen/drop-frame` | worker → offscreen | `sessionId, tabId, index, documentId` | `{ dropped: boolean }` |
@@ -173,13 +173,15 @@ Rules:
   `sender.documentId`, never from message fields. A message from a content script is valid only
   from the top frame of a tab (`frameId === 0`). A page message that reaches a session, the last
   capture or a shelf token needs a `documentId` (32 hexadecimal digits, `isDocumentId`); a sender
-  without one gets `E_FORBIDDEN_SENDER` (Chrome sets it since 106, the minimum is 120). Only
-  `page/open-options` needs none.
+  without one gets `E_FORBIDDEN_SENDER` (Chrome sets it since 106, the minimum is 120).
 - A message must have exactly the fields of its type. An extra field, a missing field or a bad
   value gives `E_BAD_MESSAGE`. `sessionId` is a lowercase UUID v4. `title` has at most 512
   characters. `dataUrl` is a PNG data URL. `meta` has exactly the keys `direction`,
   `viewport`, `rect` and `contentY`, and its `rect` lies inside its `viewport` (1 px
-  tolerance). `contentY` is at least -1 and at most 10,000,000 (CSS px).
+  tolerance). `contentY` is finite and at most 10,000,000 CSS px away from 0. It may be negative:
+  only the differences between the frames of a session count (the store places each slice from the
+  others, and the manifest counts from the top slice), so content that a chat loads above the first
+  frame gets a negative `contentY`.
 - `host` (`offscreen/session-open`) is the host name of the captured page: what `URL.hostname` gives (lower case
   letters, digits, `.`, `-`, `_`; an IPv6 address in brackets; punycode for other letters), at most 253
   characters, or an empty string for a page with no host (a local file). The worker reads it from
@@ -235,7 +237,6 @@ SW handlers (every `page/*` handler takes the tab and the document from the send
 | `page/open-result`, `page/open-window` | Send `offscreen/output-info` (the capture of this session, tab and document), then open `result.html#` + `resultHash(sessionId)` in a tab next to the sender, or `resultHash(sessionId, { window: true })` with `chrome.windows.create({ type: 'popup', width: 420, height: 560, focused: true })` (no permission needed). A tab or window that cannot open: `E_INTERNAL` "Could not open the capture page. Try again." |
 | `page/save` | Needs the offscreen document. Sends `offscreen/save-output` with the save settings. When the reply has `needsPermission` or `folderMissing`, opens `result.html#` + `resultHash(sessionId, { save: true })` next to the sender and replies `{ save, opened: true }`; else `{ save, opened: false }`. A tab that cannot open: `{ save, opened: false }`. `save` goes through `parseSave`. |
 | `page/shelf-open` | Resolves the token with `offscreen/shelf-info` (the full summary stays in the worker), then opens the capture page of that capture as a tab (`view` `'page'`) or the small window (`'window'`). Replies `{}`: the page never learns the session ID. No offscreen document or no capture: `E_SESSION_NOT_FOUND` "Nothing to paste yet. Press Alt+Shift+S to spool a page." |
-| `page/open-options` | Opens `options.html#<section>` next to the sender tab. `section` is `save`, `setup` or `reconnect` (7.4). Needs no offscreen document and no `documentId`. |
 | `page/show-in-folder` | "Show in folder" of the toast. Sends `offscreen/output-info` (same rule), and needs a save in Downloads (`save.location` `downloads`): the browser can reveal a file that it downloaded and has no call for a folder that the user picked, so the toast shows the button for Downloads only. Reads the download ID that `sw/download` kept for the last save (the first complete file: the full image when there is one), asks `chrome.downloads.search({ id, state: 'complete', exists: true, limit: 1 })` whether that file is still there, and calls `chrome.downloads.show(id)`. It never looks for a file by the name of a folder. Needs no permission that the extension does not have. `E_INTERNAL` "Spool cannot show these files. Open your Downloads folder." for a save elsewhere, `E_SESSION_NOT_FOUND` "Spool cannot find the saved files. Open your Downloads folder." when no ID was kept (the browser restarted) or the file is gone. |
 | `page/shelf-info`, `page/shelf-get` | Send `offscreen/shelf-info` or `offscreen/shelf-get` with the token. Without an offscreen document: `{ summary: null }` and `E_SESSION_NOT_FOUND` "Nothing to paste yet. Press Alt+Shift+S to spool a page.". `page/shelf-info` checks the whole summary and replies only the `ShelfSummary` (7.4): the shelf runs in any tab. |
 | `sw/download` | Refuses a `blob:` URL of another extension ID. Starts the files with `src/sw/downloads.js` (section 7.9). |
@@ -492,10 +493,9 @@ Any other capture, also one scaled tile, gives `<base>.png` and
   `blobToBase64Text`,
   `createAsyncLru`, `thumbnailPlan(widthPx, heightPx)` (a `TilePlan` for the top of the image, at
   most 320 × 480, never scaled up), `outputWarnings(...)` and `createRowInkMeter(width, height)`.
-  - `outputWarnings({ tileCount, widthPx, heightPx, fullBytes, manifestWarnings?, namesCount? })`:
+  - `outputWarnings({ tileCount, widthPx, heightPx, fullBytes, manifestWarnings? })`:
     more than `MAX_IMAGES_PER_MESSAGE` tiles gives "This capture has 26 screenshots. Most AI chats
-    take 20 in one message." with `namesCount: true` (finalize passes it) and the version 1 line
-    "More than 20 screenshots. Send them in more than one message." without it; then "The full
+    take 20 in one message."; then "The full
     image is too large for most chats. Use the AI screenshots." (wider or taller than 8000 px, or
     more than 10 MiB); then the manifest lines, without empty lines or repeats.
   - `createRowInkMeter(width, height)` → `{ addRows(rgba, rows), finish() }`: the row ink of an
@@ -1043,14 +1043,14 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
 - `show({ config, summary, copy })` → `{ setCopy(state, detail?), close() } | null`. `summary` is the
   `FinishSummary` (section 7.4). `copy` is the state of the copy of AI screenshot 1 that finish makes: `'pending' | 'copied' |
   'failed' | 'skipped'` (`'skipped'`: the setting `copyOnDone` is off, nothing is copied, the state is final at once).
-  `'toolarge'` (version 1) is still accepted and shows like `'skipped'` on a long toast. It closes the toast
-  that is on screen. `null` for a summary without a session ID. `dismiss()` closes the current toast.
+  There is no `'toolarge'` state (version 1): an AI screenshot is always small enough to copy. It closes the
+  toast that is on screen. `null` for a summary without a session ID. `dismiss()` closes the current toast.
 - **Short capture** (`tileCount` is 1): thumbnail on a `<canvas>` (the top of the image), the title ("Copying…", "Copied", "Not
   copied" with `detail` or "Use Open to copy it.", "Ready" for `'skipped'`), the caption "1,500 × 2,210 px" with the save state
   (below), **Save**, **Open** (`page/open-result`; the toast closes when the reply is `ok`) and "Paste [Ctrl] [V]"
   (`config.keys.paste`: "⌘ V" on a Mac) when the copy worked. No chips.
 - **Long capture** (`tileCount` > 1; `fitsOneImage` is not looked at) is the **tray**. It **never hides by itself**: no
-  countdown, no bar, and `summary.teach` is ignored. It closes with the close button, with Esc under the rule of
+  countdown and no bar. It closes with the close button, with Esc under the rule of
   `closeOnEscape` (the pointer over it or the focus inside it), or when a new capture or a new card starts in the tab.
   - Title: `'pending'` "Copying screenshot 1…"; `'copied'` "Screenshot 1 of N is on your clipboard"; `'failed'` "Not copied"
     with `detail` (or "Click 1 to try again.") in the note; `'skipped'` "N screenshots ready". After that the title follows the
@@ -1086,8 +1086,8 @@ Shared pieces of the toast and the card of the last capture (the overlay keeps i
     click to save to <folder>. Finish it in the tab that opened." (`folderMissing`: "<folder> is missing. Choose a folder in the
     tab that opened."), and the button stays. Any other result: the note has the reason (the texts above, or "Not saved. Try
     again."), and the button stays. An error reply: its message.
-  - The first-save question (`save.askFolder`), the **Reconnect** block, the link **Change** and the line "Desktop app: drag
-    them from …" are gone. The toast never sends `page/open-options`.
+  - The first-save question, the **Reconnect** block, the link **Change** and the line "Desktop app: drag them from …" are
+    gone, and so is the message `page/open-options` that they used.
 - **Show in folder** (a button on a short toast, a link on a long one) shows for a save in Downloads that wrote files, also after
   a press on Save. A trusted click sends `page/show-in-folder { sessionId }`. The toast stays; when the
   worker refuses, its message shows in the note. It does not show for a folder that the user picked: the browser has no call to reveal it.
@@ -1210,11 +1210,10 @@ The card of the last capture, in any tab ("shelf" is the name in the code only; 
 - How far the content moved since the reference: `anchorShift` of the reference's anchors (after a
   step down the bottom band first, after a step up the top band first, else all of them). When no
   anchor is left (a list that renders its items again), the `scrollTop` difference.
-- `contentY`: the first frame has `contentYOf(target, rect) − scrollRange.min`, plus `maxHeightCss`
-  when the target is not at the top of its range (more than 1 px from `min`). That room keeps
-  every later `contentY` at 0 or more when content loads above while Auto goes up (the frame check
-  of the service worker refuses less than −1); the covered height never exceeds `maxHeightCss`. Every
-  later frame has the reference's `contentY` plus the shift since the reference.
+- `contentY`: the first frame has `contentYOf(target, rect) − scrollRange.min`, its place in the
+  scroll range. Every later frame has the reference's `contentY` plus the shift since the reference.
+  Only the differences count, so content that a chat loads above while Auto goes up gets a negative
+  `contentY`; the frame check of the service worker accepts either sign (section 3).
 - Resync: before a step (and before the capture of a frame that failed), when the content is not
   where the last frame that was taken or tried was (a stray scroll of the user), the agent scrolls
   by the difference (`setScrollTop(scrollTop − shift)`), waits like for a step (`nextFrames(2)`,
@@ -1277,13 +1276,22 @@ The card of the last capture, in any tab ("shelf" is the name in the code only; 
 - `E_TAB_NOT_VISIBLE` → pause auto, warn "Go back to this tab to continue." Other errors →
   show the message; Finish and Cancel stay available. After either, the next step captures the
   failed frame again (see above).
-- Auto goes both ways. It steps down from where it starts to the end of the content (`end`), then,
-  when the stored frame that is highest in the content was not at the top of the scroll range
-  when it was taken, it goes back to that frame (it is stored: it becomes the reference, and the
-  next step's resync scrolls there) and steps up to the top (`end` upward). With `autoStart` that
-  frame is the initial frame, the start position. A start at the bottom makes the way down end at
-  once; a start at the top has no way up. The length limit, an error, a pause, three frames in a row
-  that add nothing ("No new content found."), Stop, Finish or Cancel end both ways. While it runs the
+- Auto goes both ways. It goes back to the stored frame that is lowest in the content (it becomes
+  the reference, and the next step's resync scrolls there) and steps down to the end of the content
+  (`end`); then, when the stored frame that is highest in the content was not at the top of the
+  scroll range when it was taken, it goes back to that frame and steps up to the top (`end`
+  upward). With `autoStart` both frames are the initial frame, the start position. A start at the
+  bottom makes the way down end at once; a start at the top has no way up. The length limit, an
+  error, a pause, three frames in a row that add nothing ("No new content found."), Stop, Finish or
+  Cancel end both ways.
+- Auto pressed again goes on where content is still missing. A step down that reached the end (in
+  Auto or by hand) sets `bottomDone`; while it is set and there is content above the highest frame,
+  Auto skips the way down and goes back to the highest frame for the way up. So Auto stopped or
+  paused on the way up (Stop, a tab switch), with manual steps in between or not, goes on up and
+  does not walk down over stored rows into three duplicates. A frame stored below every other one
+  clears `bottomDone` (the end moved: a chat got new messages), and so does an area that follows a
+  panel that moved (its frames are dropped). When both ends are done, Auto checks the end again
+  from the lowest frame and adds nothing. While it runs the
   status says "Auto: going down…" or "Auto: going up…" (a warning takes the place); the text goes
   when Auto stops.
 - Auto starts by itself: with `settings.autoStart` (on unless it is `false`) the agent starts Auto as
@@ -1360,7 +1368,8 @@ chips, the document title, copy on return) and `save-plan.js` (the Save click wi
 dependencies passed in, the texts of its outcomes, the checks of the summary, formatting, the "For
 people" layout).
 - Open. The page opens only when the user asks: the toast's **Open** (`page/open-result`, a tab),
-  **Small window** (`page/open-window` or the button on this page), or a toast **Save** that
+  **Desktop app** (the small window: `page/open-window`, or the button of that name on this page),
+  or a toast **Save** that
   needs the permission click (`page/save` opens `#<id>&save`). It reads
   `parseResultHash(location.hash)` (section 8.4). No session ID, a missing receiver or
   `E_SESSION_NOT_FOUND`: "This capture is no longer in memory. Start a new capture."
@@ -1377,7 +1386,10 @@ people" layout).
   on its first copy. It is blocked when `fullBytes` is 0 or over `MAX_TRANSFER_BYTES` (the
   texts of version 1). Opening the page does not drop the capture (section 7.6). The save target
   (`getSaveTarget()`) and the settings load next to the summary, before the page is shown, so a
-  Save click needs no `await` before its permission request.
+  Save click needs no `await` before its permission request. The page reads the save target again
+  when it gets the focus back (`focus`, or `visibilitychange` to visible): a folder chosen in
+  Settings meanwhile is named on the Save button and used, unless the Save area says **Saved** or a
+  save is on its way. A target that cannot be read then keeps the one that the page knows.
 - Tray. A row of numbered chips at the top of **For AI** (in both views), one per screenshot, kept
   for the life of the page. States and accessible names (section 8, "done" reads "copied" here):
   idle "Copy screenshot 3"; loading "Copying screenshot 3"; on the clipboard "Screenshot 3 is on
@@ -1424,7 +1436,7 @@ people" layout).
   already on the clipboard. Paste it first." instead of skipping 4. A return with the focus on the
   switch moves the focus to the next chip, so Space copies and does not flip the switch. Leaving
   and coming back while
-  a save is on its way does not count (the permission prompt takes the focus). **Small window** on
+  a save is on its way does not count (the permission prompt takes the focus). **Desktop app** on
   this page disarms it here, so two pages do not both write. A copy on return that the browser
   refuses with `NotAllowedError` while the page has the focus turns the feature off for this page:
   the switch is replaced by "Press Space to copy the next one." and nothing is retried; a failure
@@ -1432,15 +1444,18 @@ people" layout).
   158.0.8127.18 (Windows 11), driven with no debugger on the page: a write on `focus` with no key
   press and `navigator.userActivation.isActive === false` succeeded, after a switch to another
   Chrome window and to another application.
-- Small window (`#<id>&window`, opened 420 × 560 with `chrome.windows.create({ type: 'popup' })`):
+- Small window (`#<id>&window`, opened 420 × 560 with `chrome.windows.create({ type: 'popup' })` by
+  **Desktop app** on the toast, the card or this page):
   the title, "12 AI screenshots from github.com", the chips, the line, the keys, **Save**, the
   switch, the link "Open the full page" (the same hash without `window`, in a tab). No app bar,
   no output switch, no previews, no warnings box. The first chip has the focus (Space copies
   screenshot 1), unless the page was opened to save.
 - Full page in a tab: app bar, title, "Nov 6, 2026, 10:42 AM · 1,500 × 11,980 px", the switch
   **For AI** | **For people**, warnings, the tray and Save, the hint "In a chat tab: press
-  Alt+Shift+V, then paste once per screenshot. In a desktop app: use this page, or open the small
-  window." with the button **Small window**, then the grid (preview, "Screenshot 2 of 5 ·
+  Alt+Shift+V, then paste once per screenshot. In a desktop app or a terminal: use this page, or
+  press Desktop app." with the button **Desktop app** (it opens the small window; tooltip "A small
+  window with the numbers, for apps outside the browser", the name and the tooltip of the toast and
+  the card), then the grid (preview, "Screenshot 2 of 5 ·
   1,500 × 2,576 px", **Copy**, **Save**). For people: **Copy image** (too tall: "Too tall to copy
   as one image. Save it, or copy the AI screenshots."), **Save full image**, size and bytes, and
   the tiles stacked without their overlap (`stackLayout`). The status bar at the bottom (a polite
@@ -1461,11 +1476,16 @@ people" layout).
     error, with "3 of 13 files didn't save." when `failed` is set; the button stays. An error reply
     (`E_BAD_MESSAGE` from an offscreen document without the handler, `E_INTERNAL`) → "Could not
     save the files. Try again."; expired / replaced say so.
-  - On open, from `summary.save`: saved → as above; `needsPermission` / `folderMissing` with
-    auto-save on (or with `&save`) → "Not saved: Pictures › Screenshots needs your permission." /
-    "… is missing."; with `&save` → "One click: Chrome needs it to save to Pictures › Screenshots."
-    (no folder: "One click saves this capture to Downloads.") and the Save button has the focus
-    (`&window&save` too). Not saving is the default: otherwise the page says nothing about it.
+  - On open, from `summary.save`: saved → as above; `needsPermission` with auto-save on → "Not
+    saved: Pictures › Screenshots needs your permission."; `folderMissing` with auto-save on or with
+    `&save` → "Not saved: Pictures › Screenshots is missing. Choose a folder in Settings." and the
+    button is **Open Settings** (a permission request for a folder that is gone cannot succeed); it
+    has the focus with `&save`. Otherwise with `&save` → "One click: Chrome needs it to save to
+    Pictures › Screenshots." (no folder: "One click saves this capture to Downloads.") and the Save
+    button has the focus (`&window&save` too). The folder state counts only while that folder is
+    the chosen one (`SaveInfo.folderLabel` is the label of the save target now): after a new folder,
+    or Downloads, Save works again. Not saving is the default: otherwise the page says nothing
+    about it.
   - **Save** of one screenshot and **Save full image** take the same route with `item` a tile index
     or `'full'`; their outcome goes to the status bar, and the main button keeps its state.
   - **Show in folder** after a save in Downloads: `recallSaveDownload()` (`src/sw/downloads.js`),
@@ -1517,15 +1537,23 @@ browser has not confirmed.
   - Screenshots: AI screenshot size (`tileTier`, two cards with the long edge of the tier), AI
     screenshot detail (`tileDetail`: Compact, Full detail), "Copy screenshot 1 when you finish"
     (`copyOnDone`, on; help "It is ready to paste at once. Turn this off to copy only when you click a
-    number."), "Copy the next screenshot after each paste" (`pasteAdvance`) and "Copy the next screenshot
-    when you come back" (`copyOnFocus`).
+    number."), "Load the next one after each paste" (`pasteAdvance`; help "In a chat tab, you paste once for
+    each screenshot. The card has the same switch.") and "Copy the next one when I come back" (`copyOnFocus`;
+    help "On the capture page and its Desktop app window, for desktop apps and terminals."). The names are the
+    ones of the switch on the card and of the switch on the capture page.
   - Saving: first the folder block (below), then "Save every capture" (`autoSave`, off; help "Off:
     nothing is written to disk until you press Save."), "A save includes the AI screenshots"
     (`saveTiles`), "A save includes the full image" (`saveFull`) and the name of the folder in Downloads
     (`folderName`).
   - **Every key of `Settings` has a control** (`FIELDS` has one entry for each key; a test compares
-    them). `options.js` saves `formToSettings(readForm())`, so a key that the form left out would go back to
-    its default on every save and undo, for one, the copy-on-focus switch of the capture page.
+    them).
+  - **A save writes only what changed in the form.** `options.js` saves `changedSettings(baseline, form)`
+    (the keys whose value, as a setting, differs from the form as it was last loaded or saved), and
+    `saveSettings` merges them into what is stored. So a value that another place changed while the tab was
+    open (the switch "Copy the next one when I come back" of the capture page, another Settings tab) is not
+    written back. The form follows `chrome.storage.onChanged` (`followStored`): a field that the user has not
+    edited shows the stored value, an edit stays and stays unsaved. **Reset to defaults** writes every
+    default on purpose.
   - The two "A save includes" boxes are never both off: unticking the last one that is on ticks the other
     (`keepOneSaveChoice`; `normalizeSettings` enforces the same on stored values). There is no warning
     about "nothing to save".
@@ -1579,13 +1607,14 @@ browser has not confirmed.
   - Any other address: the settings.
 - Welcome page (`setup-ui.js`, the words in `describeWelcome`). It shows the flow and the two keys, and
   says nothing about folders. Heading "Welcome to Spool"; a numbered list: "1. Press Alt+Shift+S and choose
-  the area. Spool scrolls it for you." "2. Press Finish. Screenshot 1 is on your clipboard." "3. Paste it in
+  the area. Spool scrolls it for you." "2. Press Copy. Screenshot 1 is on your clipboard." "3. Paste it in
   your chat."; then "For the rest, press Alt+Shift+V there and paste once per screenshot."; a quiet note about
   the paste key ("Paste with Ctrl+V. Ctrl+Shift+V pastes text only, so the image would vanish."); and one quiet
   line, "Want files as well? Choose a folder in Settings.", whose link opens `#save`. The keys are those of
   `chrome.commands.getAll()`, written for the system (a Mac gets glyphs); a command with no key says to click the
-  toolbar button (start) or to set a key in Settings (paste). The page has no folder button, no "You're set",
-  no "What Spool keeps" card and no first-save counter (`save-actions.js` does not import `src/sw/first-save.js`).
+  toolbar button (start) or to set a key in Settings (paste). Step 2 names the finish button as the control
+  bar shows it with the default settings ("Copy"; a test reads `overlay.js`). The page has no folder button, no
+  "You're set", no "What Spool keeps" card and no first-save counter.
 - The permission prompt and the picker need the click: `requestFolderAccess` and the picker call start in the
   first statement of the click handler, before any `await`.
 
@@ -1684,8 +1713,11 @@ no warning lines: the save reports in `save` only). The rules (section 8.3):
   folder store and `sw/download` are not even asked. `save` is
   `{ location: 'none', label: 'Not saved', files: 0, needsPermission: false }`. A save that the user
   asked for (`offscreen/save-output`, `offscreen/last-save`) has no `autoSave` field.
-- **No folder chosen** (or the folder store cannot be read) → `chrome.downloads` with the layout below
-  under `Downloads/<Settings.folderName>/` (default `Downloads/Spool/`), through `sw/download` (7.9).
+- **No folder chosen** → `chrome.downloads` with the layout below under
+  `Downloads/<Settings.folderName>/` (default `Downloads/Spool/`), through `sw/download` (7.9).
+- **The folder store cannot be read** (`readSaveTarget` throws: IndexedDB failed) → nothing is written:
+  `location: 'none'`, `error: 'Spool could not read where to save. Try again.'`. A folder may be chosen,
+  and Downloads never takes its place.
 - **A folder is chosen** (handle and `subPath` in IndexedDB, 7.5): never Downloads.
   - `folderPermission(handle)` is not `granted` → nothing is written: `location: 'none'`, `files: 0`,
     `needsPermission: true`, `folderLabel`.
@@ -1720,6 +1752,18 @@ no warning lines: the save reports in `save` only). The rules (section 8.3):
 - A name that exists is not replaced: the folder writer adds ` (2)`, ` (3)` … to `<base>` (best
   effort: a file that appears between the check and the write is not seen); `chrome.downloads` uses
   `conflictAction: 'uniquify'`. Saving every file of a capture twice writes once (7.9).
+- **The saves of one capture are one set.** A request with `captureId` (the session ID: finalize and
+  the offscreen handlers pass it) is remembered for the last `MAX_REMEMBERED_CAPTURES` (4) captures: the
+  place (`folder:<label>` or `downloads:<label>`), the base name, and the files that are written. A
+  later save of the same capture to the same place uses the same base name; a save of every file
+  writes only the files that are not written yet, and a save of one item writes that file again. So a retry after a save that stopped part-way writes the files that
+  failed (not a second set " (2)"), and the screenshots saved one at a time go into one capture
+  folder. `SaveInfo.files` counts every file of the request that is written now, from this save or
+  an earlier one. In the chosen folder, a file at the place of a file still to write that this
+  capture did not write is never replaced: the save starts a new set under a free name. In Downloads
+  the written files come from `done` of `sw/download`; without it only the counts are known and
+  nothing is remembered. The saver runs its saves one after the other, so two screenshots saved at
+  the same moment also share one set.
 - `src/offscreen/folder-writer.js`: `getFileHandle(name, { create: true })` makes an **empty** file
   under the final name before `createWritable`. When `createWritable`, `write` or `close` fails, the
   writer aborts the writable and removes that file again (`removeEntry`, best effort), so a failed
@@ -1752,8 +1796,7 @@ save, warnings }` (`sourceHost`: the host name of the captured page, `''` for a 
 error?, failed?, folderLabel? }`: `failed` is the number of files that did not save (with `error`,
 when some did); `folderLabel` is the label of the chosen folder that could not be used (with
 `needsPermission`, `folderMissing` or a write error). `parseSave` (`src/sw/summary.js`) checks and
-copies these fields, `folderMissing` included. The worker sets neither `askFolder` nor `teach` any
-more (deprecated, section 8.3). `ShelfSummary = { tileCount, widthPx, heightPx, createdAt, sourceHost,
+copies these fields, `folderMissing` included. `ShelfSummary = { tileCount, widthPx, heightPx, createdAt, sourceHost,
 saveLabel, thumbnailPngBase64, thumbnailWidthPx, thumbnailHeightPx }`: the part of a summary that the shelf gets
 (`toShelfSummary` in `src/sw/summary.js`). The shelf runs in any tab, so it gets no title, no session ID, no
 warnings and none of the other details of the save. It gets the host name of the captured page (so the user sees where the
@@ -1784,7 +1827,6 @@ page of the token" is the tab and the document that got the config with the toke
 | `page/open-window` | `sessionId` | `{}` (opens `result.html#<sessionId>&window` in a small window) | the page of the session |
 | `page/save` | `sessionId` | `{ save: SaveInfo, opened: boolean }` (`opened`: the capture page opened with `&save`, 7.9) | the page of the session |
 | `page/drop-frame` | `sessionId, index` | `{ dropped: boolean }` | the page of the session |
-| `page/open-options` | `section` (`'save' \| 'setup' \| 'reconnect'`, `OPTIONS_SECTIONS`) | `{}` (opens `options.html#<section>` next to the tab) | any tab |
 | `page/show-in-folder` | `sessionId` | `{}` (reveals the first file of the last save in the file manager; a save in Downloads only) | the page of the session |
 | `page/shelf-info` | `token` | `{ summary: ShelfSummary \| null }` | the page of the token |
 | `page/shelf-get` | `token, item` | `{ pngBase64 }` | the page of the token |
@@ -1839,7 +1881,9 @@ everything below it, so the grant covers all of Pictures, and Spool itself write
 - `getSaveTarget()` → `Promise<{ handle, subPath: string[] } | null>`. `subPath` has at most two names, each
   unchanged by `sanitizePathSegment` (`cleanSubPath`); anything else reads as `[]`. A handle stored without
   a sub path (version 1.0.0) reads as `[]`, so a 1.0.0 user keeps the folder, and nothing is migrated.
-  Never throws.
+  Never throws: a database that fails reads as `null`. For a page that shows the folder.
+- `readSaveTarget()` → the same, but it throws when the database fails: `null` means "no folder chosen" and
+  nothing else. The save step reads with it.
 - `getSaveFolder()` → the handle only (`Promise<FileSystemDirectoryHandle | null>`). Never throws.
 - `setSaveFolder(handle, subPath = [])` stores both in one transaction (an invalid `subPath` is a
   `TypeError`). `clearSaveFolder()` deletes both. Keys in the store `handles` of the database
@@ -1867,8 +1911,8 @@ everything below it, so the grant covers all of Pictures, and Spool itself write
   Screenshots) to show that the browser lets Spool write, and gives `{ handle, subPath }`; `null` when the user
   closes the picker; `SecurityError` for a blocked folder.
 IndexedDB holds the directory handle and the folder names only, never image data. The offscreen document
-calls `getSaveTarget` and `folderPermission` only (and `ensureSubPath`, which asks for nothing); the first
-two never throw into the pipeline: it treats a failure as "no folder". `npm run policy` allows `indexedDB`
+calls `readSaveTarget`, `folderPermission` and `folderExists` only (and `ensureSubPath`, which asks for
+nothing). A target that cannot be read stops the save with an error; it is never "no folder". `npm run policy` allows `indexedDB`
 in this file only, and `showDirectoryPicker` and `requestPermission` in `src/ui/`, `src/options/` and
 `src/result/`.
 
@@ -1983,11 +2027,12 @@ Downloads: 1 to 4 clean segments (`isDownloadPath`), the first one is `folderNam
 `blob:chrome-extension://<own id>/<uuid>`. The SW starts the files one after the other with
 `chrome.downloads.download({ url, filename: path, conflictAction: 'uniquify', saveAs: false })`
 and waits until each one is complete or interrupted (at most 120 s each). `saved` counts the
-complete ones, `rejected` the calls that Chrome refused, `interrupted` the others. The offscreen
+complete ones, `rejected` the calls that Chrome refused, `interrupted` the others; `done` has one
+boolean for each file, in order (true: complete), so a retry downloads only the others. The offscreen
 document revokes the URLs after the reply. The SW keeps the browser's download ID of the first
 complete file in `chrome.storage.session` (`lastSaveDownloadId`, one number, replaced by the next
 save, cleared when the browser closes) for **Show in folder**. The reply to the offscreen document has
-the counts only.
+the counts and `done`, never a download ID.
 
 ### 7.10 Toolbar state, the Welcome page and the shortcut keys
 - **Capturing state** (`src/sw/capturing.js`). While a capture session is open in a tab, the toolbar
@@ -2003,12 +2048,11 @@ the counts only.
   reload of the extension is an `update`) it opens `options.html#welcome` in a new tab. It needs no
   permission and never throws (a tab that cannot open gives `false`). This is the one tab that Spool opens by
   itself; the result tab still never opens by default.
-- **No save question, no teaching toast** (version 2). `page/finish` no longer sets
-  `summary.save.askFolder` or `summary.teach`: nothing is saved by default, and the toast of a long
-  capture stays until the user closes it. `src/sw/teach.js` is gone. Nothing imports
-  `src/sw/first-save.js` (the count `saveFolderAsks` in `chrome.storage.local`) any more, and no
-  code reads or writes `chrome.storage.local`; version 1 counters that an updated install still
-  holds are inert. No image data goes into `chrome.storage`.
+- **No save question, no teaching toast** (version 2). `SaveInfo` has no `askFolder` and
+  `FinishSummary` no `teach`: nothing is saved by default, and the toast of a long capture stays until
+  the user closes it. `src/sw/teach.js` and `src/sw/first-save.js` are gone, and no code reads or
+  writes `chrome.storage.local`; version 1 counters that an updated install still holds are inert. No
+  image data goes into `chrome.storage`.
 - **Shortcut keys.** The worker reads `chrome.commands.getAll()` for each start and puts
   `shortcuts: { start, insert }` into the `PageConfig` as the browser spells them, and `keys` written for the system. Windows and
   Linux give words joined by "+", a Mac gives glyphs with no "+" ("⌃⇧V"); `shortcutParts` in `src/lib/keys.js` reads both on every system and
@@ -2041,8 +2085,17 @@ line when it rewrites that section.
 | `saveTiles`, `saveFull` | boolean | `true`, `true` | What a save includes. Never both `false`: `normalizeSettings` turns `saveTiles` on. |
 
 `settleMs`, `hideOverlays`, `tileTier` and `folderName` are unchanged. A value that version 1 stored
-has none of the new keys, so each gets its default: an existing install stops saving by itself. A
-number that the user chose in version 1 (an overlap of 80) stays.
+has none of the new keys, so each gets its default: an existing install stops saving by itself.
+
+**One-time migration** (`migrateSettings`). Version 1 stored every value at each save, so an install
+that ever saved Settings has the old defaults stored: Auto would stop at 40,000 px. A stored
+`overlapCss` of exactly 80 becomes 160 and a stored `maxHeightCss` of exactly 40,000 becomes 100,000;
+every other stored value is the user's choice and stays, and the other keys are not touched. It runs
+once: the mark `settingsVersion: 2` (in `chrome.storage.sync`) goes into the same `set` call as the
+values, so both are stored or neither is. The worker starts it on `runtime.onInstalled` with the reason
+`update`, and waits for it (`settingsMigrated`, one promise for the life of the worker) before it first
+reads the settings; a worker that stopped before the write runs it again at its next start, and one
+that stopped after it finds the mark. A new install only gets the mark.
 
 ### 8.2 Messages (`src/shared/protocol.js`)
 
@@ -2109,7 +2162,6 @@ The page shows its own text for a code; the message text is the fallback.
   the automatic one, `page/save`, or `offscreen/last-save` with `item: 'all'`. A second save of every
   file after one that wrote all of them writes nothing and returns the same `SaveInfo`. A save of one
   item (`'full'` or a tile index) returns its own `SaveInfo` and does not change the summary.
-- `SaveInfo.askFolder` and `FinishSummary.teach` are deprecated: nothing sets them in version 2.
 
 ### 8.4 The capture page URL (`src/lib/result-url.js`)
 
@@ -2151,5 +2203,4 @@ tray layout, for the small window) and `&save` (opened to save: the Save button 
 
 `SHELF_TOKEN_TTL_MS` is `LAST_CAPTURE_TTL_MS` (60 min): a tray stays usable for as long as its
 capture. `RESULT_VIEWS`, `RESULT_FLAGS`, `SAVE_ITEM_ALL` and `TILE_DETAILS` are in
-`src/shared/constants.js`. `MAX_STICKY_LONG_TOASTS` is deprecated (the toast of a long capture always
-stays). The command `insert-capture` keeps its name and its key (a user's own key binding is kept).
+`src/shared/constants.js`. The command `insert-capture` keeps its name and its key (a user's own key binding is kept).

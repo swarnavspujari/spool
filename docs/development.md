@@ -74,6 +74,29 @@ Notes:
   the machine is quiet.
 - The browser must be able to show a tab, because `captureVisibleTab` needs a visible tab.
 
+### Helpers of the end-to-end specs
+
+- **The shortcuts.** Chrome's extension shortcuts (Alt+Shift+S, Alt+Shift+V) cannot be pressed through
+  Playwright: its key presses go to the page, not to the browser's command handler. The specs start
+  the commands through the worker of the test copy instead: `startCapture(page)` and
+  `startShelf(page)` in `e2e/fixtures.js` bring the tab to the front and call
+  `globalThis.__spoolTest.startCapture` or `startShelf` with the active tab, as the command does. A
+  person presses the real keys before a release.
+- `captureChatAndFinish(page, server, { bands, auto, query })` in `e2e/post-capture.js` captures the
+  chat panel and presses Enter (the finish button). `auto: true` is the flow of a user: Auto starts by
+  itself (`autoStart` is on by default) and goes down to the end; only when a spec turned `autoStart`
+  off does the helper press A (A while Auto runs would stop it). `auto: false` turns `autoStart` off
+  first, keeps the other settings, and steps with Space.
+- `changeSettings(context, changes)` in the same file changes some settings and keeps the others.
+- `dismissToast(page)` in `e2e/driver.js` closes the toast. The toast of a capture that is one
+  screenshot closes with Esc. The toast of a longer capture stays: it takes Esc only while the pointer
+  is over it or the focus is inside, so the helper clicks its close button ("Close (Esc)"), as a user
+  does.
+- `pressCardButton(page, name)` clicks a button of the toast or the card in the middle of its box,
+  once the box stands still, and waits until the button is on (`{ even: 'disabled' }` clicks one that
+  is off, to prove that the click does nothing). `hoverCardButton(page, name)` only moves the pointer
+  over it: a card that stays takes Esc only while the pointer is over it.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `main`, on every pull request and on demand. A new
@@ -222,7 +245,14 @@ change to the list of forbidden keys needs its own review.
   Where a behaviour depends on them (the first write of the card, the copy on return), the specs say
   what they could not cover, and [browser-behavior.md](browser-behavior.md) lists the checks that a
   person does by hand.
-- `src/sw/first-save.js` is no longer imported by any file. It is a leftover of version 1.
 - A page script writes the clipboard in a trusted gesture. The exceptions are the first screenshot
   of a visible card and the next one after a trusted image paste. Never read the clipboard, and never
-  make a `ClipboardEvent` or a `DataTransfer` in `src/`.
+  make a `ClipboardEvent`, a `DragEvent` or a `DataTransfer` in `src/`: the policy check allows it in
+  no file.
+- A save never goes to Downloads while a folder may be chosen. The save step reads the target with
+  `readSaveTarget`, which throws when IndexedDB fails; `getSaveTarget` (null on a failure) is for
+  pages that only show the folder.
+- The service worker must not call a `chrome.*` API while its script first runs (a unit test checks
+  it). The settings migration runs on `runtime.onInstalled` and before the first read of the
+  settings, not at start-up. The test copy holds back `runtime.onInstalled`, so in end-to-end tests
+  the migration runs at the first read.
