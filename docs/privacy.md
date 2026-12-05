@@ -58,8 +58,8 @@ screenshot to the clipboard. Other programs that run on your computer can read t
 your system may keep a clipboard history. Spool never reads the clipboard. It does read the list of
 types of a paste event in the tab where a numbered row is open, so that it can tell an image paste
 from a text paste. It reads nothing else of the paste. You can turn the copy on finish off in
-Settings with "Copy screenshot 1 when you finish", and the copy after each paste off with "Copy
-the next screenshot after each paste".
+Settings with "Copy screenshot 1 when you finish", and the copy after each paste off with "Load
+the next one after each paste".
 
 ## What Spool stores
 

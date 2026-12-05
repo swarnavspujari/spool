@@ -89,8 +89,8 @@ author, because computed names and aliases get past it. Review is the control fo
   handle. No `localStorage`, `sessionStorage`, Cache Storage or origin private file system. File
   pickers only in `src/options/` and `src/ui/`. `requestPermission` only in `src/options/`,
   `src/result/` and `src/ui/`. No `clipboard.read` and no `clipboard.readText`. Spool only writes
-  the clipboard. No `new ClipboardEvent` and no `new DragEvent` anywhere in `src/`: Spool makes no
-  synthetic paste or drop. (Reading `event.clipboardData.types` in a trusted `paste` event is
+  the clipboard. No `new ClipboardEvent`, `new DragEvent` or `new DataTransfer` anywhere in `src/`,
+  and no file is exempt: Spool makes no synthetic paste or drop. (Reading `event.clipboardData.types` in a trusted `paste` event is
   allowed. Reading its items, files or data is not.)
 - **Test hooks.** The names `spoolDebug` and `__spoolTest` do not appear in `src/`. Only
   `e2e/build-extension.mjs` adds them, to its own copy of the extension.

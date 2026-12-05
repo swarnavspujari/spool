@@ -231,9 +231,9 @@ where it was, the anchors did not move, so the shift is 0.
 
 Each stored frame is the reference of the next one: its position in the content, its `scrollTop` and
 its anchors. The first frame has `contentY` from the formulas of section 4.3, minus the lowest value
-of the scroll range. When it is not at the top of the range, Spool adds `maxHeightCss`, so the frames
-that Auto takes later while going up keep a position of 0 or more, even when content loads above.
-Every later frame has the `contentY` of the reference plus the shift since the reference.
+of the scroll range: its place in the range. Every later frame has the `contentY` of the reference
+plus the shift since the reference. Only the differences between the frames count, so content that
+loads above while Auto goes up simply gets a negative `contentY`.
 
 The range of a target is not always `0 .. scrollHeight − clientHeight`. A chat that opens at the
 newest message often uses `flex-direction: column-reverse`, where `scrollTop` is 0 at the bottom and
@@ -344,10 +344,15 @@ the queue waits 600 ms and tries again. It tries at most 3 more times.
 | The user presses Finish or Cancel while Auto runs | Auto finishes the current step. Then it ends. |
 | The user presses Auto again | Auto finishes the current step. Then it stops. |
 
-Auto goes both ways. It steps down from where it starts to the end of the content, then, when the
-frame that is highest in the content was not at the top of the range when it was taken, it goes back
-to that frame and steps up to the top. A start at the bottom (a chat that opens at the newest
-message) makes the way down end at once. A start at the top has no way up. The covered height is the
+Auto goes both ways. It goes back to the frame that is lowest in the content and steps down to the
+end of the content, then, when the frame that is highest in the content was not at the top of the
+range when it was taken, it goes back to that frame and steps up to the top. A start at the bottom
+(a chat that opens at the newest message) makes the way down end at once. A start at the top has no
+way up. Each way starts from the stored frame at its own end, so manual steps in between do not make
+Auto walk over stored rows (three duplicates would stop it). Once a step down reached the end, Auto
+pressed again (after Stop, a tab switch, or manual steps) goes only up, from the highest frame, while
+there is content above it. A frame stored below all the others means the end moved, and the next
+Auto goes down first again. The covered height is the
 height between the top of the highest stored frame and the bottom of the lowest stored frame. A
 duplicate frame (a stored slice has the same place and height) is not stored, so it does not count
 toward the covered height.
@@ -676,6 +681,8 @@ user presses **Save** on the toast (`page/save`), or the user saves on the captu
      missing. A failed write removes the empty file that `getFileHandle` made first.
    - **It never falls back to Downloads.** The capture stays in memory (section 7.8), and one click
      on the capture page asks for the permission and then saves.
+   - The folder store cannot be read (IndexedDB failed): it writes nothing and returns an error. A
+     folder may be chosen, so "could not read" is never taken for "no folder".
 2. **No folder is chosen.** `chrome.downloads`, through the service worker. The offscreen document
    makes `blob:` URLs and sends them with `sw/download`. The worker starts each file with
    `conflictAction: 'uniquify'` and `saveAs: false`. The path is relative to Downloads and starts
@@ -709,6 +716,10 @@ the title is cleaned and cut to 48 characters:
 
 The settings `saveTiles` and `saveFull` are never both off. A name that exists is not replaced. The
 folder writer adds ` (2)`, ` (3)` to `<base>`, and the downloads API does the same with `uniquify`.
+The saves of one capture are one set: the saver remembers, for the last few captures, the place, the
+base name and the files that are written. A retry after a save that stopped part-way writes only the
+files that failed, and screenshots saved one at a time go into one capture folder. A file that this
+capture did not write is never replaced: the save then starts a new set under a free name.
 If Chrome refuses the first download (for example "Invalid filename"), Spool tries the whole set once
 more with a `base` without the title. The file name cleaner is idempotent, because the download check
 compares a name with its own cleaned form.
@@ -719,7 +730,12 @@ URL needs the bytes in a message and a copy in the worker.
 ### 7.4 First run
 
 `runtime.onInstalled` with the reason `install` opens `options.html#welcome`. An update, a reload or
-a browser update opens nothing. The Welcome page shows three steps (start with the key and choose
+a browser update opens nothing. An update to version 2 moves the stored values that are the old
+defaults of version 1 (overlap 80, maximum length 40,000) to the new defaults, once; any other stored
+value stays. The mark is written in the same storage call as the values, and the worker also runs
+the migration before it first reads the settings, so a stop part-way is finished at the next start.
+The Settings page saves only the values that changed in its form and follows the storage while it
+is open, so a switch turned on the capture page meanwhile is not undone. The Welcome page shows three steps (start with the key and choose
 the area, press the finish button, paste), then "For the rest, press Alt+Shift+V there and paste
 once per screenshot", a note that Ctrl+Shift+V pastes text only, and one quiet line that leads to
 the folder setting in Settings. It asks for no folder, and says nothing that the browser has not
@@ -809,7 +825,8 @@ the toast have **Desktop app**.
 ### 7.7 The capture page and the small window
 
 The capture page opens only when the user asks: **Open** on the toast or the card, **Desktop app**
-or **Small window**, or **Save** when a folder needs a click (`#<sessionId>&save`). The hash is
+(on the toast, the card or the capture page: the small window), or **Save** when a folder needs a
+click (`#<sessionId>&save`). The hash is
 `#<sessionId>[&window][&save]`. The page reads the outputs of the last capture from the offscreen
 document and assembles nothing.
 
@@ -823,7 +840,10 @@ document and assembles nothing.
   when the user comes back from pasting.
 - **Save** is one button with the place in its label ("Save to Pictures › Screenshots" or "Save to
   Downloads"). With a chosen folder, the first step of the click is `requestFolderPermission`, so the
-  browser's prompt has its click. Then the page sends `offscreen/last-save`.
+  browser's prompt has its click. Then the page sends `offscreen/last-save`. When the chosen folder
+  is gone, the button is **Open Settings**: asking for access to a folder that is gone cannot help.
+  The page reads the save target again when it gets the focus back, so a folder chosen in Settings
+  meanwhile is the one that Save names and uses.
 
 Opening the page does not drop the last capture.
 
@@ -906,7 +926,8 @@ It never creates the offscreen document. A repeat is safe.
 | The clipboard write fails | Page agent and service worker | The toast says "Not copied", with the reason ("This page blocks copying. Open the capture page and copy there."). The numbers try again, and **Open** and **Desktop app** give another way. |
 | The image is over 40 MiB | Service worker (`E_SESSION_TOO_LARGE`) | "This image is too large to copy. Use the AI screenshots." |
 | The chosen save folder is not allowed now | Offscreen document | Nothing is written. `save.needsPermission` is set. The toast says "Not saved: <place> needs your permission." (with `autoSave`), or **Save** opens the capture page for one click. Never Downloads. |
-| The chosen save folder is gone | Offscreen document | Nothing is written. `save.folderMissing` is set. "Not saved: <place> is missing." |
+| The chosen save folder is gone | Offscreen document | Nothing is written. `save.folderMissing` is set. "Not saved: <place> is missing." The capture page offers **Open Settings**. |
+| The folder store cannot be read | Offscreen document | Nothing is written, never Downloads. "Spool could not read where to save. Try again." |
 | The save fails | Offscreen document | The summary has `save.error`. The toast says "Could not save the files." |
 | The capture was replaced, or expired | Offscreen document (`E_CAPTURE_REPLACED`, `E_CAPTURE_EXPIRED`) | "A newer capture replaced this one." or "This capture has expired. Capture again with Alt+Shift+S." |
 | The card token ended | Offscreen document | "This capture has expired here. Press Alt+Shift+V again." or "A newer capture exists. Press Alt+Shift+V again." |
@@ -1019,8 +1040,9 @@ The test copy of the extension:
 - The copy moves `src/sw/service-worker.js` to `src/sw/service-worker.original.js`. A generated
   file with the old name loads a hook, then the original worker. The hook records the messages
   that the worker receives and sends: the type, the result, the error code and a few numbers. It
-  records no image data. It publishes `globalThis.__spoolTest` with `startCapture`, `events`,
-  `counts` and `fireInstalled`. The hook holds back the `runtime.onInstalled` listeners, because
+  records no image data. It publishes `globalThis.__spoolTest` with `startCapture`, `startShelf`,
+  `events`, `counts` and `fireInstalled`. Playwright cannot press Chrome's extension shortcuts
+  (its keys go to the page), so the specs start both commands through these two functions. The hook holds back the `runtime.onInstalled` listeners, because
   every test profile is a new install and the Welcome page would change what the tests count.
 - The copy adds a debug hook to its own capture page. The production page has no such hook.
 - The worker URL stays the same, because the manifest still points to `src/sw/service-worker.js`.

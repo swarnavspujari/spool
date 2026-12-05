@@ -11,7 +11,7 @@
  * picked folder itself, as before.
  *
  * The page that picks the folder is an extension page, in a click. The offscreen document only
- * reads the target and the permission state (`getSaveTarget`, `folderPermission`). It never asks
+ * reads the target and the permission state (`readSaveTarget`, `folderPermission`). It never asks
  * for permission: `requestFolderPermission` and `requestFolderAccess` need a click, and only the
  * options page and the capture page have one. The browser ends a folder permission when the last
  * Spool tab closes (unless the user chose "Allow on every visit"), so a state of `prompt` is normal

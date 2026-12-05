@@ -189,7 +189,7 @@ has two views of the last capture:
 
 - **For AI** has the numbered row, the keys, the switch "Copy the next one when I come back", **Save**,
   and a grid of the AI screenshots, each labelled "Screenshot 2 of 5", with **Copy** and **Save**.
-  **Small window** opens the small window.
+  **Desktop app** opens the small window, as on the toast and the card.
 - **For people** shows the full image in a scroll area, with **Copy image** and **Save full image**.
 
 The keys on the capture page work when no text box has the focus: digits copy that screenshot,
@@ -300,8 +300,8 @@ Settings has three groups and a Shortcut section.
 | AI screenshot size | High resolution | High resolution or Standard | How Spool cuts the tall image for your AI. |
 | AI screenshot detail | Compact | Compact or Full detail | Compact makes about half as many screenshots on a scaled display. |
 | Copy screenshot 1 when you finish | On | On or off | It is ready to paste at once. Turn this off to copy only when you click a number. |
-| Copy the next screenshot after each paste | On | On or off | In a chat tab, you paste once for each screenshot. |
-| Copy the next screenshot when you come back | On | On or off | In the small capture window, for desktop apps. |
+| Load the next one after each paste | On | On or off | In a chat tab, you paste once for each screenshot. The card has the same switch. |
+| Copy the next one when I come back | On | On or off | On the capture page and its Desktop app window, for desktop apps and terminals. |
 
 Some systems keep a history of what you copy (Windows, and a Mac with Universal Clipboard). Turn off
 "Copy screenshot 1 when you finish" to copy only when you click a number.
