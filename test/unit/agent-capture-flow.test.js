@@ -685,6 +685,174 @@ describe('Auto goes both ways and starts by itself', () => {
     assert.equal(h.frames().length, before + 1);
   });
 
+  describe('Auto pressed again goes on where the content is still missing', () => {
+    /**
+     * Makes the fake service worker answer like the real one for a frame at a place that is stored
+     * already: a duplicate (index -1), nothing stored.
+     * @param {ReturnType<typeof harness>} h
+     */
+    function storeLikeTheWorker(h) {
+      /** @type {number[]} */
+      const stored = [];
+      h.captureHook(() => {
+        const y = h.frames().at(-1).contentY;
+        if (stored.some((at) => Math.abs(at - y) <= 1)) {
+          h.queue(MSG.PAGE_CAPTURE_FRAME, {
+            ok: true,
+            intake: {
+              index: -1,
+              sliceCount: stored.length,
+              totalHeightPx: stored.length * 600,
+              tileCount: 1,
+              seam: { status: 'duplicate' },
+            },
+          });
+        } else {
+          stored.push(y);
+        }
+      });
+      return stored;
+    }
+
+    /** Stops Auto (its button) while the step after the `n`-th up frame settles. @param {ReturnType<typeof harness>} h @param {number} n */
+    function stopAfterUpFrames(h, n) {
+      h.settleHook(() => {
+        if (h.frames().filter((/** @type {any} */ f) => f.direction === 'up').length !== n) return;
+        h.settleHook(null);
+        h.handlers()?.onCommand('auto');
+      });
+    }
+
+    const ALL = [0, 100, 400, 700, 1000, 1300, 1600, 1900, 2000].map((top) => top + OFFSET);
+    /** @param {number[]} stored */
+    const sorted = (stored) => [...stored].sort((a, b) => a - b);
+
+    it('Stop on the way up, then Auto: it goes on up from the highest frame, not down', async () => {
+      const h = harness({}, { scrollTop: 1000 });
+      const stored = storeLikeTheWorker(h);
+      await h.begin();
+      stopAfterUpFrames(h, 1);
+      await h.cmd('auto');
+      assert.equal(h.page.scrollTop, 400, 'stopped after the frame at 400');
+      const before = h.frames().length;
+      await h.cmd('auto');
+      assert.deepEqual(log(h).slice(before), [
+        ['up', 100 + OFFSET],
+        ['up', OFFSET],
+      ]);
+      assert.equal(h.status().message, 'Reached the top.');
+      assert.deepEqual(sorted(stored), ALL);
+    });
+
+    it('a tab switch on the way up, then Auto: the missed frame first, then up to the top', async () => {
+      const h = harness({}, { scrollTop: 1000 });
+      const stored = storeLikeTheWorker(h);
+      await h.begin();
+      const hidden = { ok: false, error: { code: ERR.TAB_NOT_VISIBLE, message: 'hidden' } };
+      h.captureHook((n) => {
+        // The second up frame (at 400) meets a hidden tab.
+        if (n === 7) h.queue(MSG.PAGE_CAPTURE_FRAME, hidden);
+        else if (n < 7) stored.push(h.frames().at(-1).contentY);
+      });
+      await h.cmd('auto');
+      assert.equal(h.status().message, 'Go back to this tab to continue.');
+      storeLikeTheWorker(h).push(...stored);
+      const before = h.frames().length;
+      await h.cmd('auto');
+      assert.deepEqual(log(h).slice(before), [
+        ['up', 400 + OFFSET],
+        ['up', 100 + OFFSET],
+        ['up', OFFSET],
+      ]);
+      assert.equal(h.status().message, 'Reached the top.');
+    });
+
+    it('a manual step down between two Auto runs: Auto goes back to the highest frame and up', async () => {
+      const h = harness({}, { scrollTop: 1000 });
+      const stored = storeLikeTheWorker(h);
+      await h.begin();
+      stopAfterUpFrames(h, 1);
+      await h.cmd('auto');
+      await h.cmd('down'); // over a stored row: a duplicate
+      assert.equal(h.page.scrollTop, 700);
+      const before = h.frames().length;
+      await h.cmd('auto');
+      assert.deepEqual(log(h).slice(before), [
+        ['up', 100 + OFFSET],
+        ['up', OFFSET],
+      ]);
+      assert.equal(h.status().message, 'Reached the top.');
+      assert.deepEqual(sorted(stored), ALL);
+    });
+
+    it('manual steps up before Auto: it goes down from the lowest frame, then up', async () => {
+      const h = harness({}, { scrollTop: 1000 });
+      const stored = storeLikeTheWorker(h);
+      await h.begin();
+      for (let i = 0; i < 3; i++) await h.cmd('up'); // 700, 400, 100
+      const before = h.frames().length;
+      await h.cmd('auto');
+      assert.deepEqual(log(h).slice(before), [
+        ['down', 1300 + OFFSET],
+        ['down', 1600 + OFFSET],
+        ['down', 1900 + OFFSET],
+        ['down', 2000 + OFFSET],
+        ['up', OFFSET],
+      ]);
+      assert.equal(h.status().message, 'Reached the top.');
+      assert.deepEqual(sorted(stored), ALL);
+    });
+
+    it('a tab switch on the way down, then Auto: down from there, then up', async () => {
+      const h = harness({}, { scrollTop: 1000 });
+      const stored = storeLikeTheWorker(h);
+      await h.begin();
+      const hidden = { ok: false, error: { code: ERR.TAB_NOT_VISIBLE, message: 'hidden' } };
+      h.captureHook((n) => {
+        if (n === 3) h.queue(MSG.PAGE_CAPTURE_FRAME, hidden); // the frame at 1600
+        else stored.push(h.frames().at(-1).contentY);
+      });
+      await h.cmd('auto');
+      storeLikeTheWorker(h).push(...stored);
+      const before = h.frames().length;
+      await h.cmd('auto');
+      assert.deepEqual(
+        log(h).slice(before).map(([d]) => d),
+        ['down', 'down', 'down', 'up', 'up', 'up', 'up'],
+      );
+      assert.deepEqual(log(h).at(before), ['down', 1600 + OFFSET], 'the missed frame first');
+      assert.equal(h.status().message, 'Reached the top.');
+    });
+
+    it('everything captured, then Auto: it checks the end from the lowest frame and adds nothing', async () => {
+      const h = harness({}, { scrollTop: 1000 });
+      storeLikeTheWorker(h);
+      await h.begin();
+      await h.cmd('auto');
+      const before = h.frames().length;
+      await h.cmd('auto');
+      assert.equal(h.frames().length, before, 'no frame: the end is where it was');
+      assert.equal(h.status().atEnd, true);
+      assert.notEqual(h.status().message, 'No new content found.');
+    });
+
+    it('a panel that moved before the second frame: the end reached before it does not count', async () => {
+      const h = harness({}, { scrollTop: 2000 });
+      await h.begin();
+      await h.cmd('down'); // the end: no frame
+      assert.equal(h.status().atEnd, true);
+      h.layout.box = { ...h.layout.box, y: BOX.y - 40 }; // the area follows on the next frame
+      await h.cmd('up');
+      assert.deepEqual(h.messages(MSG.PAGE_DROP_FRAME).map((m) => m['index']), [0]);
+      const before = h.frames().length;
+      await h.cmd('auto');
+      // The frame at the end was dropped with the old area: Auto goes down to it again, then up.
+      assert.equal(log(h)[before]?.[0], 'down', 'the end is captured again');
+      assert.equal(h.page.scrollTop, 0);
+      assert.equal(h.status().message, 'Reached the top.');
+    });
+  });
+
   it('says the length limit with the number of the setting', async () => {
     const h = harness({ maxHeightCss: 1000 });
     await h.begin();

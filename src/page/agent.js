@@ -124,6 +124,11 @@
    * @property {FrameRef | null} ref    The last stored frame: the next frame is placed from it.
    * @property {FrameRef | null} topRef The stored frame that is highest in the content: Auto goes
    *   back to it for its way up.
+   * @property {FrameRef | null} bottomRef The stored frame that is lowest in the content: Auto goes
+   *   back to it for its way down.
+   * @property {boolean} bottomDone  A step down reached the end of the content. Auto then goes only
+   *   up. Cleared when a later frame adds content below every stored frame, and when the area
+   *   follows a panel that moved.
    * @property {{ offset: number | null, direction: Direction }} tried  Where the last frame that
    *   was taken or tried lies from `ref`: the anchor shift then (0 for `ref` itself; null when it
    *   could not be measured) and the anchors it was measured with. A step starts there.
@@ -730,9 +735,12 @@
     s.lastStored = intake.index >= 0;
     if (s.lastStored) {
       s.storedIndex = intake.index;
+      // Content below every stored frame: the end that a step reached earlier is not the end.
+      if (meta.contentY > s.maxContentY) s.bottomDone = false;
       s.minContentY = Math.min(s.minContentY, meta.contentY);
       s.maxContentY = Math.max(s.maxContentY, meta.contentY);
       if (s.topRef === null || meta.contentY < s.topRef.contentY) s.topRef = ref;
+      if (s.bottomRef === null || meta.contentY > s.bottomRef.contentY) s.bottomRef = ref;
     }
     const coveredCss = s.maxContentY + area.rect.height - s.minContentY;
     if (coveredCss >= s.settings.maxHeightCss) {
@@ -884,6 +892,8 @@
     s.totals = { slices: 0, heightPx: 0, tiles: 0 };
     s.ref = null;
     s.topRef = null;
+    s.bottomRef = null;
+    s.bottomDone = false;
     s.storedIndex = null;
     s.minContentY = Infinity;
     s.maxContentY = -Infinity;
@@ -1040,6 +1050,7 @@
     if (Math.abs(moved) < END_EPSILON_CSS) {
       // The overlay shows "End of panel" for the bottom (atEnd). The top gets a message.
       s.endHit = direction === 'down';
+      if (direction === 'down') s.bottomDone = true;
       publish(s, 'info', direction === 'down' ? '' : TEXT.endUp);
       return 'end';
     }
@@ -1070,23 +1081,45 @@
   }
 
   /**
-   * Auto mode, in two phases: down to the end of the content; then, when the highest frame stored
-   * so far was not at the top of the scroll range, back to that frame (it is stored: the next
-   * frame is an up step from it) and up to the top. A start at the bottom ends the first phase at
-   * once; a start at the top has no second phase. The length limit, an error, a pause request,
-   * Done, Cancel or Stop end both.
+   * Makes a stored frame the one that the next step starts from: the next step scrolls back to it
+   * first (`resync`), then on in its direction. Nothing changes when it is that frame already, so a
+   * frame that is still to be taken again (Session.retry) is taken first.
+   * @param {Session} s
+   * @param {FrameRef} ref
+   */
+  function resumeFrom(s, ref) {
+    if (s.ref === ref) return;
+    s.ref = ref;
+    s.tried = { offset: 0, direction: 'initial' };
+    s.lastScrollTop = ref.scrollTop;
+    // The frame that was not stored lies between stored frames: nothing is missing there.
+    s.retry = null;
+  }
+
+  /**
+   * Auto mode, in two phases: down from the lowest stored frame to the end of the content; then,
+   * when the highest stored frame was not at the top of the scroll range, back to that frame (it is
+   * stored: the next frame is an up step from it) and up to the top. A start at the bottom ends the
+   * first phase at once; a start at the top has no second phase. Each phase starts from the stored
+   * frame at its own end, so a manual step in between does not make Auto walk over stored rows.
+   * When a step down reached the end already (an earlier Auto, or a manual step) and there is still
+   * content above, Auto goes only up: pressed again after a pause or a Stop on the way up, it goes
+   * on from the highest stored frame. The length limit, an error, a pause request, Done, Cancel or
+   * Stop end both.
    * @param {Session} s
    * @param {Area} area
    */
   async function autoLoop(s, area) {
-    s.autoPhase = 'down';
-    publish(s, 'info', TEXT.autoDown);
-    if ((await autoRun(s, area, 'down')) !== 'end') return;
+    const upLeft = () => s.topRef !== null && !s.topRef.atTop;
+    if (!s.bottomDone || !upLeft()) {
+      s.autoPhase = 'down';
+      publish(s, 'info', TEXT.autoDown);
+      if (s.bottomRef) resumeFrom(s, s.bottomRef);
+      if ((await autoRun(s, area, 'down')) !== 'end') return;
+    }
     const top = s.topRef;
     if (!top || top.atTop || isClosed(s) || s.pendingEnd !== null || s.autoStop) return;
-    s.ref = top;
-    s.tried = { offset: 0, direction: 'initial' };
-    s.lastScrollTop = top.scrollTop;
+    resumeFrom(s, top);
     s.endHit = false;
     s.autoPhase = 'up';
     publish(s, 'info', TEXT.autoUp);
@@ -1525,6 +1558,8 @@
         lastScrollTop: null,
         ref: null,
         topRef: null,
+        bottomRef: null,
+        bottomDone: false,
         tried: { offset: null, direction: 'initial' },
         storedIndex: null,
         autoPhase: 'down',
