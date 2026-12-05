@@ -52,18 +52,29 @@ copy keeps this URL.
       is registered (SW shows the `!` badge). `start()` does nothing for a malformed config.
 4. Agent shows the selection overlay. The user drags a box, or clicks a panel.
 5. Agent finds the scroll target and clips the box to the target's visible box and to the
-   viewport. It sends `page/session-open`. SW reads the tile tier from the settings, then calls
+   viewport. It records the window size and the target's visible box (the layout of the
+   session). It sends `page/session-open`. SW reads the tile tier from the settings, then calls
    `ensureAndSend` of the offscreen client: it creates the offscreen document when needed and
    sends `offscreen/session-open` under one lock, so `closeIfIdle` cannot close the document in
    between. When nothing is left of the box, or SW refuses the session, the agent shows the
    error and calls `beginSelect()` again.
-6. Agent captures the initial frame (see section 5), then waits for commands. When this capture
-   fails, the next step captures the initial frame first.
-7. Each step: agent first puts the target back at the scroll position of the last frame, when
-   something else moved it (a wheel notch that reached the page, a key): the next frame is then
-   measured from the last one, and the offscreen document does not refuse it as "The page moved
-   too far". Then it scrolls the target, waits, then sends `page/capture-frame`. The agent sends
-   no frame when the box no longer fits the viewport (the window was resized). It shows an error.
+6. Agent captures the initial frame (see section 5). With the setting `autoStart` (on by default)
+   Auto starts as soon as that frame is stored; otherwise the agent waits for commands. When this
+   capture fails, Auto does not start and the next step captures the initial frame first.
+7. Each step: agent first puts the content back where the last frame was taken, when something
+   else moved it (a wheel notch that reached the page, a key): the next frame is then measured
+   from the last one, and the offscreen document does not refuse it as "The page moved too far".
+   "Moved" is measured with anchors (elements of the content, section 5); scroll anchoring, which
+   changes `scrollTop` without moving the content, is not a move. Then it scrolls the target,
+   waits, and sends `page/capture-frame` with a `contentY` that is the `contentY` of the last
+   stored frame plus how far the anchors moved (the `scrollTop` difference when no anchor is
+   left). After the reply it measures again: when the content, the window or the target's box
+   moved by more than 1 CSS px while the frame was taken, it sends `page/drop-frame` for that frame
+   and takes it again (at most twice); an error reply or `dropped: false` keeps the frame, with a
+   warning. The agent sends no frame when the window or the target's box changed size by more
+   than 1 CSS px since the selection: it stops Auto and shows an error. A box that only moved (a
+   header collapsed) is followed while at most one frame is stored (that frame is dropped and the
+   initial frame taken again); later it is the same error.
    SW needs the offscreen document (else `E_SESSION_NOT_FOUND`). It then registers a temporary
    `tabs.onActivated` listener for the window of the sender, checks that the tab is the active
    tab of its window, calls `captureVisibleTab` (rate-limited), checks again, and removes the
@@ -513,7 +524,8 @@ guard would keep stale code. The SW does not inject while an agent is active (st
 No module syntax. No globals except `__spool`. Types for the namespace are in
 `types/page-globals.d.ts` (the namespace and the capture side) and `types/page-cards.d.ts` (the cards). `ns.overlayHosts` is a `Set` of the overlay hosts that this world made
 and did not remove (see `overlay.js`). `ns.cardHosts` is the same for the toast and the shelf (see
-`ui-kit.js`). The files are injected in this order (`PATHS.pageScripts`): `page-lib.js`,
+`ui-kit.js`). The overlay scanner and the anchors of `page-lib.js` never use an element inside one
+of these hosts. The files are injected in this order (`PATHS.pageScripts`): `page-lib.js`,
 `ui-kit.js`, `overlay.js`, `toast.js`, `shelf.js`, `agent.js`.
 
 ### Names that the page can shadow (DOM clobbering)
@@ -533,9 +545,10 @@ isolated world. So every page script follows these rules:
   `.call`/`.apply`. These are: `Document.prototype` (`documentElement`, `body`,
   `scrollingElement`, `title`, `elementsFromPoint`, `createTreeWalker`, `createElement`,
   `createTextNode`, `querySelectorAll`), `ShadowRoot.prototype` (`host`, `elementsFromPoint`),
-  `Node.prototype` (`parentElement`, `nodeType`, `getRootNode`), `Element.prototype`
-  (`shadowRoot`, `assignedSlot`, `clientLeft`, `clientTop`, `clientWidth`, `clientHeight`,
-  `scrollHeight`, `scrollTop`, `scrollTo`, `getBoundingClientRect`, `append`) and the `style`
+  `Node.prototype` (`parentElement`, `nodeType`, `getRootNode`, `isConnected`,
+  `compareDocumentPosition`), `Element.prototype` (`shadowRoot`, `assignedSlot`, `clientLeft`,
+  `clientTop`, `clientWidth`, `clientHeight`, `scrollHeight`, `scrollTop`, `scrollTo`,
+  `getBoundingClientRect`, `append`), `HTMLElement.prototype` (`offsetWidth`) and the `style`
   getter of `HTMLElement.prototype` and `SVGElement.prototype`. Without a prototype (a unit test
   with a fake DOM) the plain property is used.
 - Built-ins of the global (`innerWidth`, `getComputedStyle`, `chrome`) are own properties:
@@ -561,30 +574,77 @@ isolated world. So every page script follows these rules:
 - `getScrollTop(t)`, `maxScrollTop(t)`, `setScrollTop(t, top)` (instant; ignores
   `scroll-behavior`), `contentYOf(t, rect)` (= scrollTop + rect.y − box.y for elements,
   scrollY + rect.y for the document).
+- `scrollRange(t)` → `{ min, max }`: the real range of `scrollTop`. Usually `0 .. scrollHeight −
+  clientHeight`; for an element target that is a flex column in reverse (`flex-direction:
+  column-reverse`, the chat layout that opens at the newest message), or whose `scrollTop` is
+  negative, it is `−(scrollHeight − clientHeight) .. 0` (the top is the negative end).
+- `targetBox(t)` → `Rect | null`: the target's box on screen now (the same visible client box as
+  `findScrollTarget` gives; the viewport without scrollbars for the page; null when nothing of it
+  is on screen).
+- `scrollbarTakesSpace(el)` → boolean: true when the vertical scrollbar of `el` takes room beside
+  the content (`offsetWidth − clientWidth −` the left and right borders is more than 2 CSS px; for
+  `<html>` or the scrolling element: `innerWidth − clientWidth` of `<html>`). An overlay
+  scrollbar, or none, takes no room. Never throws (false when it cannot tell).
 - `createOverlayScanner(ignore: Element | null, target: ScrollTarget)` →
-  `{ collect(rect: Rect): Array<{ el: Element, kind: 'fixed' | 'sticky' }> }`. `collect` returns
-  each pinned element (computed `position` `fixed` or `sticky`, given as `kind`) whose border box
-  meets `rect` (viewport coordinates, clipped to the viewport). It never returns `ignore` or its
-  descendants, `html`, `body`, `target.el` or any ancestor of `target.el` (a fixed app wrapper
-  that holds the scroller: hiding it would hide the capture). Two sources are merged:
+  `{ collect(rect: Rect): Array<{ el: Element, kind: 'overlay' | 'fixed' | 'sticky' }> }`.
+  `collect` returns what is painted over `rect` (viewport coordinates, clipped to the viewport)
+  and is not scrolled content:
+  - `overlay`: an element that is neither inside `target.el` nor an ancestor of it and is painted
+    over the area, **whatever its `position`** (an absolutely positioned composer, its fade, a round
+    "scroll down" button, a fixed bar). For a target of kind `document` everything is inside, so
+    this kind never comes.
+  - `fixed`: a fixed element inside the target.
+  - `sticky`: a sticky element inside the target that sticks: computed `position: sticky` and a
+    `top` or `bottom` that is not `auto`. (The agent sets them to `auto`; the element is then not
+    found again.)
+  It never returns `html`, `body`, `target.el` or any ancestor of `target.el` (a fixed app wrapper
+  that holds the scroller: hiding it would hide the capture), `ignore`, the hosts in
+  `ns.overlayHosts` and `ns.cardHosts`, or anything inside those. An overlay inside another
+  overlay that is returned is left out. Two sources are merged:
   1. Hit test, on every call: a grid of points in `rect` (step 32 px, at most 24 × 24) with
-     `elementsFromPoint` (open shadow roots included). Each hit and each of its ancestors is a
-     candidate. This also finds a fixed wrapper that has no box of its own (its child is hit).
+     `elementsFromPoint` (open shadow roots included). At each point the elements above the target
+     in the stack that are outside it are overlays, and so are their ancestors up to the first
+     ancestor of the target: the outermost of them is returned (it hides the whole branch, also a
+     wrapper that takes no pointer events or has no box of its own). Elements below the target in
+     the stack are painted under it and are left alone. Each hit inside the target and its
+     ancestors up to the target are checked for `fixed` and `sticky`.
   2. Full scan, once per scanner (at the first `collect`): a `TreeWalker` over the document and
-     over every open shadow root, `getComputedStyle(el).position` of each element, at most
-     50 000 elements. It finds pinned elements that a hit test cannot see (`pointer-events: none`,
-     for example a fade above a chat composer). Later calls only check these candidates again
-     (still pinned? box meets `rect`?). A pinned element that is created after the scan and takes
-     no pointer events is not found. A scan that throws is ignored (the hit test result stays).
+     over every open shadow root, one `getComputedStyle` per element, at most 50 000 elements. It
+     keeps every fixed and sticky element and every absolutely positioned element outside the
+     target with `pointer-events: none` (a hit test cannot see those: for example a fade above a
+     chat composer). Later calls check only these candidates again: does the box meet `rect`, and
+     what kind is it now. A fixed or sticky candidate outside the target is an overlay; an absolute
+     one is an overlay unless it comes before the target in tree order or has a negative
+     `z-index` (then it is painted under the target, like a background). A candidate that is
+     created after the scan and takes no pointer events is not found. A scan that throws is
+     ignored (the hit test result stays).
+- `pickAnchors(t, band: Rect, maxHeight = Infinity)` → `Array<{ el: Element, top: number }>` (at
+  most 3): elements of the content inside `band` (viewport coordinates) with the top of their
+  box now. At 15 sample points (5 columns × 3 rows of the band) the first element of the stack
+  that is inside the target (not the target, not `body`, not in a Spool host), has a box, and is
+  not fixed or sticking (nor inside such an element up to the target) is a candidate; elements less
+  tall than `maxHeight` are preferred (the top of a tall wrapper moves when content above it
+  changes), a tall one is used only to fill up.
+- `anchorShift(anchors)` → `number | null`: how far the content moved up since the anchors were
+  picked, CSS px (negative: down): the median of `top then − top now` over the anchors that are
+  still connected (`isConnected`) and have a box. Null when none is left.
 - `createStyleJar()` → `{ set(el, prop, value), restoreAll(), get size() }`. `set` applies an
   inline `!important` value and records the old value and priority once per (el, prop).
   `restoreAll` restores in reverse order and never throws.
 - `nextFrames(n = 2)` → `Promise<void>` (n × requestAnimationFrame). `sleep(ms)`.
 
 ### `overlay.js` → `__spool.overlay`
-- `createOverlay({ onRegion(rect: Rect), onCommand(cmd), copyOnDone?: boolean })` → handle.
-  `copyOnDone` is the setting of the same name (default `true`): the agent passes it, and the finish
-  button says "Copy & save", or "Save" when it is `false`.
+- `createOverlay({ onRegion(rect: Rect), onCommand(cmd), copyOnDone?: boolean, autoSave?: boolean })`
+  → handle. `copyOnDone` (default `true`) and `autoSave` (default `false`) are the settings of the
+  same names; the agent passes both, and the finish button names what it does:
+
+  | `copyOnDone` | `autoSave` | label | `aria-label` and tooltip | while it works |
+  |---|---|---|---|---|
+  | on | on | "Copy & save" | "Copy and save (Enter)" | "Saving and copying…" |
+  | on | off (the default) | "Copy" | "Copy (Enter)" | "Copying…" |
+  | off | on | "Save" | "Save (Enter)" | "Saving…" |
+  | off | off | "Finish" | "Finish (Enter)" | "Finishing…" |
+
   `cmd` is `'down' | 'up' | 'auto' | 'done' | 'cancel'`.
 - Host element: one `div` with a **closed** shadow root, `position: fixed; inset: 0;
   z-index: 2147483647`. Styles only through a constructable `CSSStyleSheet` in
@@ -644,15 +704,17 @@ isolated world. So every page script follows these rules:
     no second layer), the **HUD** and the **thread**. The layer blocks page pointer events
     during the session.
     - HUD (`role="toolbar"`, always dark graphite): `Scroll ↓ [Space]`, `↑`, `Auto [A]`, the
-      readout, `Copy & save [Enter]` (the only filled amber button; `Save [Enter]` when the setting
-      `copyOnDone` is off) and `Cancel [Esc]` (icon button).
+      readout, the finish button (`Copy [Enter]` with the default settings; see the table above;
+      the only filled amber button) and `Cancel [Esc]` (icon button).
       Every button has an `aria-label` of the form "Name (key)": "Scroll down (Space)", "Scroll up
-      (Shift+Space)", "Auto scroll (A)" (while Auto runs: "Stop auto (A)"), "Copy and save (Enter)" ("Save (Enter)" when the setting
-      `copyOnDone` is off; the tooltip has the same text) and "Cancel (Esc)". Centred under the selection with a 12 px gap; above it, else
+      (Shift+Space)", "Auto scroll (A)" (while Auto runs: "Stop auto (A)"; tooltip "Scroll through
+      the panel automatically (A)"), the finish button's name from the table ("Copy (Enter)" by
+      default; the tooltip has the same text) and "Cancel (Esc)". Centred under the selection with a 12 px gap; above it, else
       inside at the bottom, when there is no room. A message of the agent shows in a pill on the
       side of the HUD that has room. A narrow window (up to 820 px) puts the readout on its own row.
-    - Done pressed: the button says "Finishing…" with a turning spool (no check, no keycap), its
-      `aria-label` is "Finishing" and it has `aria-disabled="true"`. It does so while the agent is
+    - Finish pressed: the button says what it does while it works ("Copying…" by default, see the
+      table) with a turning spool (no check, no keycap), its `aria-label` is the same without the
+      ellipsis ("Copying") and it has `aria-disabled="true"`. It does so while the agent is
       busy after the press, until the toast takes over (the overlay is removed). The Cancel button is
       disabled while the agent reports `finishing`. A message of the error level (the finish failed,
       or there was nothing to finish) or a new `beginSelect()` / `showSession()` puts the label back.
@@ -912,33 +974,60 @@ Shared pieces of the toast and the shelf (the overlay keeps its own, older copy)
   also closes the cards of an earlier injection). `isActive()` returns false, and closes the session, when the
   extension context is invalidated (`chrome.runtime?.id` is undefined). A `sendMessage`
   failure because the context is invalidated also closes the session (restore the page).
+  `createOverlay` gets `copyOnDone` (on unless the setting is `false`) and `autoSave` (on only when
+  the setting is `true`).
+- The page-lib helpers of version 2 (`scrollRange`, `targetBox`, `scrollbarTakesSpace`,
+  `pickAnchors`, `anchorShift`) are used when the lib has them; without one the agent does what
+  version 1 did (range `0 .. maxScrollTop`, the box of `findScrollTarget`, hide both scrollbars, no
+  anchors: `scrollTop`).
 - Status line: `slices`, `heightPx` (= `totalHeightPx`) and `tiles` (= `tileCount`) come from
-  the last `IntakeResult`. `progress` = `getScrollTop(target) / maxScrollTop(target)` (0..1; 1 when
-  the range is not more than 1 px; 0 before the area is picked or when the range cannot be read).
-  `atEnd` is true when the target is at most 1 px from the bottom of its range, and after a
-  downward step that did not move (the end of the content, also when the range says more). The
-  next step that moves clears it. Both are computed from the live scroll position on every status.
+  the last `IntakeResult`. `progress` = `(scrollTop − min) / (max − min)` over `scrollRange(target)`
+  (0..1; 1 when the range is not more than 1 px; 0 before the area is picked or when the range
+  cannot be read). `atEnd` is true when the target is at most 1 px from the end of its range, and
+  after a downward step that did not move (the end of the content, also when the range says more).
+  The next step that moves clears it. Both are computed from the live scroll position on every status.
 - State machine: `idle → selecting → ready ⇄ stepping / auto → finishing → closed`.
   `cancel` from any other state than `finishing` → `closed`. Once `finishing` starts, Cancel can no
   longer cancel: the overlay disables the Cancel button and ignores Esc (the status carries
-  `finishing: true`), and the agent ignores a `cancel` command in that state. The save completes, the
-  overlay closes, and the toast reports the result. One step at a time (busy flag). While Done saves, the
-  status line says "Saving and copying…" ("Saving…" when `copyOnDone` is off), and "Still saving. A long
-  capture takes a few seconds." after 2 s (the watchdog tick).
+  `finishing: true`), and the agent ignores a `cancel` command in that state. The finish completes, the
+  overlay closes, and the toast reports the result. One step at a time (busy flag). While Finish works,
+  the status line says what it does, from the settings: "Saving and copying…" (copy and auto-save),
+  "Copying…" (copy only, the default), "Saving…" (auto-save only), "Finishing…" (neither); after 2 s
+  (the watchdog tick) "Still saving. A long capture takes a few seconds." when it saves, else
+  "Still working. A long capture takes a few seconds."
   The wait for `page/finish` is bounded (`FINISH_TIMEOUT_MS`, 180 s, checked by the watchdog). When it
-  ends, the clipboard write fails, the state goes back to `ready`, the status is an error "Saving is
-  taking too long. Try Done again, or Cancel.", and Cancel works again. A second Done joins the finalize
+  ends, the clipboard write fails, the state goes back to `ready`, the status is an error "This is
+  taking too long. Try again, or Cancel.", and Cancel works again. A second Finish joins the finalize
   that is still running (one finalize for each session), and a Cancel closes the overlay and sends
   `page/cancel`, which the offscreen document ignores for a finished session. A `pagehide` while
   finishing closes the overlay and sends no `page/cancel`, as before.
-- Resync: before a step (and before the capture of a frame that failed), when `getScrollTop` is not
-  the position of the last frame that was taken or tried (a stray scroll of the user), the agent scrolls
-  back to that position, waits like for a step (`nextFrames(2)`, `sleep(settleMs)`), and goes on from
-  there. A difference below 0.5 px is no scroll.
-- Step: `before = getScrollTop`; scroll by `±(rect.height − overlapCss)` (min 8 px);
-  `nextFrames(2)`; `sleep(settleMs)`; if `|after − before| < 0.5` → end in that direction
-  (auto stops). Downward: `atEnd` is set and the message stays empty (the HUD says "End of
-  panel"); upward: the message "Reached the top.". Stop when covered height ≥ `maxHeightCss`.
+- The frame reference. Each stored frame (also a duplicate that the service worker accepted) becomes
+  the reference of the next one: its `contentY`, its `scrollTop` and its anchors. Anchors are taken
+  with every frame, right before its `contentY` is read: `pickAnchors(target, band, rect.height)`
+  for the band at the bottom of the area that stays on screen after a step down (height `rect.height
+  − step`, at least 1 px) and for the same band at the top (after a step up).
+- How far the content moved since the reference: `anchorShift` of the reference's anchors (after a
+  step down the bottom band first, after a step up the top band first, else all of them). When no
+  anchor is left (a list that renders its items again), the `scrollTop` difference.
+- `contentY`: the first frame has `contentYOf(target, rect) − scrollRange.min`, plus `maxHeightCss`
+  when the target is not at the top of its range (more than 1 px from `min`). That room keeps
+  every later `contentY` at 0 or more when content loads above while Auto goes up (the frame check
+  of the service worker refuses less than −1); the covered height never exceeds `maxHeightCss`. Every
+  later frame has the reference's `contentY` plus the shift since the reference.
+- Resync: before a step (and before the capture of a frame that failed), when the content is not
+  where the last frame that was taken or tried was (a stray scroll of the user), the agent scrolls
+  by the difference (`setScrollTop(scrollTop − shift)`), waits like for a step (`nextFrames(2)`,
+  `sleep(settleMs)`), and goes on from there. The difference is measured with the anchors, so
+  scroll anchoring (a change of `scrollTop` that does not move the content) is no stray scroll. A
+  difference below 0.5 px is none. Without anchors, `scrollTop` is compared with the position of
+  that frame, as in version 1. `overflow-anchor` is not set.
+- Step: `before = scrollTop`; scroll by `+(rect.height − overlapCss)` down, or up to no less than
+  `scrollRange.min` (min 8 px); `nextFrames(2)`; `sleep(settleMs)`; when the content moved less than
+  0.5 px (the anchor shift during the step; the `scrollTop` difference without anchors) → end in
+  that direction. Downward: `atEnd` is set and the message stays empty (the HUD says "End of
+  panel"); upward: the message "Reached the top.". At the length limit (covered height ≥
+  `maxHeightCss`): the warning "Reached the length limit (100,000 px). Finish, or raise it in
+  Settings." with the number of the setting, and no more steps.
 - A frame that failed is captured again first. If the last frame was not stored (its capture
   failed with any error or exception; at the start this is the initial frame), the next step
   does not scroll. It captures that frame again at the current scroll position, with the direction
@@ -946,41 +1035,79 @@ Shared pieces of the toast and the shelf (the overlay keeps its own, older copy)
   again, the step ends there and the page stays where it is. This holds for a manual step and for
   Auto (for example after `E_TAB_NOT_VISIBLE`), so a failed capture never leaves a gap in the
   image. A duplicate that the service worker accepted counts as stored.
+- Window or panel changed: before each frame the agent compares `innerWidth`, `innerHeight` and
+  `targetBox(target)` with the layout of the session (taken at selection). A change of the window
+  size or of the box size by more than 1 CSS px (or a box that is gone, or a rect that no longer
+  fits the window): no frame, Auto stops, the error "The window or the panel changed size. Finish
+  now to keep what you have, or cancel and start again." A box that only moved (a header collapsed
+  on the first scroll): while at most one slice is stored, the agent drops it (`page/drop-frame`
+  with its index; with no slice yet nothing is dropped), moves the rect with the box (it must keep
+  its size inside the box and the window), shows the outline there, takes the new box as the layout,
+  and captures the initial frame again at the current position. A refused drop, or more slices:
+  the same error.
 - Capture: if `hideOverlays`, before every frame (the first one too) call `scanner.collect(rect)`.
   The agent makes one scanner per session at the first capture:
-  `createOverlayScanner(host, target)`. Each `sticky` element gets `position: static` and each
-  `fixed` element gets `visibility: hidden`, both through the style jar. At the start of the session (before the first frame) the
-  scroll target and `<html>` also get `scrollbar-width: none` through the jar, so that an overlay scrollbar (macOS, Windows 11 with
-  auto-hide) is not in the crop; the jar puts it back. A sticky element keeps
-  its space in the flow, so nothing moves. It stops following the scroll and shows once, at its
-  place in the content (a header at the top, a date divider between its messages). Hiding it
-  would leave a gap. A fixed element is not content and would repeat in every frame, so it is
-  hidden. Then `overlay.hideForCapture()`; send `page/capture-frame`; `overlay.showAfterCapture()`.
+  `createOverlayScanner(host, target)`. Through the style jar:
+  - `overlay` and `fixed`: `transition-property: none` (first, so that no transition keeps the
+    element on screen), `visibility: hidden` and `opacity: 0` (a child with its own
+    `visibility: visible` stays hidden too). It is not content and would repeat in every frame or
+    cover the content under it.
+  - `sticky`: `top`, `bottom`, `inset-block-start` and `inset-block-end` set to `auto`. It stops
+    sticking and shows once, at its place in the content (a header at the top, a date divider
+    between its messages); it keeps its space in the flow and stays a positioned element, so its
+    absolutely positioned children stay inside it and its `z-index` still applies. It is never made
+    `position: static`, and never hidden (that would leave a gap).
+  At the start of the session (before the first frame) the scroll target and `<html>` get
+  `scroll-behavior: auto`, and `scrollbar-width: none` each **unless its scrollbar takes room**
+  (`scrollbarTakesSpace`): an overlay scrollbar (macOS, Windows 11 with auto-hide) is drawn over
+  the content and would be in the crop; a classic scrollbar is beside the content, and hiding it
+  would widen the content after the area was measured. Then `overlay.hideForCapture()`, read the
+  anchors and the `contentY`, send `page/capture-frame`, and after the reply check the frame (next
+  point); `overlay.showAfterCapture()` in `finally`.
+- The frame is checked after the reply (the capture comes up to ~0.6 s after the `contentY` was
+  read). When the window or the target's box changed, or the frame's own anchors moved by more than
+  1 CSS px (without anchors: `scrollTop` changed by more than 1 px), the content may not be where
+  the `contentY` says. The agent sends `page/drop-frame { sessionId, index }` (the `index` of the
+  intake; a duplicate, index −1, needs no drop) and captures the same position again, at most twice
+  for one position. After the second retake, or when the reply is an error or `dropped: false`, the
+  frame stays and the warning "The page keeps moving. Spool could not verify this step." shows.
+  The new message has no handler until the Pipeline package is merged: the error reply then keeps the
+  frame.
 - `E_TAB_NOT_VISIBLE` → pause auto, warn "Go back to this tab to continue." Other errors →
-  show the message; Done and Cancel stay available. After either, the next step captures the
+  show the message; Finish and Cancel stay available. After either, the next step captures the
   failed frame again (see above).
-- Done while auto runs: stop after the current step, then finish. The clipboard write starts at
+- Auto goes both ways. It steps down from where it starts to the end of the content (`end`), then,
+  when the stored frame that is highest in the content was not at the top of the scroll range
+  when it was taken, it goes back to that frame (it is stored: it becomes the reference, and the
+  next step's resync scrolls there) and steps up to the top (`end` upward). With `autoStart` that
+  frame is the initial frame, the start position. A start at the bottom makes the way down end at
+  once; a start at the top has no way up. The length limit, an error, a pause, three frames in a row
+  that add nothing ("No new content found."), Stop, Finish or Cancel end both ways. While it runs the
+  status says "Auto: going down…" or "Auto: going up…" (a warning takes the place); the text goes
+  when Auto stops.
+- Auto starts by itself: with `settings.autoStart` (on unless it is `false`) the agent starts Auto as
+  soon as the initial frame is stored (not after a failed initial frame, and not when Finish or
+  Cancel came in meanwhile). The Auto button then reads "Stop"; pressing it, or its key, stops
+  after the current step and leaves the manual Up and Down steps.
+- Finish while auto runs: stop after the current step, then finish. The clipboard write starts at
   once, in the gesture (see below), and `page/finish` waits behind a gate until the step is over.
-  Cancel after that drops the Done: nothing is finished and the write fails. Done with no frame
+  Cancel after that drops the Finish: nothing is finished and the write fails. Finish with no frame
   stored (`seq` 0 in the agent) does not close the session: the message "Nothing was captured yet.
   Scroll once, or Cancel." shows at the error level and the state goes back to `ready`.
-- Done (section 7.1): `finishSession` runs in the task of the trusted key press or click and starts
-  the write **before its first `await`**: `beginFinish` sends `page/finish` and calls
+- Finish (section 7.1): `finishSession` runs in the task of the trusted key press or click and
+  starts the write **before its first `await`**: `beginFinish` sends `page/finish` and calls
   `ui.copyImage(promise)` where the promise waits for the `page/finish` reply, sends
-  `page/get-clipboard` and decodes `pngBase64` to a PNG `Blob`. With `settings.copyOnDone === false` there
-  is no write, no `page/get-clipboard` and no `page/clipboard-fallback`: the toast shows with copy state
-  `'skipped'` ("Saved"). A second Done while it runs does nothing. When `page/finish` fails the session stays open (the message shows, Done and Cancel stay)
-  and the next Done starts a new write. When it works: restore the page, remove the overlay, then
-  `toast.show({ config, summary, copy: 'pending' })` in the same task, then wait for the write. A
-  write that the browser refused (or no clipboard API, or no `ui`) sends `page/clipboard-fallback`
-  and the answer `{ copied }` is the final state: `toast.setCopy('copied' | 'failed', reason)`, where
-  `reason` is the message of a failed `page/get-clipboard` (for example the 40 MiB limit). A capture that is too large to copy as one
-  image (width of the area in device px × height so far × 4 bytes over `limits.maxClipboardBitmapBytes`, 256 MiB) gets **no write at
-  all**: `copy` is false, the toast shows with copy state `'toolarge'`, and the files still save. When Done came in during a step, the
-  estimate can be one frame short, so the write starts, and when the summary shows the real size the write is given up before
-  `page/get-clipboard` (also no `page/clipboard-fallback`: the worker would decode it as well) and the toast gets `setCopy('toolarge')`.
-  The browser decodes the whole image in the page that writes it: in Chromium 151 a 1,500 px wide image wrote up to 60,000 px high and
-  crashed the tab from 70,000. A reply of
+  `page/get-tile { sessionId, index: 0 }` (AI screenshot 1; for a capture that fits one image it is
+  the image) and decodes `pngBase64` to a PNG `Blob`. With `settings.copyOnDone === false` there
+  is no write, no `page/get-tile` and no `page/clipboard-fallback`: the toast shows with copy state
+  `'skipped'`. A second Finish while it runs does nothing. When `page/finish` fails the session
+  stays open (the message shows, Finish and Cancel stay) and the next Finish starts a new write. When
+  it works: restore the page, remove the overlay, then `toast.show({ config, summary, copy:
+  'pending' })` in the same task, then wait for the write. A write that the browser refused (or no
+  clipboard API, or no `ui`) sends `page/clipboard-fallback { sessionId, item: 0 }` and the answer
+  `{ copied }` is the final state: `toast.setCopy('copied' | 'failed', reason)`, where `reason` is
+  the message of a failed `page/get-tile`. An error reply of the fallback counts as `copied: false`.
+  The agent has no clipboard limit and no `'toolarge'` state any more (a tile is small). A reply of
   `page/finish` without a summary still closes the session. Nothing in this path throws into the
   page.
 - `pagehide`: the listener acts only on a trusted event (`event.isTrusted === true`). A fake
@@ -995,8 +1122,9 @@ Shared pieces of the toast and the shelf (the overlay keeps its own, older copy)
   accessors, and the namespace through the own-property rule (see "Names that the page can
   shadow").
 - Close (done, cancel, error, `pagehide`, invalid context): clear the watchdog timer,
-  `jar.restoreAll()`, restore the original scroll position, `overlay.destroy()`, set state
-  `closed`. The restore runs in `finally`.
+  `jar.restoreAll()` (the styles first: a scrollbar or an inset that comes back changes the
+  layout), then restore the original scroll position, then `overlay.destroy()`; set state
+  `closed`. Each step runs even when one before it throws.
 
 ## 6. Extension pages: result, options, shared look
 
@@ -1193,18 +1321,22 @@ The names of the messages, their fields and their replies are in 7.4. They are f
 needs this section and every user of the message.
 
 ### 7.1 Flow
-1. **Done** (trusted Enter or click). In the same task, with no `await` before it, the agent calls
-   `navigator.clipboard.write([new ClipboardItem({ 'image/png': promise })])` when the API exists
-   and the setting `copyOnDone` is on (the default). `promise` = `page/finish`, then
-   `page/get-clipboard`, then base64 → `Blob`. With `copyOnDone` off the agent only sends `page/finish`.
+1. **Finish** (trusted Enter or click on the finish button: "Copy" with the default settings, see
+   section 5, `overlay.js`). In the same task, with no `await` before it, the agent calls
+   `navigator.clipboard.write([new ClipboardItem({ 'image/png': promise })])` (through `ui.copyImage`)
+   when the API exists and the setting `copyOnDone` is on (the default). `promise` = `page/finish`,
+   then `page/get-tile { sessionId, index: 0 }` (AI screenshot 1), then base64 → `Blob`. With
+   `copyOnDone` off the agent only sends `page/finish`.
 2. SW `page/finish` → `offscreen/finalize` (7.9): mark finished, assemble the tiles and the full
    PNG (`src/render`), save the files (7.3), keep the outputs as the **last capture** (7.6), reply
    with a `FinishSummary`. The SW opens no tab. A failure gives an error reply and the agent keeps
    the session open (Done and Cancel stay), as in section 2.
-3. The agent restores the page and shows the **toast** (`src/page/toast.js`). If the clipboard
-   write rejected or the API is missing, the agent sends `page/clipboard-fallback`; the SW writes
-   with `navigator.clipboard` in the worker (`clipboardWrite`, feature-detected) and replies
-   `{ copied }`. The toast shows the final state (`'skipped'`, "Saved", when `copyOnDone` is off).
+3. The agent restores the page and shows the **toast** (`src/page/toast.js`) with copy state
+   `'pending'` (`'skipped'` when `copyOnDone` is off). If the clipboard write rejected or the API is
+   missing, the agent sends `page/clipboard-fallback { sessionId, item: 0 }`; the SW writes AI
+   screenshot 1 with `navigator.clipboard` in the worker (`clipboardWrite`, feature-detected) and
+   replies `{ copied }` (an error reply counts as `copied: false`). The toast gets the final state
+   with `setCopy('copied' | 'failed', reason)`.
 4. Toast: thumbnail, "Copied and saved" (or what failed, also how many files did not save), size and
    save location. Actions: **Open** (`page/open-result`), tile chips for captures with more than one tile
    (a click calls `clipboard.write` with a promise of `page/get-tile`), **Reconnect** when
