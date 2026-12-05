@@ -194,7 +194,7 @@ test('options: the welcome page teaches the two keys and does not ask for a fold
   await expect(page.locator('#welcome-heading')).toHaveText('Welcome to Spool');
   const steps = page.locator('#welcome-steps li');
   await expect(steps).toHaveCount(3);
-  await expect(steps.nth(1)).toHaveText('Press Finish. Screenshot 1 is on your clipboard.');
+  await expect(steps.nth(1)).toHaveText('Press Copy. Screenshot 1 is on your clipboard.');
   await expect(steps.nth(2)).toHaveText('Paste it in your chat.');
   // The keys are the ones that the browser has, not a guess.
   const start = keyOf('start-capture');

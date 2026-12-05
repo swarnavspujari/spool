@@ -46,9 +46,15 @@ describe('describeWelcome', () => {
     assert.equal(view.heading, 'Welcome to Spool');
     assert.deepEqual(view.steps, [
       'Press **Alt+Shift+S** and choose the area. Spool scrolls it for you.',
-      'Press **Finish**. Screenshot 1 is on your clipboard.',
+      'Press **Copy**. Screenshot 1 is on your clipboard.',
       'Paste it in your chat.',
     ]);
+    // The button that the step names is the one the control bar shows with the default settings.
+    const overlay = readFileSync(new URL('../../src/page/overlay.js', import.meta.url), 'utf8');
+    const copy = /copy: \{ text: '([^']+)'/.exec(overlay)?.[1];
+    assert.equal(copy, 'Copy');
+    assert.match(overlay, /copyOnDone = true, autoSave = false/, 'copy only is the default');
+    assert.ok(view.steps[1]?.startsWith(`Press **${copy}**.`));
     assert.equal(
       view.rest,
       'For the rest, press **Alt+Shift+V** there and paste once per screenshot.',

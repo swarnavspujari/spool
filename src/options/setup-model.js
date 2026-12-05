@@ -74,7 +74,8 @@ export function describeWelcome({ platform, startKey, insertKey }) {
     heading: 'Welcome to Spool',
     steps: [
       `${first} Spool scrolls it for you.`,
-      `Press ${bold('Finish')}. Screenshot 1 is on your clipboard.`,
+      // The finish button of the control bar reads "Copy" with the default settings (overlay.js).
+      `Press ${bold('Copy')}. Screenshot 1 is on your clipboard.`,
       'Paste it in your chat.',
     ],
     rest,
