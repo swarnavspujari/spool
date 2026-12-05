@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CSV import drops rows - Example Chat</title>
+  <!--
+    Demo page for the README pictures (docs/images/make/make-images.mjs). It is a made-up chat
+    application: the page never scrolls, one panel does, and a composer floats over the bottom of
+    the panel. Every name, number and line of text here is invented for the pictures.
+  -->
+  <style>
+    :root {
+      --ink: #1d2330; --muted: #667085; --line: #e3e6ec; --side: #f4f5f8; --panel: #ffffff;
+      --user: #eef1f6; --code: #f6f7fa; --brand: #2f6f6a;
+      font: 15px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      color: var(--ink);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100vh; overflow: hidden; background: var(--panel); }
+    body { display: grid; grid-template-columns: 224px 1fr; }
+
+    #side { background: var(--side); border-right: 1px solid var(--line); padding: 14px 10px; overflow: hidden; }
+    #side .app { display: flex; align-items: center; gap: 8px; padding: 2px 8px 14px; font-weight: 600; }
+    #side .app i { width: 18px; height: 18px; border-radius: 5px; background: var(--brand); display: block; }
+    #side .new { display: block; margin: 0 4px 16px; padding: 7px 10px; border: 1px solid var(--line);
+      border-radius: 8px; background: #fff; font-size: 14px; }
+    #side h2 { margin: 0 8px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    #side ul { list-style: none; margin: 0 0 14px; padding: 0; }
+    #side li { padding: 6px 8px; border-radius: 7px; font-size: 14px; white-space: nowrap; overflow: hidden;
+      text-overflow: ellipsis; }
+    #side li.on { background: #e4e7ee; font-weight: 600; }
+
+    #main { position: relative; display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+    #bar { flex: none; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 20px;
+      border-bottom: 1px solid var(--line); font-weight: 600; }
+    #bar span { font-weight: 400; color: var(--muted); font-size: 13px; }
+
+    #thread { flex: 1; overflow-y: auto; padding: 22px 0 132px; }
+    .msg { width: min(680px, 100% - 48px); margin: 0 auto 22px; }
+    .msg p { margin: 0 0 10px; }
+    .msg ol, .msg ul { margin: 0 0 10px; padding-left: 22px; }
+    .msg li { margin-bottom: 4px; }
+    .user { display: flex; justify-content: flex-end; }
+    .user > div { max-width: 82%; background: var(--user); border-radius: 14px; padding: 10px 14px 1px; }
+    .who { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+    .who i { width: 20px; height: 20px; border-radius: 50%; background: var(--brand); display: block; }
+    code { font: 13px/1.55 ui-monospace, 'Cascadia Mono', Consolas, 'Liberation Mono', monospace; }
+    p code, li code, td code { background: var(--code); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+    pre { margin: 0 0 12px; padding: 12px 14px; background: var(--code); border: 1px solid var(--line);
+      border-radius: 8px; overflow-x: auto; }
+    table { border-collapse: collapse; margin: 0 0 12px; font-size: 14px; }
+    th, td { border: 1px solid var(--line); padding: 5px 12px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    th { background: var(--code); font-weight: 600; }
+
+    /* The composer floats over the bottom of the panel, with a fade above it. */
+    #composer { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 0 18px;
+      background: linear-gradient(to bottom, rgba(255, 255, 255, 0), #fff 30%); pointer-events: none; }
+    #composer div { width: min(680px, 100% - 48px); margin: 0 auto; padding: 12px 16px; border: 1px solid #cfd4dd;
+      border-radius: 14px; background: #fff; color: var(--muted); box-shadow: 0 2px 10px rgba(20, 28, 45, 0.06); }
+  </style>
+</head>
+<body>
+  <nav id="side" aria-label="Chats">
+    <div class="app"><i></i>Example Chat</div>
+    <span class="new">New chat</span>
+    <h2>Today</h2>
+    <ul>
+      <li class="on">CSV import drops rows</li>
+      <li>Rename photo folders by date</li>
+    </ul>
+    <h2>This week</h2>
+    <ul>
+      <li>Scale a bread recipe to 3 loaves</li>
+      <li>Regex for invoice numbers</li>
+      <li>Plan for the garden beds</li>
+      <li>Cover letter, second draft</li>
+      <li>Why is my fan curve so loud</li>
+    </ul>
+    <h2>Older</h2>
+    <ul>
+      <li>Trip budget in a spreadsheet</li>
+      <li>Explain window functions</li>
+      <li>Meeting notes to action list</li>
+    </ul>
+  </nav>
+
+  <main id="main">
+    <header id="bar">CSV import drops rows <span>30 messages</span></header>
+
+    <div id="thread">
+      <article class="msg user"><div>
+        <p>I have a script that imports a CSV of orders into SQLite every night. Yesterday the file had 48,212 lines and the table got 47,960 new rows. There is no error in the log. Where do I start?</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>Start by making the loss visible. A row can disappear in three places: when the file is read, when a row is validated, and when it is inserted. Count the rows at each of those places, so you know which one to look at.</p>
+        <pre><code>import csv, logging
+
+read = valid = inserted = 0
+with open(path, newline="", encoding="utf-8") as f:
+    for row in csv.DictReader(f):
+        read += 1
+        if not is_valid(row):
+            continue
+        valid += 1
+        cur = db.execute(INSERT_SQL, to_params(row))
+        inserted += cur.rowcount
+
+logging.info("read=%d valid=%d inserted=%d", read, valid, inserted)</code></pre>
+        <p>The file has a header line, so expect <code>read</code> to be 48,211. Run it against yesterday's file and send me the three numbers.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>read=48211 valid=48211 inserted=47960</p>
+        <p>So nothing is lost in reading or validation. It is the insert.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>Yes. The insert runs 48,211 times and changes the table 47,960 times, so 251 statements do nothing and do not fail. Show me the table definition and the insert statement.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <pre><code>CREATE TABLE orders (
+  order_id     INTEGER PRIMARY KEY,
+  sku          TEXT NOT NULL,
+  qty          INTEGER NOT NULL,
+  unit_price   REAL NOT NULL,
+  ordered_at   TEXT NOT NULL,
+  customer_ref TEXT
+);
+
+INSERT OR IGNORE INTO orders
+  (order_id, sku, qty, unit_price, ordered_at, customer_ref)
+VALUES (?, ?, ?, ?, ?, ?);</code></pre>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p><code>INSERT OR IGNORE</code> is why the log is clean. When a row breaks a constraint, SQLite skips that row and reports success. Your only constraint that a normal row can break is the primary key, so 251 rows of the file have an <code>order_id</code> that is already in the table, or that appears earlier in the same file.</p>
+        <p>Check the file first. This counts the ids that appear more than once:</p>
+        <pre><code>from collections import Counter
+
+with open(path, newline="", encoding="utf-8") as f:
+    ids = Counter(row["order_id"] for row in csv.DictReader(f))
+
+repeats = {k: n for k, n in ids.items() if n > 1}
+print(len(repeats), "ids repeat;", sum(n - 1 for n in repeats.values()), "extra rows")</code></pre>
+      </article>
+
+      <article class="msg user"><div>
+        <p>214 ids repeat; 251 extra rows.</p>
+        <p>But they are not duplicates. Order 10482 is there twice, with a different sku and qty on each line.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>Then the file is not one line for each order. It is one line for each <em>order line</em>: an order with two products has two lines with the same <code>order_id</code>. The table says an order has one row, so the second product of every order has been dropped.</p>
+        <p>The number matches: 251 extra rows in the file, 251 inserts that did nothing. The fix is a key that identifies a line and not an order. Does the file have a line number column?</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>No. The columns are order_id, sku, qty, unit_price, ordered_at, customer_ref. That is all the supplier sends.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>Then you have three choices for the key:</p>
+        <ol>
+          <li><code>(order_id, sku)</code>. It works if a product can be on an order only once.</li>
+          <li><code>(order_id, line_no)</code>, where you number the lines of an order in the sequence they have in the file.</li>
+          <li>A hash of the whole row. It keeps every different row, and it merges two rows that are the same on purpose.</li>
+        </ol>
+        <p>Test the first one before you choose, because it is the simplest:</p>
+        <pre><code>pairs = Counter()
+with open(path, newline="", encoding="utf-8") as f:
+    for row in csv.DictReader(f):
+        pairs[(row["order_id"], row["sku"])] += 1
+
+clash = [k for k, n in pairs.items() if n > 1]
+print(len(clash), "pairs repeat", clash[:5])</code></pre>
+      </article>
+
+      <article class="msg user"><div>
+        <p>3 pairs repeat. Same order, same sku, different qty. It looks like the supplier splits a quantity over two lines when it ships from two warehouses.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>Then the first choice loses three rows a night, which is the same bug at a smaller size. The third choice merges two lines that are equal, and a split of 10 into 5 and 5 would be exactly that. Use the second one: keep every line the supplier sends, and number the lines inside each order.</p>
+        <pre><code>from collections import defaultdict
+
+def numbered(rows):
+    seen = defaultdict(int)
+    for source_line, row in enumerate(rows, start=2):   # line 1 is the header
+        seen[row["order_id"]] += 1
+        yield {**row, "line_no": seen[row["order_id"]], "source_line": source_line}</code></pre>
+        <p>One limit: <code>line_no</code> depends on the sequence of the file. If the supplier sends the same order again with its lines in another sequence, the numbers change. Store the file name and the line of the file next to each row, so you can always trace a row back to its source.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>OK. What should the new table look like? And how do I move the old data? There are two years of orders in there.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <pre><code>CREATE TABLE order_lines (
+  order_id     INTEGER NOT NULL,
+  line_no      INTEGER NOT NULL,
+  sku          TEXT    NOT NULL,
+  qty          INTEGER NOT NULL CHECK (qty &gt; 0),
+  unit_price   REAL    NOT NULL CHECK (unit_price &gt;= 0),
+  ordered_at   TEXT    NOT NULL,
+  customer_ref TEXT,
+  source_file  TEXT    NOT NULL,
+  source_line  INTEGER NOT NULL,
+  complete     INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (order_id, line_no),
+  UNIQUE (source_file, source_line)
+);</code></pre>
+        <p>For the old data, be clear about what you can and cannot repair:</p>
+        <ol>
+          <li>Create <code>order_lines</code> next to <code>orders</code>. Do not drop anything yet.</li>
+          <li>For every night whose file you still have, import the file again into <code>order_lines</code>. Those nights become complete.</li>
+          <li>For every night whose file is gone, copy the rows from <code>orders</code> with <code>line_no = 1</code> and <code>complete = 0</code>. The dropped lines of those nights cannot come back, and the flag says so.</li>
+          <li>Point the reports at <code>order_lines</code>, compare the totals, then rename the old table and keep it for a month.</li>
+        </ol>
+        <p>How far back do the files go?</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>I have every file since 3 March, 270 of them. Before that, nothing.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>Then replay those 270 files and mark everything older as incomplete. The replay is the same import, in a loop, with the new insert:</p>
+        <pre><code>INSERT_LINE = """
+INSERT INTO order_lines
+  (order_id, line_no, sku, qty, unit_price, ordered_at, customer_ref, source_file, source_line)
+VALUES
+  (:order_id, :line_no, :sku, :qty, :unit_price, :ordered_at, :customer_ref, :source_file, :source_line)
+"""
+
+for path in sorted(ARCHIVE.glob("orders-*.csv")):
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in numbered(csv.DictReader(f)):
+            db.execute(INSERT_LINE, {**row, "source_file": path.name})
+            db.commit()</code></pre>
+        <p>There is no <code>OR IGNORE</code> here on purpose. If a row breaks a rule, the replay must stop and tell you.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>It runs, but it is slow. About 40 seconds for one file, and there are 270.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>That is 3 hours, and nearly all of it is the <code>commit</code> inside the loop. Each commit makes SQLite write to the disk and wait, 48,000 times for one file. Use one transaction for each file, and hand the rows over in one call:</p>
+        <pre><code>for path in sorted(ARCHIVE.glob("orders-*.csv")):
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = [{**row, "source_file": path.name} for row in numbered(csv.DictReader(f))]
+    with db:                                   # one transaction, committed at the end
+        db.executemany(INSERT_LINE, rows)
+    logging.info("%s: %d lines", path.name, len(rows))</code></pre>
+        <p>A file is then all in or all out, which is also what you want when a night fails half way. Expect about one second for a file.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>0.8 seconds a file now. The replay finished.</p>
+        <p>Rows since 3 March: 12,837,541 in the old table, 12,904,117 in the new one. So 66,576 lines were dropped in 270 nights.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>That is 247 a night on average, and yesterday was 251, so the two numbers agree. You have found all of it.</p>
+        <p>Now make sure that a row cannot disappear without a message again. Three guards, from the cheapest up:</p>
+        <ul>
+          <li>No <code>OR IGNORE</code> in the import. A broken rule is an error.</li>
+          <li>Compare the counts at the end of each file, and fail when they differ.</li>
+          <li>Write one summary line for each night, so a number that moves is easy to see in the log.</li>
+        </ul>
+        <pre><code>with db:
+    before = db.execute("SELECT count(*) FROM order_lines").fetchone()[0]
+    db.executemany(INSERT_LINE, rows)
+    after = db.execute("SELECT count(*) FROM order_lines").fetchone()[0]
+    if after - before != len(rows):
+        raise RuntimeError(f"{path.name}: {len(rows)} lines read, {after - before} stored")</code></pre>
+        <p>The <code>raise</code> is inside the <code>with</code> block, so the transaction rolls back and the table is as it was before the file.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>Should the whole night fail because one row is bad? The reports run at 6 in the morning and people look at them.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>It depends on which kind of bad. I would treat the two kinds differently:</p>
+        <ul>
+          <li><strong>A row that fails validation</strong> (no sku, a quantity of zero, a date that does not parse). Put it in a rejects table with the reason, import the rest, and report the number of rejects. One bad row should not hide 48,000 good ones.</li>
+          <li><strong>A count that does not add up</strong> (lines read is not lines stored plus lines rejected). Fail the night. This means the import itself is wrong, and a report built on it is wrong in a way nobody can see.</li>
+        </ul>
+        <pre><code>CREATE TABLE order_rejects (
+  source_file TEXT    NOT NULL,
+  source_line INTEGER NOT NULL,
+  reason      TEXT    NOT NULL,
+  raw         TEXT    NOT NULL,
+  seen_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (source_file, source_line)
+);</code></pre>
+        <p>Then the rule at the end of a file is <code>read == stored + rejected</code>, and the summary line prints all three.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>Added, and last night gave read=47903 stored=47901 rejected=2. Both rejects have an empty sku.</p>
+        <p>One more thing. The monthly revenue report was built from the old table. How wrong was it?</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>You can measure it, because both tables exist now. Compute the same total from each and put them side by side:</p>
+        <pre><code>WITH old AS (
+  SELECT substr(ordered_at, 1, 7) AS month, sum(qty * unit_price) AS total
+  FROM orders GROUP BY 1
+), new AS (
+  SELECT substr(ordered_at, 1, 7) AS month, sum(qty * unit_price) AS total
+  FROM order_lines WHERE complete = 1 GROUP BY 1
+)
+SELECT new.month,
+       round(old.total, 2)                              AS reported,
+       round(new.total, 2)                              AS corrected,
+       round(100.0 * (new.total - old.total) / new.total, 2) AS percent_low
+FROM new JOIN old USING (month)
+ORDER BY new.month;</code></pre>
+      </article>
+
+      <article class="msg user"><div>
+        <table>
+          <tr><th>month</th><th>reported</th><th>corrected</th><th>percent_low</th></tr>
+          <tr><td>2026-03</td><td>1,204,318.40</td><td>1,210,402.15</td><td>0.50</td></tr>
+          <tr><td>2026-04</td><td>1,318,877.02</td><td>1,326,120.66</td><td>0.55</td></tr>
+          <tr><td>2026-05</td><td>1,297,405.90</td><td>1,303,611.28</td><td>0.48</td></tr>
+          <tr><td>2026-06</td><td>1,361,090.75</td><td>1,368,254.31</td><td>0.52</td></tr>
+          <tr><td>2026-07</td><td>1,402,266.13</td><td>1,410,018.94</td><td>0.55</td></tr>
+          <tr><td>2026-08</td><td>1,388,541.27</td><td>1,395,480.03</td><td>0.50</td></tr>
+          <tr><td>2026-09</td><td>1,420,733.58</td><td>1,428,197.42</td><td>0.52</td></tr>
+          <tr><td>2026-10</td><td>1,455,902.44</td><td>1,463,611.80</td><td>0.53</td></tr>
+          <tr><td>2026-11</td><td>1,431,187.69</td><td>1,438,460.25</td><td>0.51</td></tr>
+        </table>
+        <p>About half a percent low, every month.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>That is what the cause predicts. The dropped lines are the second and later products of an order, so the loss follows the number of orders with more than one product, and that share is stable from month to month.</p>
+        <p>What to tell the people who read the report, in three sentences:</p>
+        <ol>
+          <li>Revenue from March to November was reported about 0.5% too low, because the import kept one product for each order.</li>
+          <li>The numbers from 3 March on are corrected, and the import now fails when a line is lost.</li>
+          <li>The numbers before 3 March have the same error and cannot be corrected, because the source files were not kept.</li>
+        </ol>
+        <p>Say the third one plainly. It is better that they hear it from you than find it later.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>Agreed. Can you write a test that would have caught this on the first day?</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p>The test gives the import a file where one order has two lines, and where one product is split over two lines. Those are the two shapes that the old code dropped.</p>
+        <pre><code>CSV = """order_id,sku,qty,unit_price,ordered_at,customer_ref
+10482,KB-204,1,49.00,2026-11-30T09:14:00,C-7731
+10482,MS-118,2,19.50,2026-11-30T09:14:00,C-7731
+10483,KB-204,5,49.00,2026-11-30T09:20:00,C-1209
+10483,KB-204,5,49.00,2026-11-30T09:20:00,C-1209
+"""
+
+def test_every_line_of_the_file_is_stored(tmp_path, db):
+    path = tmp_path / "orders-2026-11-30.csv"
+    path.write_text(CSV, encoding="utf-8")
+
+    summary = import_file(db, path)
+
+    assert summary == {"read": 4, "stored": 4, "rejected": 0}
+    lines = db.execute(
+        "SELECT order_id, line_no, sku, qty FROM order_lines ORDER BY 1, 2"
+    ).fetchall()
+    assert lines == [
+        (10482, 1, "KB-204", 1),
+        (10482, 2, "MS-118", 2),
+        (10483, 1, "KB-204", 5),
+        (10483, 2, "KB-204", 5),
+    ]
+
+def test_a_lost_line_fails_the_file(tmp_path, db, monkeypatch):
+    monkeypatch.setattr("importer.INSERT_LINE", INSERT_LINE.replace("INSERT", "INSERT OR IGNORE"))
+    db.execute("INSERT INTO order_lines VALUES (10482, 1, 'KB-204', 1, 49.0, 'x', NULL, 'old', 2, 1)")
+    path = tmp_path / "orders-2026-11-30.csv"
+    path.write_text(CSV, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="4 lines read, 3 stored"):
+        import_file(db, path)</code></pre>
+        <p>The second test puts the old bug back on purpose and checks that the count guard stops it. If someone adds <code>OR IGNORE</code> again in a year, this test fails.</p>
+      </article>
+
+      <article class="msg user"><div>
+        <p>Both pass on the new code, and the first one fails on the old code with 2 rows where it wants 4. Good.</p>
+        <p>Please summarise what we changed, so I can paste it into the ticket.</p>
+      </div></article>
+
+      <article class="msg bot">
+        <div class="who"><i></i>Assistant</div>
+        <p><strong>Cause.</strong> The supplier file has one line for each product of an order. The table had <code>order_id</code> as its primary key, and the import used <code>INSERT OR IGNORE</code>, so every product after the first was skipped without an error. About 247 lines a night were lost, 66,576 since 3 March.</p>
+        <p><strong>Changes.</strong></p>
+        <ul>
+          <li>New table <code>order_lines</code> with the key <code>(order_id, line_no)</code>, and the source file and line of every row.</li>
+          <li>The import numbers the lines of each order, uses a plain <code>INSERT</code> in one transaction for each file, and fails the file when <code>read</code> is not <code>stored + rejected</code>.</li>
+          <li>Rows that fail validation go to <code>order_rejects</code> with a reason.</li>
+          <li>All 270 archived files were imported again. Older rows were copied with <code>complete = 0</code>.</li>
+          <li>Two tests cover an order with several lines and a line that is lost.</li>
+        </ul>
+        <p><strong>Effect on reports.</strong> Monthly revenue was about 0.5% low. It is corrected from 3 March. Earlier months cannot be corrected.</p>
+        <p><strong>Still to do.</strong> Keep the nightly files for at least two years, and rename the old <code>orders</code> table after one month without a difference.</p>
+      </article>
+    </div>
+
+    <div id="composer"><div>Message Example Chat</div></div>
+  </main>
+
+  <script>
+    // A chat opens at its newest message.
+    const thread = document.getElementById('thread');
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  </script>
+</body>
+</html>
