@@ -1,20 +1,29 @@
 // @ts-check
 /**
- * Pure helpers for the result page. No DOM and no chrome.* calls, so Node unit tests can import
- * this file. It holds: the list of files to save, number and date formatting, the layout of the
- * "For people" column, and the base64 to Blob step (the decoder is in src/render/util.js).
+ * Pure helpers for the capture page. No DOM and no `chrome.*` calls, so Node unit tests can import
+ * this file. It holds: what a save includes, the Save click (with its dependencies passed in) and
+ * the texts of its outcome, the checks of the summary that the page reads (the save state and the
+ * tile plan), number and date formatting, the layout of the "For people" column, and the base64 to
+ * Blob step (the decoder is in src/render/util.js).
+ *
+ * The capture page writes no file itself: the offscreen document writes (`offscreen/last-save`),
+ * into the chosen folder or, when no folder is chosen, into Downloads (docs/contracts.md 6.2, 8.3).
  */
 
-import { formatSaveLabel, joinPlace } from '../lib/labels.js';
+import { formatSaveLabel, targetPlace } from '../lib/labels.js';
 import { captureFiles } from '../lib/names.js';
 import { base64ToBytes } from '../render/util.js';
 
+/** @typedef {import('../shared/types.js').SaveInfo} SaveInfo */
+/** @typedef {import('../shared/types.js').TilePlan} TilePlan */
+/** @typedef {import('./tray-model.js').KeyTexts} KeyTexts */
+
 // ---------------------------------------------------------------------------------------------
-// Save plan
+// What a save includes
 // ---------------------------------------------------------------------------------------------
 
 /**
- * One file to save.
+ * One file of a save.
  * @typedef {Object} SaveItem
  * @property {'tile' | 'full'} kind
  * @property {number} [index]  0-based tile index. Present for tiles only.
@@ -22,10 +31,10 @@ import { base64ToBytes } from '../render/util.js';
  */
 
 /**
- * Lists the files to save, in save order: the full image, then the tiles. The names and folders
+ * Lists the files of a save, in save order: the full image, then the tiles. The names and folders
  * are the ones of the capture itself (`captureFiles` in src/lib/names.js, docs/contracts.md
  * section 7.3): the full image flat as "<base>.png", the tiles in "Spool for AI/<base>/". One
- * tile that fits is one flat file, never two.
+ * tile that fits is one flat file, never two. The page uses the list for the hint under Save.
  * @param {{ root: string, base: string, tileCount: number, includeTiles: boolean,
  *   includeFull: boolean, fitsOneImage?: boolean }} input
  *   `root` is the folder in Downloads (the folder name of the settings). `base` is
@@ -48,47 +57,356 @@ export function savePlan({ root, base, tileCount, includeTiles, includeFull, fit
 }
 
 /**
- * @typedef {Object} StartedDownload
- * @property {number} id          Download id.
- * @property {string} filename    The path that the browser accepted.
- * @property {boolean} fellBack   True when the first attempt failed and `fallback` was used.
- * @property {unknown} [firstError]  The error of the first attempt, when `fellBack` is true.
- */
-
-/**
- * Starts one download. `start` is a thin call to chrome.downloads.download. Chrome refuses a
- * path that its file name rules do not accept (for example a character in the page title that
- * the name filter did not know), and then `start` rejects. In that case the file is tried once
- * more with `fallback`, the same path made with a base name without the page title. When this
- * attempt fails too, its error goes to the caller. There is no second try when the fallback is
- * the path that failed.
- * @param {(path: string) => Promise<number>} start  Gets the path relative to Downloads.
- * @param {string} filename  Planned path.
- * @param {string} fallback  Path for the one retry.
- * @returns {Promise<StartedDownload>}
- */
-export async function startDownload(start, filename, fallback) {
-  try {
-    return { id: await start(filename), filename, fellBack: false };
-  } catch (firstError) {
-    if (fallback === filename) throw firstError;
-    const id = await start(fallback);
-    return { id, filename: fallback, fellBack: true, firstError };
-  }
-}
-
-/**
- * Describes what "Save all" saves, from the planned files.
+ * Says what Save writes, from the planned files: "Saves 8 screenshots and the full image."
+ * The settings never turn both kinds off, so an empty plan gives no text.
  * @param {ReadonlyArray<{ kind: 'tile' | 'full' }>} items  The result of savePlan().
  * @returns {string}
  */
 export function saveAllHint(items) {
   const tiles = items.filter((item) => item.kind === 'tile').length;
   const full = items.some((item) => item.kind === 'full');
-  if (tiles > 0 && full) return `Save all saves ${plural(tiles, 'screenshot')} and the full image.`;
-  if (tiles > 0) return `Save all saves ${plural(tiles, 'screenshot')}.`;
-  if (full) return 'Save all saves the full image.';
-  return 'Save all has nothing to save. Turn on AI screenshots or the full image in Settings.';
+  if (tiles > 0 && full) return `Saves ${plural(tiles, 'screenshot')} and the full image.`;
+  if (tiles > 0) return `Saves ${plural(tiles, 'screenshot')}.`;
+  if (full) return 'Saves the full image.';
+  return '';
+}
+
+// ---------------------------------------------------------------------------------------------
+// The summary: save state and tile plan
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A `SaveInfo` from a reply or a summary, field by field. Anything that is not valid falls back
+ * to "not saved".
+ * @param {unknown} raw
+ * @returns {SaveInfo}
+ */
+export function readSaveInfo(raw) {
+  const s = /** @type {Record<string, any>} */ (typeof raw === 'object' && raw !== null ? raw : {});
+  const text = (/** @type {unknown} */ v) => (typeof v === 'string' && v !== '' ? v : '');
+  const count = (/** @type {unknown} */ v) =>
+    Number.isSafeInteger(v) && /** @type {number} */ (v) > 0 ? /** @type {number} */ (v) : 0;
+  const files = count(s['files']);
+  const failed = count(s['failed']);
+  return {
+    location: s['location'] === 'folder' || s['location'] === 'downloads' ? s['location'] : 'none',
+    label: text(s['label']),
+    files,
+    needsPermission: s['needsPermission'] === true,
+    ...(s['folderMissing'] === true ? { folderMissing: true } : {}),
+    ...(text(s['error']) ? { error: text(s['error']) } : {}),
+    ...(failed > 0 ? { failed } : {}),
+    ...(text(s['folderLabel']) ? { folderLabel: text(s['folderLabel']) } : {}),
+  };
+}
+
+/**
+ * The tile plan of a capture, from `FinishSummary.tiles`. The offscreen document cut the tiles
+ * and only it can know the cuts, so the page never computes a plan. Null when the plan is missing
+ * or not valid: then the page cannot show the capture.
+ * @param {unknown} raw
+ * @param {number} tileCount  `FinishSummary.tileCount`.
+ * @returns {TilePlan[] | null}
+ */
+export function readTilePlan(raw, tileCount) {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length !== tileCount) return null;
+  /** @type {TilePlan[]} */
+  const plan = [];
+  for (const [i, entry] of raw.entries()) {
+    if (typeof entry !== 'object' || entry === null) return null;
+    const t = /** @type {Record<string, unknown>} */ (entry);
+    const int = (/** @type {unknown} */ v, /** @type {number} */ min) =>
+      Number.isSafeInteger(v) && /** @type {number} */ (v) >= min;
+    if (t['index'] !== i || !int(t['srcY'], 0) || !int(t['srcHeight'], 1)) return null;
+    if (!int(t['outWidth'], 1) || !int(t['outHeight'], 1)) return null;
+    plan.push({
+      index: i,
+      srcY: /** @type {number} */ (t['srcY']),
+      srcHeight: /** @type {number} */ (t['srcHeight']),
+      outWidth: /** @type {number} */ (t['outWidth']),
+      outHeight: /** @type {number} */ (t['outHeight']),
+    });
+  }
+  return plan;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Save: the click and its outcome
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Where a save goes: the chosen folder (`getSaveTarget()` of src/ui/folder-store.js), or null
+ * when no folder is chosen (then the offscreen document saves in Downloads).
+ * @typedef {{ handle: { name: string }, subPath: readonly string[] } | null} SaveTargetLike
+ */
+
+/**
+ * What one save writes: 'all' (the main Save button), 'full', or a tile index.
+ * @typedef {import('../shared/types.js').SaveItem} SaveWhat
+ */
+
+/**
+ * @typedef {Object} SaveDeps
+ * @property {SaveTargetLike} target  Loaded when the page opened, so the click needs no `await`.
+ * @property {(handle: any) => Promise<string>} requestPermission  `requestFolderPermission`.
+ * @property {(item: SaveWhat) => Promise<Record<string, any>>} send  Sends `offscreen/last-save`
+ *   and gives the reply data; throws `{ code, message }` (a SpoolError) for an error reply.
+ */
+
+/**
+ * @typedef {{ kind: 'not-granted', place: string } |
+ *   { kind: 'reply', save: SaveInfo, place: string } |
+ *   { kind: 'error', code: string, message: string, place: string }} SaveOutcome
+ */
+
+/**
+ * The place of the chosen folder ("Pictures › Screenshots"), or '' when no folder is chosen.
+ * @param {SaveTargetLike} target
+ * @returns {string}
+ */
+export function folderPlace(target) {
+  if (!target) return '';
+  const name = typeof target.handle?.name === 'string' ? target.handle.name : '';
+  return targetPlace(name, target.subPath ?? []) || 'the chosen folder';
+}
+
+/**
+ * The label of the main Save button: "Save to Pictures › Screenshots", or "Save to Downloads"
+ * when no folder is chosen.
+ * @param {SaveTargetLike} target
+ * @returns {string}
+ */
+export function saveButtonLabel(target) {
+  return target ? `Save to ${folderPlace(target)}` : 'Save to Downloads';
+}
+
+/**
+ * Runs one save. Call it straight from the click (or key) handler: with a chosen folder its first
+ * statement is the permission request, with no `await` before it, because the browser shows the
+ * prompt only while the click is fresh. Without a folder the message goes out at once (to
+ * Downloads). The returned promise never rejects.
+ * @param {SaveWhat} item
+ * @param {SaveDeps} deps
+ * @returns {Promise<SaveOutcome>}
+ */
+export function startSave(item, deps) {
+  const asked = deps.target ? deps.requestPermission(deps.target.handle) : null;
+  return finishSave(item, asked, deps);
+}
+
+/**
+ * @param {SaveWhat} item
+ * @param {Promise<string> | null} asked
+ * @param {SaveDeps} deps
+ * @returns {Promise<SaveOutcome>}
+ */
+async function finishSave(item, asked, deps) {
+  const place = folderPlace(deps.target);
+  if (asked) {
+    /** @type {string} */
+    let permission;
+    try {
+      permission = await asked;
+    } catch {
+      permission = 'prompt';
+    }
+    if (permission !== 'granted') return { kind: 'not-granted', place };
+  }
+  try {
+    const reply = await deps.send(item);
+    return { kind: 'reply', save: readSaveInfo(reply['save']), place };
+  } catch (error) {
+    const e = /** @type {Record<string, unknown>} */ (typeof error === 'object' && error !== null ? error : {});
+    return {
+      kind: 'error',
+      code: typeof e['code'] === 'string' ? e['code'] : '',
+      message: typeof e['message'] === 'string' ? e['message'] : '',
+      place,
+    };
+  }
+}
+
+/**
+ * What the Save area shows.
+ * - `text`: the line above the button ('' for none).
+ * - `button`: 'save' (the Save button, enabled), 'saved' ("Saved", disabled), 'settings' (the
+ *   button opens Settings, because the folder is gone).
+ * - `showFolder`: offer "Show in folder" (a save in Downloads: the browser can reveal it; a folder
+ *   cannot be revealed).
+ * @typedef {{ text: string, tone: 'info' | 'ok' | 'warn' | 'error',
+ *   button: 'save' | 'saved' | 'settings', showFolder: boolean }} SaveView
+ */
+
+/** @param {SaveInfo} save @param {string} place */
+function savedWhere(save, place) {
+  return formatSaveLabel(save.label) || place || 'the chosen folder';
+}
+
+/** @param {SaveInfo} save @param {string} place */
+function folderOf(save, place) {
+  return formatSaveLabel(save.folderLabel ?? '') || place || 'The chosen folder';
+}
+
+/** @param {string} text @returns {string} The text with a capital first letter. */
+function capital(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** @param {SaveWhat} item @returns {string} */
+function itemName(item) {
+  if (item === 'full') return 'the full image';
+  if (typeof item === 'number') return `screenshot ${item + 1}`;
+  return 'the files';
+}
+
+/**
+ * The text of a save error with the count of the files that did not save: "The disk is full. 3 of
+ * 13 files didn't save."
+ * @param {SaveInfo} save
+ * @returns {string}
+ */
+function errorText(save) {
+  const error = save.error ?? 'Could not save the files.';
+  const sentence = /[.!?]$/.test(error) ? error : `${error}.`;
+  if (!save.failed) return sentence;
+  return `${sentence} ${save.failed} of ${save.files + save.failed} files didn't save.`;
+}
+
+/**
+ * The Save area after a save. For the main button (`item: 'all'`) the view replaces the Save area;
+ * for one item (a screenshot, the full image) only `text` is used and the main button keeps its
+ * state (docs/contracts.md 8.3: such a save does not change `summary.save`).
+ * @param {SaveOutcome} outcome
+ * @param {SaveWhat} item
+ * @param {KeyTexts} keys
+ * @returns {SaveView}
+ */
+export function saveOutcomeView(outcome, item, keys) {
+  const all = item === 'all';
+  if (outcome.kind === 'not-granted') {
+    return {
+      text: `Chrome did not give access to ${outcome.place || 'the chosen folder'}. Click Save to try again.`,
+      tone: 'error',
+      button: 'save',
+      showFolder: false,
+    };
+  }
+  if (outcome.kind === 'error') {
+    let text = `Could not save ${itemName(item)}. Try again.`;
+    if (outcome.code === 'E_CAPTURE_EXPIRED') {
+      text = keys.start === ''
+        ? 'This capture has expired, so it cannot be saved. Capture again.'
+        : `This capture has expired, so it cannot be saved. Capture again with ${keys.start}.`;
+    } else if (outcome.code === 'E_CAPTURE_REPLACED') {
+      text = 'A newer capture replaced this one, so it cannot be saved.';
+    }
+    return { text, tone: 'error', button: 'save', showFolder: false };
+  }
+  const { save, place } = outcome;
+  if (save.folderMissing) {
+    return {
+      text: `${capital(folderOf(save, place))} is missing. Choose a folder in Settings.`,
+      tone: 'error',
+      button: 'settings',
+      showFolder: false,
+    };
+  }
+  if (save.needsPermission) {
+    return {
+      text: `Chrome did not give access to ${folderOf(save, place)}. Click Save to try again.`,
+      tone: 'error',
+      button: 'save',
+      showFolder: false,
+    };
+  }
+  if (save.error) {
+    return { text: errorText(save), tone: 'error', button: 'save', showFolder: save.files > 0 && save.location === 'downloads' };
+  }
+  if (save.files < 1 || save.location === 'none') {
+    return { text: 'Nothing was saved. Try again.', tone: 'error', button: 'save', showFolder: false };
+  }
+  const where = savedWhere(save, place);
+  return {
+    text: all ? `Saved ${plural(save.files, 'file')} in ${where}.` : `Saved ${itemName(item)} in ${where}.`,
+    tone: 'ok',
+    button: all ? 'saved' : 'save',
+    showFolder: save.location === 'downloads',
+  };
+}
+
+/**
+ * The Save area when the page opens, from `summary.save` (the latest save of the capture).
+ * - Saved: "Saved N files in <place>." and the button reads "Saved".
+ * - Not saved because of the folder, when auto-save is on or the page was opened to save: "Not
+ *   saved: <folder> needs your permission." / "Not saved: <folder> is missing."
+ * - Opened to save (`&save`): "One click: Chrome needs it to save to <folder>."
+ * - Otherwise nothing: not saving is the default, and the page does not nag about it.
+ * @param {SaveInfo} save
+ * @param {{ autoSave: boolean, saveFlag: boolean, target: SaveTargetLike }} input
+ * @returns {SaveView}
+ */
+export function initialSaveView(save, { autoSave, saveFlag, target }) {
+  const place = folderPlace(target);
+  const none = /** @type {SaveView} */ ({ text: '', tone: 'info', button: 'save', showFolder: false });
+  if (save.files > 0 && save.location !== 'none') {
+    const where = savedWhere(save, place);
+    const saved = `Saved ${plural(save.files, 'file')} in ${where}.`;
+    if (save.error) {
+      return { text: `${saved} ${errorText(save)}`, tone: 'error', button: 'save', showFolder: save.location === 'downloads' };
+    }
+    return { text: saved, tone: 'ok', button: 'saved', showFolder: save.location === 'downloads' };
+  }
+  if ((autoSave || saveFlag) && save.folderMissing) {
+    return { ...none, text: `Not saved: ${folderOf(save, place)} is missing.`, tone: 'warn' };
+  }
+  if (saveFlag) {
+    return target
+      ? { ...none, text: `One click: Chrome needs it to save to ${place}.`, tone: 'warn' }
+      : { ...none, text: 'One click saves this capture to Downloads.', tone: 'info' };
+  }
+  if (autoSave && save.needsPermission) {
+    return { ...none, text: `Not saved: ${folderOf(save, place)} needs your permission.`, tone: 'warn' };
+  }
+  return none;
+}
+
+/**
+ * The state of the main Save button. A save starts only from 'save': not while one is on its
+ * way, not after a save that wrote everything ("Saved"), and not when the folder is gone (the
+ * button opens Settings then). So a saved capture is never saved twice from this page.
+ */
+export function createSaveButton() {
+  /** @type {'save' | 'saving' | SaveView['button']} */
+  let state = 'save';
+  return {
+    get state() {
+      return state;
+    },
+    /** @returns {boolean} True when a save may start now (the state is then 'saving'). */
+    begin() {
+      if (state !== 'save') return false;
+      state = 'saving';
+      return true;
+    },
+    /** A view was shown (on open, or after a save). @param {SaveView} view */
+    show(view) {
+      state = view.button;
+    },
+  };
+}
+
+/**
+ * What gets the focus when the page opens. Opened to save (`&save`): the Save button (or "Open
+ * Settings" when the folder is gone), because one click there finishes the save. The small window:
+ * the first chip, so Space copies screenshot 1. The full page in a tab: nothing.
+ * @param {{ saveFlag: boolean, window: boolean, button: 'saving' | SaveView['button'] }} input
+ *   `button`: the state of the main Save button (createSaveButton).
+ * @returns {'save' | 'settings' | 'first-chip' | null}
+ */
+export function focusOnOpen({ saveFlag, window, button }) {
+  if (saveFlag && button === 'save') return 'save';
+  if (saveFlag && button === 'settings') return 'settings';
+  return window ? 'first-chip' : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -174,7 +492,7 @@ export function formatDateTime(ms, timeZone) {
     ...(timeZone ? { timeZone } : {}),
   })
     .format(date)
-    .replace(/[  ]/g, ' ');
+    .replace(/[  ]/g, ' ');
 }
 
 /**
@@ -196,14 +514,14 @@ export function summaryLine({ createdAt, widthPx, heightPx, partCount, timeZone 
 }
 
 /**
- * Text for the status bar after a save: "Saved 6 files in Downloads › Spool › 2026-11-06 Title."
- * @param {number} fileCount
- * @param {string} folder  Relative folder below Downloads, with "/" between the segments.
+ * The line of the small window under its title: "12 AI screenshots from github.com".
+ * @param {number} tileCount
+ * @param {string} sourceHost  '' for a page with no host (a local file).
  * @returns {string}
  */
-export function savedLine(fileCount, folder) {
-  const path = joinPlace('Downloads', ...folder.split('/'));
-  return `Saved ${plural(fileCount, 'file')} in ${path}.`;
+export function windowSubtitle(tileCount, sourceHost) {
+  const what = tileCount === 1 ? '1 AI screenshot' : `${formatInt(tileCount)} AI screenshots`;
+  return sourceHost === '' ? what : `${what} from ${sourceHost}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -215,7 +533,7 @@ export function savedLine(fileCount, folder) {
  * a tile hides the rows that the tile above it already shows. Sizes are in output px of that
  * tile. The page uses `visibleHeight` for the box and `skipHeight` to move the picture up.
  * @param {ReadonlyArray<{ index: number, srcY: number, srcHeight: number, outWidth: number,
- *   outHeight: number }>} plan  Tiles from planTiles(), top to bottom.
+ *   outHeight: number }>} plan  Tiles of the summary's plan, top to bottom.
  * @returns {Array<{ index: number, outWidth: number, skipHeight: number, visibleHeight: number }>}
  */
 export function stackLayout(plan) {
@@ -245,38 +563,4 @@ export function stackLayout(plan) {
  */
 export function base64ToBlob(base64, type = 'image/png') {
   return new Blob([base64ToBytes(base64)], { type });
-}
-
-// ---------------------------------------------------------------------------------------------
-// What Done saved
-// ---------------------------------------------------------------------------------------------
-
-/**
- * The status line for the save that Done made (`FinishSummary.save`, docs/contracts.md 7.3).
- * @param {{ location: 'folder' | 'downloads' | 'none', label: string, files: number,
- *   needsPermission: boolean, error?: string }} save
- * @returns {{ text: string, tone: 'info' | 'ok' | 'error', needsPermission: boolean }}
- *   `needsPermission`: the page offers "Allow folder access".
- */
-export function saveInfoLine(save) {
-  const reason = save.error === undefined || save.error === '' ? '' : ` ${save.error}`;
-  if (save.location === 'none' || save.files < 1) {
-    return reason === ''
-      ? {
-          text: 'Not saved. Turn on AI screenshots or the full image in Settings.',
-          tone: 'info',
-          needsPermission: false,
-        }
-      : { text: `Not saved.${reason}`, tone: 'error', needsPermission: false };
-  }
-  const where = formatSaveLabel(save.label) || 'the chosen folder';
-  const saved = `Saved ${plural(save.files, 'file')} in ${where}.`;
-  if (save.needsPermission) {
-    return {
-      text: `${saved} Spool could not use your chosen folder. Allow access to save there.`,
-      tone: 'info',
-      needsPermission: true,
-    };
-  }
-  return { text: `${saved}${reason}`, tone: reason === '' ? 'ok' : 'error', needsPermission: false };
 }

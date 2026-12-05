@@ -1100,87 +1100,151 @@ Owner: `src/result/*`, `src/options/*`, `src/ui/*`. Both pages link `../ui/token
   128 also used for 48), so the edges stay sharp.
 
 ### 6.2 Result page
-- It opens only when the user asks (the toast "Open" button, `page/open-result`). Done does not
-  open it. It reads `sessionId` from `location.hash`. A value that is not a session ID, a missing
-  receiver, or `E_SESSION_NOT_FOUND` shows "This capture is no longer in memory. Start a new
-  capture."
-- Data. The offscreen document built the images when Done was pressed, so the page assembles
-  nothing and holds no decoded bitmaps of its own. `offscreen/last-info { sessionId }` gives the
-  `FinishSummary`. The tile plan is `planTiles(widthPx, heightPx, tileTier)` and must have
-  `tileCount` tiles, else "Something is wrong with this capture. Start a new capture." Each tile is one
-  `offscreen/last-get { sessionId, item: index }` message (`pngBase64` → `Blob`), in order, and each
-  tile shows when it is loaded. The full image is one `offscreen/last-get` with `item: 'full'`. It
-  loads on the first Copy image or Save, not at the start (`fullBytes` of the summary gives its
-  size). Opening the page does not drop the capture (section 7.6).
-- The full image is blocked when `fullBytes` is 0 ("The full image could not be built. You can
-  still use the AI screenshots.") or over `MAX_TRANSFER_BYTES` ("The full image is too large to copy or save
-  here. Use the AI screenshots."). Copy image and Save are then disabled, and the AI screenshots stay usable. A
-  failure of one `last-get` shows its message in the status bar.
-- Layout: app bar (glyph, "Spool", Settings button); the page
-  title; the line "Nov 6, 2026, 10:42 AM · 1,500 × 11,980 px"; the segmented control
-  **For AI** (N screenshots) | **For people** (1 image), For AI first.
-  - For AI: **Save all** with the note "AI reads each screenshot at full size." and what Save all
-    saves; for more than one tile also "In your chat, press Alt+Shift+V to insert all N screenshots."
-    (the keys are the shortcut that the browser has for the `insert-capture` command, read with
-    `chrome.commands.getAll()` and written for the system: glyph keycaps on a Mac; the key of the manifest for the system when it does
-    not say). **Copy image** does nothing for a capture that is too tall to copy as one image and says "Too tall to copy as one image.
-    Save it, or copy the AI screenshots." Then the grid: each card has
-    the preview, "Screenshot 2 of 5 · 1,500 × 2,576 px", **Copy** and **Save**. There is no "drag all":
-    Chromium cannot drag more than one file to another tab ([browser-behavior.md](browser-behavior.md)).
-  - For people: **Copy image**, **Save**, the size and bytes of the full image, and one tall column
-    in a scroll area. The column stacks the tiles and cuts off the rows that the tile above
-    already shows (`stackLayout`), so it needs no second decode of the full image.
-  - Warnings: `summary.warnings`, in a notice box. A progress line shows "Loading tile 2 of 5".
-  - Status bar (sticky at the bottom, a polite live region): first what Done saved
-    (`saveInfoLine(summary.save)`), then the result of each copy or save. **Show in folder** after a
-    save of this page. **Allow folder access** when `save.needsPermission` is true: it opens
-    `options.html#save`.
-- Save: `savePlan` gives the file paths of section 7.3 (`captureFiles()` in `src/lib/names.js`),
-  all below `Downloads/<Settings.folderName>/`. Save all follows `saveTiles` and `saveFull`; the
-  Save button of a tile and the Save button of For people save that one file. The page saves one
-  file after the other with `chrome.downloads.download({ conflictAction: 'uniquify', saveAs: false
-  })` and waits until each download is complete. This page writes to Downloads only; Done writes
-  to the chosen folder (section 7.3).
-- Save, fallback name: Chrome can refuse a path that its file name rules do not accept (the call
-  rejects, for example "Invalid filename"). `names.js` removes the known cases, but a title can
-  still contain something new. When the call rejects, `startDownload()` (`save-plan.js`) tries the
-  same file once more with `captureBaseName(date, '')` (no page title). The page then saves all
-  later files of this capture with that name, and the status line says that the title is not in
-  the names. The error shows only when the second call is refused as well. An interrupted or
-  canceled download is not retried. There is no retry when the fallback is the path that failed.
-- Copy: `navigator.clipboard.write` with an `image/png` `ClipboardItem`. The call starts directly
-  in the click handler (no `await` before it), so the user click is the permission. For the full
-  image the item holds a promise of the `Blob`. The extension needs no `clipboardWrite` permission
-  for this page. Each button shows "Copied" with a check for 1.5 s.
-- Test hook (extension page only): `document.body.dataset.state` = `loading | ready | error`.
-  `ready` is set when the summary and all tiles are loaded (the full image loads on demand).
-  `error` is set for a fatal failure. `result.js` exports
-  `debugApi = { summary, manifest, tilePlan, getTileBase64(i), getFullBase64() }`. `summary` is the
-  `FinishSummary`. `manifest` has its fields in the shape of a `SessionManifest`, but `slices` is
-  empty and `scale` is 0: the slices are gone and the scale is not known here. `getTileBase64(i)`
-  and `getFullBase64()` are **async**: they return a promise of the PNG as a base64 string (no
-  `data:` prefix). `getTileBase64` waits until all tiles are loaded; `getFullBase64` loads the full
-  image. Both reject when the data is not there.
-  The production page does **not** publish `debugApi`: there is no `globalThis.spoolDebug`, so no
-  other script can ask the page for image data. The test build (`e2e/build-extension.mjs`) adds
-  `<script type="module" src="debug-hook.js">` to its own copy of `result.html` (after the
-  `result.js` line) and writes `debug-hook.js`. That file imports `{ debugApi }` from
-  `./result.js` (the same module instance as the page) and sets `globalThis.spoolDebug =
-  debugApi`. The e2e helpers read `spoolDebug` only. `npm run policy` forbids the names
-  `spoolDebug` and `__spoolTest` in `src/`.
-- Messages: the result page only sends (`runtime.sendMessage`). It has no `runtime.onMessage`
-  listener, because the service worker broadcasts full frames with `runtime.sendMessage` and a
-  listener in this page would receive them, also the area outside the selection. Only the
-  service worker and the offscreen document may listen. `npm run policy` enforces this for
-  `src/result/` and `src/options/`.
-- Trusted Types: the CSP of the extension pages has
-  `require-trusted-types-for 'script'; trusted-types 'none'`. These pages use no DOM sink that
-  takes markup or code (`textContent`, `createElement`, `append`, `img.src` with a blob URL), and
-  they create no policy. A change that needs `innerHTML` or the like does not work. That is
-  intended.
-- Test build: the e2e copy has another name ("Spool TEST BUILD — do not install"), another
-  icon tint, the badge "TEST", and a folder below `os.tmpdir()` that is deleted when the run
-  ends. It is never made in the repository folder (see `e2e/build-extension.mjs`).
+The capture page (`src/result/`): the tray for every place where no page script runs (a desktop
+app, a terminal), and the one place where a save into the chosen folder gets its permission click.
+Files: `result.html`, `result.css`, `result.js` (DOM and `chrome.*`), and two pure modules that
+Node tests import: `tray-model.js` (chip states, the clipboard queue, keys, the line under the
+chips, the document title, copy on return) and `save-plan.js` (the Save click with its
+dependencies passed in, the texts of its outcomes, the checks of the summary, formatting, the "For
+people" layout).
+- Open. The page opens only when the user asks: the toast's **Open** (`page/open-result`, a tab),
+  **Small window** (`page/open-window` or the button on this page), or a toast **Save** that
+  needs the permission click (`page/save` opens `#<id>&save`). It reads
+  `parseResultHash(location.hash)` (section 8.4). No session ID, a missing receiver or
+  `E_SESSION_NOT_FOUND`: "This capture is no longer in memory. Start a new capture."
+  `E_CAPTURE_REPLACED`: "A newer capture replaced this one. Open it from its toast, or press
+  Alt+Shift+V in a tab." `E_CAPTURE_EXPIRED`: "This capture has expired. Capture again with
+  Alt+Shift+S." The keys in every text are the bindings that `chrome.commands.getAll()` gives,
+  written for the system (glyphs on a Mac); a command with no key drops the "press …" part.
+- Data. The offscreen document built the images at Done, so the page assembles nothing.
+  `offscreen/last-info { sessionId }` gives the `FinishSummary`; the tile plan is
+  `summary.tiles` (`readTilePlan`: `tileCount` entries, in order, whole numbers). The page never
+  computes a plan: a summary without a valid `tiles` is "This capture cannot be shown. Capture
+  again." Each tile is one `offscreen/last-get { sessionId, item: index }`, loaded in order; a
+  copy of a tile that has not loaded yet loads it at once. The full image (`item: 'full'`) loads
+  on its first copy. It is blocked when `fullBytes` is 0 or over `MAX_TRANSFER_BYTES` (the
+  texts of version 1). Opening the page does not drop the capture (section 7.6). The save target
+  (`getSaveTarget()`) and the settings load next to the summary, before the page is shown, so a
+  Save click needs no `await` before its permission request.
+- Tray. A row of numbered chips at the top of **For AI** (in both views), one per screenshot, kept
+  for the life of the page. States and accessible names (section 8, "done" reads "copied" here):
+  idle "Copy screenshot 3"; loading "Copying screenshot 3"; on the clipboard "Screenshot 3 is on
+  the clipboard" (`aria-current`); copied "Screenshot 3 copied"; failed "Screenshot 3 was not
+  copied: <reason>". Every state has a sign, not only a color: a spinner, the copy sign on amber,
+  a check, "!" with a red frame. At most one chip is on the clipboard; a copy of the full image
+  takes its place. Reasons: expired / replaced (section 8 texts), a too-large reply's message,
+  else "Could not copy screenshot 3. Try again."
+- One queue (`createCopyQueue`) writes the clipboard for chips, the grid's Copy buttons, keys,
+  the full image and copy on return. The first request calls `navigator.clipboard.write` in the
+  same turn (an `image/png` `ClipboardItem` with a promise of the Blob), so the key press or click
+  is still fresh. A request while one is on its way supersedes it: a copy that still waits for
+  its image is dropped (the image promise rejects, nothing is written, the chip goes back), and
+  only the newest request waits for the running write to end. A request for what is already on
+  its way does nothing. The page also has `clipboardWrite`, which lets it write while focused
+  without a fresh gesture (see "Copy when I come back" below).
+- The line under the chips (a polite live region) says what is on the clipboard and what the next
+  key does: "Press Space to copy screenshot 1." / "Copying screenshot 3…" / "Screenshot 3 is on
+  the clipboard. Paste it, then press Space for 4." (with copy on return armed: "Paste it;
+  screenshot 4 is copied when you come back.") / "Screenshot 12 is on the clipboard. All 12
+  copied." / "The full image is on the clipboard. Press Space for screenshot 5." / the failure
+  of the last copy with "Press Space to try again." when Space would retry it. A line of keycaps
+  under it lists the keys. The document title is "Spool · 3 of 12" in the small window (what the
+  system's window switcher shows) and "3 of 12 · <title> - Spool" in a tab.
+- Keys (`keyAction`, `planAction`), only with no modifier, not on auto-repeat, not while
+  composing, and never while the focus is in a form control: `1`…`9` copy that screenshot, `0`
+  copies 10, a digit with no screenshot does nothing; `Space`, `Enter` and `→` copy the next one
+  (after the last one copied, or the first); `←` the previous one; `F` the full image (not when
+  too tall: the status says why); `S` saves; `Esc` closes the small window. Space and Enter on a
+  focused button, chip or the switch press it (the other keys stay the tray's), and after each copy the focus moves to the next chip (when it
+  was on a chip or nowhere), so pressing the focused chip is "next" and the focus ring shows it.
+  Space or Enter on the chip that is on the clipboard copies the next one. "Next" counts from the
+  last screenshot copied, never from a copy on its way, so a double press never skips one; after
+  the last: "All 12 copied." (or "Screenshot 12 is the last one. Press a number to copy
+  another."). The tab keys of the output switch keep working (arrows on a tab are the tab's).
+- Copy when I come back (`Settings.copyOnFocus`, `createReturnCopier`). A switch "Copy the next
+  one when I come back" (a check box with `role="switch"`), in both views, stored with
+  `saveSettings({ copyOnFocus })`; a change in another Spool page reaches this one through
+  `chrome.storage.onChanged`. It arms after a screenshot was copied on this page. When the window
+  had lost the focus (`blur` on `window`, or `visibilitychange` to hidden) and gets it back
+  (`focus` on `window`, or `visibilitychange` to visible with `document.hasFocus()`), the next
+  screenshot is copied and the line says "copied when you came back"; one return gives one copy;
+  it stops after the last one. A "next" key in the 1.5 s after such a copy says "Screenshot 4 is
+  already on the clipboard. Paste it first." instead of skipping 4. A return with the focus on the
+  switch moves the focus to the next chip, so Space copies and does not flip the switch. Leaving
+  and coming back while
+  a save is on its way does not count (the permission prompt takes the focus). **Small window** on
+  this page disarms it here, so two pages do not both write. A copy on return that the browser
+  refuses with `NotAllowedError` while the page has the focus turns the feature off for this page:
+  the switch is replaced by "Press Space to copy the next one." and nothing is retried; a failure
+  because the focus left again only waits for the next return. Checked on Chrome for Testing
+  158.0.8127.18 (Windows 11), driven with no debugger on the page: a write on `focus` with no key
+  press and `navigator.userActivation.isActive === false` succeeded, after a switch to another
+  Chrome window and to another application.
+- Small window (`#<id>&window`, opened 420 × 560 with `chrome.windows.create({ type: 'popup' })`):
+  the title, "12 AI screenshots from github.com", the chips, the line, the keys, **Save**, the
+  switch, the link "Open the full page" (the same hash without `window`, in a tab). No app bar,
+  no output switch, no previews, no warnings box. The first chip has the focus (Space copies
+  screenshot 1), unless the page was opened to save.
+- Full page in a tab: app bar, title, "Nov 6, 2026, 10:42 AM · 1,500 × 11,980 px", the switch
+  **For AI** | **For people**, warnings, the tray and Save, the hint "In a chat tab: press
+  Alt+Shift+V, then paste once per screenshot. In a desktop app: use this page, or open the small
+  window." with the button **Small window**, then the grid (preview, "Screenshot 2 of 5 ·
+  1,500 × 2,576 px", **Copy**, **Save**). For people: **Copy image** (too tall: "Too tall to copy
+  as one image. Save it, or copy the AI screenshots."), **Save full image**, size and bytes, and
+  the tiles stacked without their overlap (`stackLayout`). The status bar at the bottom (a polite
+  live region) shows the outcome of the full-image copy and of the one-item saves.
+- Save. The page writes no file itself: every save is `offscreen/last-save { sessionId, item,
+  saveTiles, saveFull, folderName }` (section 8.2), and the offscreen document writes into the
+  chosen folder, or into `Downloads/<folderName>/` only when no folder is chosen. One button with
+  the place in its label: "Save to Pictures › Screenshots" (`targetPlace`) or "Save to
+  Downloads". Under it: what a save includes ("Saves 12 screenshots and the full image.").
+  - With a folder, the first step of the click is `requestFolderPermission(handle)` (`startSave`;
+    no `await` before it). Not granted → "Chrome did not give access to Pictures › Screenshots.
+    Click Save to try again." and nothing is sent. Granted, or no folder → the message is sent at
+    once.
+  - Reply: files written and no error → "Saved 13 files in Pictures › Screenshots." and the button
+    reads **Saved** (disabled; a second Save sends nothing, also with `S`); `folderMissing` →
+    "Pictures › Screenshots is missing. Choose a folder in Settings." and the button becomes
+    **Open Settings** (`options.html#save`); `needsPermission` → as "not granted"; `error` → the
+    error, with "3 of 13 files didn't save." when `failed` is set; the button stays. An error reply
+    (`E_BAD_MESSAGE` from an offscreen document without the handler, `E_INTERNAL`) → "Could not
+    save the files. Try again."; expired / replaced say so.
+  - On open, from `summary.save`: saved → as above; `needsPermission` / `folderMissing` with
+    auto-save on (or with `&save`) → "Not saved: Pictures › Screenshots needs your permission." /
+    "… is missing."; with `&save` → "One click: Chrome needs it to save to Pictures › Screenshots."
+    (no folder: "One click saves this capture to Downloads.") and the Save button has the focus
+    (`&window&save` too). Not saving is the default: otherwise the page says nothing about it.
+  - **Save** of one screenshot and **Save full image** take the same route with `item` a tile index
+    or `'full'`; their outcome goes to the status bar, and the main button keeps its state.
+  - **Show in folder** after a save in Downloads: `recallSaveDownload()` (`src/sw/downloads.js`),
+    `chrome.downloads.search` to see that the file is still there, then `chrome.downloads.show`,
+    else `showDefaultFolder()`. A folder cannot be revealed by the browser, so there is none then.
+- Test hook (extension page only): `document.body.dataset.state` = `loading | ready | error`, and
+  `data-view` = `page | window`. `ready` is set when the summary and all tiles are loaded (the
+  full image loads on demand); `error` for a fatal failure (a failure after the page was built
+  keeps the chips). `result.js` exports `debugApi = { summary, manifest, tilePlan,
+  getTileBase64(i), getFullBase64() }`: `summary` is the `FinishSummary`, `tilePlan` its `tiles`,
+  `manifest` its fields in the shape of a `SessionManifest` (no slices, `scale` 0).
+  `getTileBase64(i)` and `getFullBase64()` are **async** (base64, no `data:` prefix);
+  `getTileBase64` waits until all tiles are loaded. The production page does **not** publish
+  `debugApi`: there is no `globalThis.spoolDebug`, so no other script can ask the page for image
+  data. The test build (`e2e/build-extension.mjs`) adds `<script type="module"
+  src="debug-hook.js">` to its own copy of `result.html` (after the one `result.js` line) and
+  writes `debug-hook.js`, which imports `{ debugApi }` from `./result.js` and sets
+  `globalThis.spoolDebug`. `npm run policy` forbids the names `spoolDebug` and `__spoolTest` in
+  `src/`.
+- Messages: the page only sends (`runtime.sendMessage`). It has no `runtime.onMessage` listener,
+  because the service worker broadcasts full frames with `runtime.sendMessage` and a listener here
+  would receive them. `npm run policy` enforces this for `src/result/` and `src/options/`. Every
+  listener of the page acts only on trusted events.
+- Trusted Types: the CSP of the extension pages has `require-trusted-types-for 'script';
+  trusted-types 'none'`. These pages use no DOM sink that takes markup or code (`textContent`,
+  `createElement`, `append`, `img.src` with a blob URL), and they create no policy.
+- Test build: the e2e copy has another name ("Spool TEST BUILD — do not install"), another icon
+  tint, the badge "TEST", and a folder below `os.tmpdir()` that is deleted when the run ends. It
+  is never made in the repository folder (see `e2e/build-extension.mjs`). `e2e/result-tray.spec.js`
+  covers the keys, the chips, the small window and Save; it cannot cover copy on return, because
+  Playwright turns on focus emulation for the pages it drives.
 
 ### 6.3 Options page
 Owner: options (`src/options/*`, `src/ui/folder-store.js`, `src/lib/labels.js`, `src/lib/keys.js`).
