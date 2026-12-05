@@ -157,17 +157,19 @@ test('options: a save always includes something, and a save keeps every setting'
   await tiles.check();
   await full.check();
 
-  // The capture page can turn a setting off. A save in Settings must not undo it.
+  // The user edits Settings, and the capture page turns a setting off while this tab stays open.
+  // The form follows the change and keeps the edit; the save must not undo the change.
+  await page.getByLabel('Save every capture').check();
   await serviceWorker.evaluate(async () => {
     const got = await chrome.storage.sync.get('settings');
     await chrome.storage.sync.set({
       settings: { ...(got['settings'] ?? {}), copyOnFocus: false, pasteAdvance: false },
     });
   });
-  await page.reload();
-  await expect(page.locator('#settings-form')).toHaveAttribute('aria-busy', 'false');
-  await expect(page.getByLabel('Copy the next screenshot when you come back')).not.toBeChecked();
-  await page.getByLabel('Save every capture').check();
+  await expect(page.getByLabel('Copy the next one when I come back')).not.toBeChecked();
+  await expect(page.getByLabel('Load the next one after each paste')).not.toBeChecked();
+  await expect(page.getByLabel('Save every capture')).toBeChecked();
+  await expect(page.locator('#discard')).toBeEnabled();
   await page.locator('#save-settings').click();
   await expect(page.locator('#status')).toContainText('Settings saved.');
   const stored = /** @type {Record<string, unknown>} */ (

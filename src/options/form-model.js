@@ -239,13 +239,13 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
     }),
     booleanField('pasteAdvance', {
       group: 'screenshots',
-      label: 'Copy the next screenshot after each paste',
-      help: 'In a chat tab, you paste once for each screenshot.',
+      label: 'Load the next one after each paste',
+      help: 'In a chat tab, you paste once for each screenshot. The card has the same switch.',
     }),
     booleanField('copyOnFocus', {
       group: 'screenshots',
-      label: 'Copy the next screenshot when you come back',
-      help: 'In the small capture window, for desktop apps.',
+      label: 'Copy the next one when I come back',
+      help: 'On the capture page and its Desktop app window, for desktop apps and terminals.',
     }),
     booleanField('autoSave', {
       group: 'saving',
@@ -400,10 +400,8 @@ export function settingsToForm(settings) {
 }
 
 /**
- * Converts form values to complete, valid settings. Every key of `Settings` must have a field in
- * the form: `options.js` saves `formToSettings(readForm())`, so a key that the form leaves out
- * would go back to its default on every save (it would undo, for one, the copy-on-focus switch of
- * the capture page). A number that is empty or not a plain decimal becomes the default. A number outside the limits is moved to the nearest limit.
+ * Converts form values to complete, valid settings. A number that is empty or not a plain decimal
+ * becomes the default. A number outside the limits is moved to the nearest limit.
  * Unknown keys are ignored.
  * @param {FormRecord | null | undefined} record
  * @returns {Settings}
@@ -428,6 +426,51 @@ export function formToSettings(record) {
     saveFull: parseBooleanInput(r.saveFull),
     folderName: r.folderName,
   });
+}
+
+/**
+ * The settings that the user changed in the form: each key whose value, as a setting, differs
+ * from the form as it was last loaded or saved. Settings saves only these and merges them into
+ * what is stored, so a value that another place changed meanwhile (the switch "Copy the next one
+ * when I come back" of the capture page, another Settings tab) is not written back.
+ * @param {FormRecord} baseline  The form as it was last loaded or saved.
+ * @param {FormRecord} entered   The form now.
+ * @returns {Partial<Settings>}
+ */
+export function changedSettings(baseline, entered) {
+  const before = formToSettings(baseline);
+  const after = formToSettings(entered);
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const key of /** @type {(keyof Settings)[]} */ (Object.keys(after))) {
+    if (after[key] !== before[key]) out[key] = after[key];
+  }
+  return /** @type {Partial<Settings>} */ (out);
+}
+
+/**
+ * The form after the stored settings changed in another place. A field that the user has not
+ * edited (its value is still the one of `baseline`) shows the stored value; an edit stays, and
+ * stays unsaved. The new baseline is the stored settings. Both records list the fields in form
+ * order, like the page reads them.
+ * @param {FormRecord} entered   The form now.
+ * @param {FormRecord} baseline  The form as it was last loaded or saved.
+ * @param {unknown} stored       The settings that are stored now.
+ * @returns {{ form: Record<string, string | boolean>, baseline: Record<string, string | boolean> }}
+ */
+export function followStored(entered, baseline, stored) {
+  const next = settingsToForm(stored);
+  /** @type {Record<string, string | boolean>} */
+  const form = {};
+  /** @type {Record<string, string | boolean>} */
+  const base = {};
+  for (const { key } of FIELDS) {
+    const now = entered[key];
+    const edited = now !== undefined && String(now) !== String(baseline[key]);
+    form[key] = edited && now !== undefined ? now : next[key];
+    base[key] = next[key];
+  }
+  return { form, baseline: base };
 }
 
 // ---------------------------------------------------------------------------------------------

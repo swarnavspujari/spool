@@ -13,18 +13,24 @@
 import { platformKind, shortcutParts } from '../lib/keys.js';
 import { downloadsPlace, targetPlace } from '../lib/labels.js';
 import { COMMANDS } from '../shared/constants.js';
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../shared/settings.js';
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_STORAGE_KEY,
+  loadSettings,
+  saveSettings,
+} from '../shared/settings.js';
 import { folderState, getSaveTarget } from '../ui/folder-store.js';
 import {
   FIELDS,
   GROUPS,
+  changedSettings,
   describeAdjustments,
   describeAllowResult,
   describeFolderChosen,
   describeSaveFolder,
   fieldHint,
   findAdjustments,
-  formToSettings,
+  followStored,
   keepOneSaveChoice,
   numberOptions,
   settingsToForm,
@@ -645,13 +651,17 @@ function onSaveChoiceChange(event) {
   writeForm(kept);
 }
 
-/** @param {SubmitEvent} event */
+/**
+ * Saves the settings that the user changed here, and only those: a value that another place
+ * changed meanwhile (the capture page, another Settings tab) stays as it is stored.
+ * @param {SubmitEvent} event
+ */
 async function onSubmit(event) {
   event.preventDefault();
   const entered = readForm();
   setBusy(true);
   try {
-    const saved = await saveSettings(formToSettings(entered));
+    const saved = await saveSettings(changedSettings(JSON.parse(baseline), entered));
     writeForm(settingsToForm(saved));
     markClean();
     const parts = ['Settings saved.'];
@@ -671,6 +681,20 @@ function onDiscard() {
   showingUnsaved = false;
   discardButton.disabled = true;
   setStatus(TEXT.idle);
+}
+
+/**
+ * The stored settings changed (the capture page, another Settings tab, this page): the form
+ * follows them, except the fields that the user has edited and not saved yet.
+ * @param {Record<string, chrome.storage.StorageChange>} changes
+ * @param {string} area
+ */
+function onStorageChanged(changes, area) {
+  if (area !== 'sync' || !Object.hasOwn(changes, SETTINGS_STORAGE_KEY)) return;
+  const next = followStored(readForm(), JSON.parse(baseline), changes[SETTINGS_STORAGE_KEY]?.newValue);
+  writeForm(next.form);
+  baseline = JSON.stringify(next.baseline);
+  refreshBar();
 }
 
 async function onReset() {
@@ -828,6 +852,8 @@ async function init() {
     setStatus('Spool could not read the saved settings. The form shows the defaults.', 'error');
   }
   markClean();
+  // After the first load: the form has a baseline to compare with.
+  chrome.storage.onChanged.addListener(onStorageChanged);
   form.setAttribute('aria-busy', 'false');
   await Promise.all([refreshShortcut(), refreshSaveFolder()]);
   await route();

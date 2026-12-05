@@ -14,8 +14,10 @@ import {
   describeAllowResult,
   describeFolderChosen,
   describeSaveFolder,
+  changedSettings,
   fieldHint,
   findAdjustments,
+  followStored,
   formToSettings,
   formatValue,
   keepOneSaveChoice,
@@ -80,8 +82,7 @@ test('fields: one field for each setting, in the order of the form', () => {
 });
 
 test('the form has a control for every setting', () => {
-  // `options.js` saves `formToSettings(readForm())`. A key without a control would go back to its
-  // default on every save: it would undo, for one, the copy-on-focus switch of the capture page.
+  // A setting without a control could not be changed or shown in Settings.
   assert.deepEqual([...FIELDS.map((f) => f.key)].sort(), [...SETTING_KEYS].sort());
   const source = readFileSync(new URL('../../src/options/options.js', import.meta.url), 'utf8');
   /** @type {Record<string, string>} */
@@ -99,6 +100,61 @@ test('the form has a control for every setting', () => {
   const record = settingsToForm(stored);
   for (const key of SETTING_KEYS) assert.ok(Object.hasOwn(record, key), `settingsToForm has ${key}`);
   assert.deepEqual(formToSettings(record), stored);
+});
+
+test('a save writes only what changed in the form, so a change made elsewhere stays', () => {
+  const loaded = settingsToForm(DEFAULT_SETTINGS);
+  // Nothing edited: nothing to write.
+  assert.deepEqual(changedSettings(loaded, loaded), {});
+  // The user turns on "Save every capture". The capture page turned copyOnFocus off meanwhile:
+  // the save must not carry the stale `copyOnFocus: true` of the form.
+  const entered = { ...loaded, autoSave: true, overlapCss: '96' };
+  assert.deepEqual(changedSettings(loaded, entered), { autoSave: true, overlapCss: 96 });
+  // A value that the form cleans up is compared as a setting: an empty folder name is the default.
+  assert.deepEqual(changedSettings(loaded, { ...loaded, folderName: '' }), {});
+  // The source of the page saves the changes, not the whole form.
+  const source = readFileSync(new URL('../../src/options/options.js', import.meta.url), 'utf8');
+  assert.match(source, /saveSettings\(changedSettings\(/);
+  assert.doesNotMatch(source, /saveSettings\(formToSettings\(/);
+});
+
+test('the form follows a change made elsewhere, and keeps what the user edited', () => {
+  const loaded = settingsToForm(DEFAULT_SETTINGS);
+  const stored = { ...DEFAULT_SETTINGS, copyOnFocus: false, settleMs: 600 };
+  // Not edited: the form shows the stored values, and there is nothing unsaved.
+  const calm = followStored(loaded, loaded, stored);
+  assert.deepEqual(calm.form, settingsToForm(stored));
+  assert.deepEqual(calm.baseline, calm.form);
+  assert.deepEqual(Object.keys(calm.form), FIELDS.map((f) => f.key), 'in form order');
+  // Edited here and not saved: the edit stays, the rest follows.
+  const editing = { ...loaded, settleMs: '1000', autoSave: true };
+  const kept = followStored(editing, loaded, stored);
+  assert.equal(kept.form['settleMs'], '1000');
+  assert.equal(kept.form['autoSave'], true);
+  assert.equal(kept.form['copyOnFocus'], false);
+  // ...and a save then writes the edits only.
+  assert.deepEqual(changedSettings(kept.baseline, kept.form), { settleMs: 1000, autoSave: true });
+  // The page listens to the storage.
+  const source = readFileSync(new URL('../../src/options/options.js', import.meta.url), 'utf8');
+  assert.match(source, /chrome\.storage\.onChanged\.addListener\(onStorageChanged\)/);
+});
+
+test('Settings names the switches and the window button as the cards and the capture page do', () => {
+  const read = (/** @type {string} */ path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const label = (/** @type {string} */ key) => FIELDS.find((f) => f.key === key)?.label;
+  const shelf = read('../../src/page/shelf.js');
+  const toast = read('../../src/page/toast.js');
+  const page = read('../../src/result/result.html');
+  // The switch of the card, and the switch of the capture page.
+  assert.equal(label('pasteAdvance'), 'Load the next one after each paste');
+  assert.ok(shelf.includes(`'${label('pasteAdvance')}'`), 'the card has the same words');
+  assert.equal(label('copyOnFocus'), 'Copy the next one when I come back');
+  assert.ok(page.includes(`>${label('copyOnFocus')}<`), 'the capture page has the same words');
+  // The button that opens the small window has one name on the toast, the card and the page.
+  for (const source of [shelf, toast]) assert.ok(source.includes("'btn', 'Desktop app'"));
+  const button = /<button[^>]*id="small-window"[^>]*>\s*([^<]*?)\s*<\/button>/.exec(page);
+  assert.equal(button?.[1], 'Desktop app');
+  assert.doesNotMatch(page, /Small window/);
 });
 
 test('fields: every field has a known group, a label and help text', () => {
