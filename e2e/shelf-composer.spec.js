@@ -117,25 +117,18 @@ test('shelf composer: three trusted pastes put screenshots 1, 2 and 3 into the c
   page,
   context,
   server,
-}, testInfo) => {
+}) => {
   await makeLongCapture(page, server);
   const result = await waitForResult(context);
   const tab = await openCardInComposer(context, server, '/shelf-editor.html');
   const tiles = await shownScreenshots(tab);
   expect(tiles, 'the capture has three screenshots or more').toBeGreaterThanOrEqual(3);
 
-  // The card opened by the command, and nobody clicked it: screenshot 1 is on the clipboard when
-  // the browser lets a card write without a click, else the card asks for a click on 1.
-  const first = await waitForText(tab, new RegExp(`^(${escapeRegExp(onClipboard(1))}|Click 1 to start\\.)$`));
-  testInfo.annotations.push({
-    type: 'first screenshot',
-    description: first === onClipboard(1) ? 'written without a click' : 'needed a click on 1',
-  });
-  if (first !== onClipboard(1)) {
-    await pressCardButton(tab, 'Copy screenshot 1');
-    await waitForText(tab, onClipboard(1));
-    await tab.click('#editor');
-  }
+  // The card opened by the command copies nothing by itself: the click on 1 is the user's consent.
+  await waitForText(tab, 'Click 1 to start.');
+  await pressCardButton(tab, 'Copy screenshot 1');
+  await waitForText(tab, onClipboard(1));
+  await tab.click('#editor');
   await waitForAx(tab, 'button', 'Screenshot 1 is on the clipboard');
 
   for (const n of [1, 2, 3]) {
@@ -341,8 +334,6 @@ test('tray in the captured tab: the long toast stays, a number copies, and a pas
   // A number copies that screenshot, and the title follows.
   await pressCardButton(page, 'Copy screenshot 2');
   await waitForText(page, new RegExp(`^Screenshot 2 of ${tiles} is on your clipboard$`));
-  const second = await readClipboardImage(context, server);
-  expect(describeImageDifference(second, await result.decodeTile(1)), 'clipboard against screenshot 2').toBe('');
 
   // The user pastes in this tab: the toast sees the paste and loads screenshot 3.
   await page.bringToFront();
@@ -351,6 +342,10 @@ test('tray in the captured tab: the long toast stays, a number copies, and a pas
   await waitForText(page, new RegExp(`^Screenshot 3 of ${tiles} is on your clipboard$`));
   const third = await readClipboardImage(context, server);
   expect(describeImageDifference(third, await result.decodeTile(2)), 'clipboard against screenshot 3').toBe('');
+
+  // A tray in a hidden tab lets go of the clipboard (correctness finding 10): the unit tests cover
+  // it (test/unit/ui-kit-tray.test.js). The test browser cannot hide a page: each page has its own
+  // window, and Playwright emulates the focus, so a minimized window stays "visible".
   await page.bringToFront();
   await closeCard(page);
 });

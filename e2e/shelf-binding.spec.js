@@ -27,7 +27,8 @@ import { decodePng } from '../test/helpers/png-decode.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
 
-const FIRST_STATUS = /^(Screenshot 1 is on the clipboard\. Press .+\.|Click 1 to start\.)$/;
+/** What the status line says first: nothing is copied before the user clicks a number. */
+const FIRST_STATUS = /^Click 1 to start\.$/;
 /**
  * What the card says when its capture is not the last one any more: the worker answers
  * E_CAPTURE_REPLACED, and the card has its own words for it, with the key that opens it again.
@@ -57,6 +58,23 @@ async function capture(page, server, bands) {
   await captureChatAndFinish(page, server, { bands, auto: true });
   await waitForText(page, /^(Screenshot 1 of \d+ is on your clipboard|Copied)$/, 60_000);
   await closeCard(page);
+}
+
+/**
+ * @param {Page} tab
+ * @returns {Promise<string>} 'true' or 'false': the state of the switch of the card.
+ */
+async function switchChecked(tab) {
+  const cdp = await tab.context().newCDPSession(tab);
+  try {
+    await cdp.send('Accessibility.enable');
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    const node = nodes.find((n) => n.role?.value === 'switch');
+    const checked = (node?.properties ?? []).find((p) => p.name === 'checked');
+    return String(checked?.value?.value ?? '');
+  } finally {
+    await cdp.detach().catch(() => undefined);
+  }
 }
 
 /** @param {Page} tab */
@@ -144,8 +162,11 @@ test('shelf in a frame: the numbers copy, the user pastes into the frame, and th
   const tiles = await shownScreenshots(tab);
   expect(tiles).toBeGreaterThan(1);
   await waitForText(tab, FIRST_STATUS);
-  const texts = (await axNodes(tab)).map((n) => n.name).join(' | ');
-  expect(/frame/i.test(texts.replace(/Embedded composer/g, '')), 'no word about frames: nothing is refused').toBe(false);
+  // The card names where a paste goes: into the frame, not into the page whose host it names.
+  const host = new URL(server.url('/')).hostname;
+  await waitForText(tab, `Into a frame on ${host}`);
+  // Paste-to-advance starts off: the card cannot see a paste in the frame.
+  expect(await switchChecked(tab), 'the switch "Load the next one after each paste"').toBe('false');
 
   /** The pastes that the editor in the frame got. */
   const framePastes = () => editor.evaluate(() => /** @type {any} */ (window).__pastes);
@@ -156,6 +177,7 @@ test('shelf in a frame: the numbers copy, the user pastes into the frame, and th
     await pressCardButton(tab, new RegExp(`^(Copy screenshot ${n}|Screenshot ${n} is on the clipboard)$`));
     await waitForAx(tab, 'button', `Screenshot ${n} is on the clipboard`);
     await editor.click();
+    await waitForText(tab, `Into a frame on ${host}`);
     await tab.keyboard.press(paste);
     const got = await pollUntil(
       async () => {

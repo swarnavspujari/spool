@@ -114,7 +114,7 @@ Chromium 158, real key events, a local test page and not a real chat site):
 | A card that something covers | Nothing is fetched and nothing is written. |
 | A frame in the page | The numbers copy. The host page receives no paste event of Spool's making, because there is none. The card says "Into a frame on <host>", and paste-to-advance starts off. |
 | A card that the user only opened, in a page that was granted `clipboard-read` and polls the clipboard | The page reads nothing, and no screenshot comes into it. After the click on 1 it can read screenshot 1 (`e2e/shelf-guard.spec.js`). |
-| Another tab was in front, and the user comes back and pastes | The tray loads nothing by itself: it let go of the clipboard when its tab was hidden. The user clicks the next number. |
+| Another tab was in front, and the user comes back and pastes | The tray loads nothing by itself: it let go of the clipboard when its tab was hidden. The user clicks the next number. UNVERIFIED in a real browser: only the unit tests cover it, because the test browser cannot hide a page (each page has its own window, and Playwright emulates the focus). |
 
 The tray learns that a paste happened from the `paste` event of the tab, in the capture phase. It
 reads `clipboardData.types` to tell an image paste from a text paste, and nothing else of the event.
