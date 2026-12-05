@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New chat - Example Assistant</title>
+  <!--
+    Demo page for the README pictures (docs/images/make/make-images.mjs). It is a second made-up
+    chat application, with a message box that takes pasted images and shows each one as a small
+    attachment, as chat applications do. Everything here is invented for the pictures.
+  -->
+  <style>
+    :root {
+      --ink: #1f2430; --muted: #6b7280; --line: #dfe3ea; --brand: #4b5fc4;
+      font: 15px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      color: var(--ink);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100vh; overflow: hidden; background: #fbfbfc; }
+    header { height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 20px;
+      border-bottom: 1px solid var(--line); background: #fff; font-weight: 600; }
+    header i { width: 18px; height: 18px; border-radius: 50%; background: var(--brand); display: block; }
+    header span { margin-left: auto; font-weight: 400; font-size: 13px; color: var(--muted); }
+    main { position: absolute; top: 52px; bottom: 0; left: 0; width: 700px; padding: 26px 28px 24px 40px;
+      display: flex; flex-direction: column; }
+    .turn { margin: 0 0 18px; }
+    .turn.user { align-self: flex-end; max-width: 84%; background: #eceef5; border-radius: 14px; padding: 10px 14px; }
+    .turn b { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 13px; }
+    .turn b i { width: 18px; height: 18px; border-radius: 50%; background: var(--brand); display: block; }
+    #box { margin-top: auto; }
+    #box { border: 1px solid #c9cfda; border-radius: 16px; background: #fff; padding: 12px 14px;
+      box-shadow: 0 2px 12px rgba(20, 28, 45, 0.06); }
+    #files { display: flex; flex-wrap: wrap; gap: 8px; }
+    #files:not(:empty) { margin-bottom: 10px; }
+    .file { position: relative; width: 84px; height: 84px; border: 1px solid var(--line); border-radius: 10px;
+      overflow: hidden; background: #f1f3f7; }
+    .file img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+    .file b { position: absolute; left: 5px; bottom: 5px; min-width: 20px; padding: 0 5px; border-radius: 6px;
+      background: rgba(31, 36, 48, 0.82); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
+    #editor { min-height: 52px; outline: none; }
+    #editor:empty::before { content: 'Message Example Assistant'; color: var(--muted); }
+    #row { display: flex; align-items: center; margin-top: 6px; font-size: 13px; color: var(--muted); }
+    #row span { margin-left: auto; padding: 5px 14px; border-radius: 9px; background: var(--brand); color: #fff; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header><i></i>Example Assistant <span>New chat</span></header>
+  <main>
+    <p class="turn user">I will paste a long thread from another chat as screenshots. Read all of it, then tell me what you would have done differently.</p>
+    <p class="turn"><b><i></i>Assistant</b>Go ahead. Paste the screenshots in order and send them in one message. I will read every one before I answer.</p>
+    <div id="box">
+      <div id="files"></div>
+      <div id="editor" contenteditable="true" role="textbox" aria-label="Message"></div>
+      <div id="row"><em id="count">No attachments</em><span>Send</span></div>
+    </div>
+  </main>
+  <script>
+    // Like the message box of a chat application: it takes the image files of a paste, inside the
+    // paste event, and shows each one as an attachment. Text is pasted as usual.
+    const files = document.getElementById('files');
+    const count = document.getElementById('count');
+    document.getElementById('editor').addEventListener('paste', (event) => {
+      const images = [...(event.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+      if (images.length === 0) return;
+      event.preventDefault();
+      for (const image of images) {
+        const tile = document.createElement('div');
+        tile.className = 'file';
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = URL.createObjectURL(image);
+        const n = document.createElement('b');
+        n.textContent = String(files.children.length + 1);
+        tile.append(img, n);
+        files.append(tile);
+      }
+      count.textContent = files.children.length === 1 ? '1 image attached' : `${files.children.length} images attached`;
+    });
+  </script>
+</body>
+</html>
