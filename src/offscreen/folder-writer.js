@@ -4,12 +4,16 @@
  * 7.3), with the File System Access API. It gets a `FileSystemDirectoryHandle` with write access;
  * it never asks for permission (only an extension page can, in a click).
  *
- * The API objects are used through three calls only (`getDirectoryHandle`, `getFileHandle` and
- * `createWritable`), so unit tests run it with fakes and the browser test with an OPFS directory.
+ * The API objects are used through four calls only (`getDirectoryHandle`, `getFileHandle`,
+ * `createWritable` and `removeEntry`), so unit tests run it with fakes and the browser test with an
+ * OPFS directory.
  *
  * A name that exists is never replaced: `pickFreeBase` adds " (2)", " (3)" ... to the base name
- * until no file or folder of this capture exists. A write goes through `createWritable`, which
- * keeps the old state until `close()`, so a failed write leaves no half file under the final name.
+ * until no file or folder of this capture exists (best effort: a file that appears between the
+ * check and the write is not seen). A write goes through `createWritable`, which keeps the data in
+ * a temporary file until `close()`. But `getFileHandle(name, { create: true })` makes an EMPTY file
+ * under the final name before that, so a write that fails (`createWritable`, `write` or `close`)
+ * aborts the writable and removes that file again (best effort), and leaves no empty file behind.
  */
 
 /** @typedef {import('../lib/names.js').CaptureFile} CaptureFile */
@@ -92,7 +96,21 @@ export async function pickFreeBase(root, wanted, makeFiles) {
 }
 
 /**
- * Writes the files, one after the other. Throws at the first failure (the files before it stay).
+ * Removes a file, and ignores every failure (best effort).
+ * @param {FileSystemDirectoryHandle} dir
+ * @param {string} name
+ */
+async function removeQuietly(dir, name) {
+  try {
+    await dir.removeEntry(name);
+  } catch {
+    // Nothing more to do: the file may be gone already, or the access was lost.
+  }
+}
+
+/**
+ * Writes the files, one after the other. Throws at the first failure (the files before it stay,
+ * the failed one does not).
  * @param {FileSystemDirectoryHandle} root
  * @param {CaptureFileData[]} files
  * @param {{ written: number }} [progress]  Counts the files that are complete. It is still right
@@ -109,12 +127,16 @@ export async function writeFiles(root, files, progress = { written: 0 }) {
     }
     const fileName = file.path[file.path.length - 1] ?? '';
     const handle = await dir.getFileHandle(fileName, { create: true });
-    const writable = await handle.createWritable();
+    /** @type {FileSystemWritableFileStream | null} */
+    let writable = null;
     try {
+      writable = await handle.createWritable();
       await writable.write(file.blob);
       await writable.close();
     } catch (e) {
-      await writable.abort().catch(() => undefined);
+      if (writable !== null) await writable.abort().catch(() => undefined);
+      // The handle call made an empty file under the final name: take it away again.
+      await removeQuietly(dir, fileName);
       throw e;
     }
     written += 1;

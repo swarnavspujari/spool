@@ -24,8 +24,8 @@ const TOKEN_2 = '9a7e1d34-2c58-4e0b-8f63-1b4d7a9c2e05';
 const PNG_BASE64 = 'iVBORw0KGgo=';
 
 const NEWER = 'A newer capture exists. Press Alt+Shift+V again.';
-const ENDED = 'This capture has ended. Press Alt+Shift+V again.';
-const NOTHING = 'Nothing to insert yet. Press Alt+Shift+S to spool a page.';
+const ENDED = 'This capture has expired here. Press Alt+Shift+V again.';
+const NOTHING = 'Nothing to paste yet. Press Alt+Shift+S to spool a page.';
 
 /** @param {unknown} e @param {string} code @param {string} [message] */
 function isSpoolError(e, code, message) {
@@ -121,12 +121,12 @@ describe('shelf tokens are bound to a capture', () => {
     keep(s, SESSION_B, 50, 8);
     const tab = { token: TOKEN, tabId: 3 };
     await assert.rejects(s.handle(MSG.OFF_SHELF_INFO, tab), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, NEWER),
+      isSpoolError(e, ERR.CAPTURE_REPLACED, NEWER),
     );
     // Insert reads all tiles, a chip reads one, and Copy full image reads the full image.
     for (const item of /** @type {const} */ ([0, 1, 2, 3, 'full'])) {
       await assert.rejects(s.handle(MSG.OFF_SHELF_GET, { ...tab, item }), (e) =>
-        isSpoolError(e, ERR.SESSION_NOT_FOUND, NEWER),
+        isSpoolError(e, ERR.CAPTURE_REPLACED, NEWER),
       );
     }
   });
@@ -143,10 +143,10 @@ describe('shelf tokens are bound to a capture', () => {
       full: null,
     });
     await assert.rejects(s.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 3, item: 0 }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, NEWER),
+      isSpoolError(e, ERR.CAPTURE_REPLACED, NEWER),
     );
     await assert.rejects(s.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 3, item: 2 }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, NEWER),
+      isSpoolError(e, ERR.CAPTURE_REPLACED, NEWER),
     );
   });
 
@@ -173,7 +173,7 @@ describe('shelf tokens are bound to a capture', () => {
     await s.handle(MSG.OFF_SHELF_GRANT, { token: TOKEN_2, tabId: 4 });
     // Tab 3 still shows A and is refused. Tab 4 shows B and is served.
     await assert.rejects(s.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 3, item: 0 }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, NEWER),
+      isSpoolError(e, ERR.CAPTURE_REPLACED, NEWER),
     );
     assert.deepEqual(await s.handle(MSG.OFF_SHELF_GET, { token: TOKEN_2, tabId: 4, item: 0 }), {
       pngBase64: 'b64:50',
@@ -186,11 +186,11 @@ describe('shelf tokens are bound to a capture', () => {
     await cleared.handle(MSG.OFF_SHELF_GRANT, { token: TOKEN, tabId: 3 });
     cleared.last.clear();
     await assert.rejects(cleared.handle(MSG.OFF_SHELF_INFO, { token: TOKEN, tabId: 3 }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, ENDED),
+      isSpoolError(e, ERR.CAPTURE_EXPIRED, ENDED),
     );
     await assert.rejects(
       cleared.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 3, item: 0 }),
-      (e) => isSpoolError(e, ERR.SESSION_NOT_FOUND, ENDED),
+      (e) => isSpoolError(e, ERR.CAPTURE_EXPIRED, ENDED),
     );
 
     const expired = offscreenSetup();
@@ -199,7 +199,7 @@ describe('shelf tokens are bound to a capture', () => {
     expired.expire();
     assert.equal(expired.last.has(), false);
     await assert.rejects(expired.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 3, item: 'full' }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, ENDED),
+      isSpoolError(e, ERR.CAPTURE_EXPIRED, ENDED),
     );
   });
 
@@ -212,10 +212,10 @@ describe('shelf tokens are bound to a capture', () => {
     );
     keep(s, SESSION_A, 10);
     await assert.rejects(s.handle(MSG.OFF_SHELF_INFO, { token: TOKEN, tabId: 3 }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, NEWER),
+      isSpoolError(e, ERR.CAPTURE_REPLACED, NEWER),
     );
     await assert.rejects(s.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 3, item: 0 }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, NEWER),
+      isSpoolError(e, ERR.CAPTURE_REPLACED, NEWER),
     );
   });
 
@@ -231,7 +231,11 @@ describe('shelf tokens are bound to a capture', () => {
     );
     s.clock.now += SHELF_TOKEN_TTL_MS;
     await assert.rejects(s.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 3, item: 0 }), (e) =>
-      isSpoolError(e, ERR.SESSION_NOT_FOUND, 'This capture has expired here. Press Alt+Shift+V again.'),
+      isSpoolError(e, ERR.CAPTURE_EXPIRED, 'This capture has expired here. Press Alt+Shift+V again.'),
+    );
+    // Another tab still hears only "not allowed" for it.
+    await assert.rejects(s.handle(MSG.OFF_SHELF_GET, { token: TOKEN, tabId: 4, item: 0 }), (e) =>
+      isSpoolError(e, ERR.FORBIDDEN_SENDER),
     );
   });
 
@@ -248,7 +252,7 @@ describe('shelf tokens are bound to a capture', () => {
     keep(s, SESSION_B, 50, 3);
     await assert.rejects(
       s.handle(MSG.OFF_GET_OUTPUT, { sessionId: SESSION_A, tabId: 3, item: 0 }),
-      (e) => isSpoolError(e, ERR.SESSION_NOT_FOUND),
+      (e) => isSpoolError(e, ERR.CAPTURE_REPLACED, 'A newer capture replaced this one.'),
     );
   });
 });
@@ -370,6 +374,7 @@ describe('toShelfSummary and page/shelf-info', () => {
       handler({ type: MSG.PAGE_SHELF_INFO, token: TOKEN }, /** @type {any} */ ({
         tab: { id: 3, windowId: 1 },
         frameId: 0,
+        documentId: '0123456789ABCDEF0123456789ABCDEF',
       }));
   }
 

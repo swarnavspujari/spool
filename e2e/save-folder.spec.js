@@ -1,8 +1,14 @@
 // @ts-check
 /**
- * Where the files go, in a real browser (docs/contracts.md 6.3, 7.3, 7.5, 7.10): the welcome page
- * that opens on install, "Save to Pictures › Screenshots", the Save location row, the reconnect
- * card, the files that Done writes in the chosen folder, and the questions of the toast.
+ * Where the files go, in a real browser (docs/contracts.md 6.3, 7.3, 7.5, 7.10, section 8): the
+ * welcome page that opens on install, "Save to Pictures › Screenshots", the Save location row, the
+ * reconnect card, and the saving rules of version 2: Done writes nothing unless auto-save is on, a
+ * chosen folder never falls back to Downloads, "Save" (`page/save`) saves once or opens the capture
+ * page, and a capture belongs to the document of the page that made it.
+ *
+ * `page/*` messages are sent from the isolated world of the page (`chrome.scripting` in the test
+ * build), so the worker sees the real sender: tab, URL and `documentId`. The toast that sends them
+ * is not driven here (its texts belong to another part of the extension).
  *
  * What is a stand-in, and why. The folder window of the operating system and the browser prompt
  * for write access cannot be driven from a test. The spec replaces `showDirectoryPicker` on the
@@ -26,10 +32,10 @@ import {
   test,
   waitForResult,
 } from './fixtures.js';
-import { dismissToast, pressCardButton, waitForText } from './driver.js';
-import { captureChatAndFinish, savedFileProblems, waitForCopiedToast } from './post-capture.js';
+import { captureChatAndFinish, savedFileProblems } from './post-capture.js';
 import { savePathProblems } from './save-check.js';
 import { pollUntil } from './util.js';
+import { MSG, makeMessage } from '../src/shared/protocol.js';
 
 /** The title of the fixture page chat-inner.html: it is in the names of the saved files. */
 const PAGE_TITLE = 'Chat with an inner scroller';
@@ -463,10 +469,60 @@ test('reconnect: a folder that was deleted says so, and offers to pick it again'
 });
 
 // ---------------------------------------------------------------------------------------------
-// Done
+// Done and Save (version 2: copy-first)
 // ---------------------------------------------------------------------------------------------
 
-test('done: the files go to Pictures › Screenshots, the full image flat and the AI screenshots below', async ({
+/** What `summary.save` is when nothing was written. */
+const NOT_SAVED = { location: 'none', label: 'Not saved', files: 0, needsPermission: false };
+
+/**
+ * Turns the setting "Finish also saves the files" on or off. The other settings keep their
+ * defaults (normalizeSettings fills them in).
+ * @param {Worker} serviceWorker
+ * @param {boolean} on
+ */
+async function setAutoSave(serviceWorker, on) {
+  await serviceWorker.evaluate((autoSave) => chrome.storage.sync.set({ settings: { autoSave } }), on);
+}
+
+/**
+ * Sends a message from the isolated world of `page`'s top frame, as a content script of Spool
+ * does: the worker sees the real `sender.tab`, `sender.url` and `sender.documentId`. Returns the
+ * reply.
+ * @param {Worker} serviceWorker
+ * @param {Page} page
+ * @param {string} type
+ * @param {Record<string, unknown>} fields
+ * @returns {Promise<any>}
+ */
+async function sendFromPage(serviceWorker, page, type, fields) {
+  return serviceWorker.evaluate(
+    async ({ url, message }) => {
+      const tabs = await chrome.tabs.query({});
+      const tab = tabs.find((t) => t.url === url);
+      if (tab?.id === undefined) throw new Error(`no tab with ${url}`);
+      const [done] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [0] },
+        world: 'ISOLATED',
+        func: (m) => chrome.runtime.sendMessage(m),
+        args: [message],
+      });
+      return done?.result;
+    },
+    { url: page.url(), message: makeMessage(type, fields) },
+  );
+}
+
+/**
+ * The files of the origin private file system, without the folders.
+ * @param {Page} page  An extension page.
+ * @returns {Promise<string[]>}
+ */
+async function opfsFiles(page) {
+  return (await opfsEntries(page)).filter((entry) => !entry.endsWith('/'));
+}
+
+test('done: auto-save off (the default) writes nothing: no file in the folder, no download', async ({
   page,
   context,
   server,
@@ -474,23 +530,43 @@ test('done: the files go to Pictures › Screenshots, the full image flat and th
 }) => {
   const options = await setUpPictures(context, serviceWorker);
   await recordDownloads(context);
+  await page.bringToFront();
+  await captureChatAndFinish(page, server, { bands: 100 });
+  const result = await waitForResult(context);
+  const summary = await result.offscreenSummary();
+  expect(summary.save).toEqual(NOT_SAVED);
+  expect(await opfsFiles(options), 'nothing in Pictures › Screenshots').toEqual([]);
+  expect(await savedDownloads(context), 'no download').toEqual([]);
+  // The capture stays in memory: the page can still read it.
+  const tile = await sendFromPage(serviceWorker, page, MSG.PAGE_GET_TILE, { sessionId: summary.sessionId, index: 0 });
+  expect(tile?.ok, JSON.stringify(tile)).toBe(true);
+});
+
+test('done: with auto-save on, the files go to Pictures › Screenshots, the full image flat and the AI screenshots below', async ({
+  page,
+  context,
+  server,
+  serviceWorker,
+}) => {
+  const options = await setUpPictures(context, serviceWorker);
+  await setAutoSave(serviceWorker, true);
+  await recordDownloads(context);
   const startedAt = Date.now();
   await page.bringToFront();
   await captureChatAndFinish(page, server, { bands: 900, auto: true });
 
-  expect(await waitForText(page, /Saved to Pictures › Screenshots$/, 90_000)).toBeTruthy();
   const result = await waitForResult(context);
   const summary = await result.offscreenSummary();
   const tileCount = result.tilePlan.length;
   expect(tileCount, 'a long capture has several AI screenshots').toBeGreaterThan(1);
-  expect(summary.save).toMatchObject({
+  expect(summary.save).toEqual({
     location: 'folder',
     label: 'Pictures/Screenshots',
     files: 1 + tileCount,
     needsPermission: false,
   });
 
-  const files = (await opfsEntries(options)).filter((entry) => !entry.endsWith('/'));
+  const files = await opfsFiles(options);
   expect(
     savePathProblems(files, {
       folder: 'Pictures/Screenshots',
@@ -509,58 +585,28 @@ test('done: the files go to Pictures › Screenshots, the full image flat and th
   expect(Buffer.compare(await readOpfsFile(options, flat), Buffer.from(await result.fullPng()))).toBe(0);
   // Nothing went to Downloads.
   expect(await savedDownloads(context), 'no download').toEqual([]);
-  // The toast offers no question and no link to change a folder that works.
-  const toastTexts = await page.evaluate(() => document.body.innerText);
-  expect(toastTexts).not.toContain('Reconnect');
-  await dismissToast(page);
 });
 
-test('done: the first capture without a folder asks "Save to Pictures › Screenshots?", and Set up opens the page', async ({
-  page,
-  context,
-  server,
-}) => {
-  await recordDownloads(context);
-  const startedAt = Date.now();
-  await captureChatAndFinish(page, server, { bands: 100 });
-  expect(await waitForCopiedToast(page)).toBe('Copied and saved');
-  await waitForText(page, 'Save to Pictures › Screenshots?');
-  await waitForText(page, /Saved to Downloads › Spool$/);
-
-  const opened = context.waitForEvent('page');
-  await pressCardButton(page, 'Set up');
-  const setup = await opened;
-  await setup.waitForLoadState();
-  expect(setup.url()).toMatch(/\/src\/options\/options\.html#setup$/);
-  await expect(setup.locator('#welcome-heading')).toHaveText('Where should screenshots go?');
-  await expect(setup.getByRole('button', { name: 'Save to Pictures › Screenshots' })).toBeVisible();
-
-  // The capture itself went to Downloads, as before, in the new layout.
-  const result = await waitForResult(context);
-  expect(await savedFileProblems(context, result, { title: PAGE_TITLE, notBefore: startedAt }), 'saved files').toEqual(
-    [],
-  );
-});
-
-test('done: the link "Change" is on every save in Downloads and opens the setup page', async ({
+test('done: with auto-save on and no folder chosen, the files go to Downloads › Spool', async ({
   page,
   context,
   server,
   serviceWorker,
 }) => {
-  // The question is over (the user chose Downloads once), the link stays.
-  await serviceWorker.evaluate(() => chrome.storage.local.set({ saveFolderAsks: 3 }));
+  await setAutoSave(serviceWorker, true);
+  await recordDownloads(context);
+  const startedAt = Date.now();
   await captureChatAndFinish(page, server, { bands: 100 });
-  expect(await waitForCopiedToast(page)).toBe('Copied and saved');
-  await waitForText(page, /Saved to Downloads › Spool$/);
-  const opened = context.waitForEvent('page');
-  await pressCardButton(page, 'Change the save location');
-  const setup = await opened;
-  await setup.waitForLoadState();
-  expect(setup.url()).toMatch(/#setup$/);
+  const result = await waitForResult(context);
+  const summary = await result.offscreenSummary();
+  expect(summary.save).toMatchObject({ location: 'downloads', label: 'Downloads/Spool', needsPermission: false });
+  expect(summary.save.askFolder, 'no first-save question any more').toBeUndefined();
+  expect(await savedFileProblems(context, result, { title: PAGE_TITLE, notBefore: startedAt }), 'saved files').toEqual(
+    [],
+  );
 });
 
-test('done: a folder that is gone goes to Downloads and the toast offers Reconnect', async ({
+test('done: with auto-save on and a folder that is gone, nothing goes to Downloads', async ({
   page,
   context,
   server,
@@ -568,29 +614,123 @@ test('done: a folder that is gone goes to Downloads and the toast offers Reconne
 }) => {
   const options = await setUpPictures(context, serviceWorker);
   await removeOpfsFolder(options, 'Pictures'); // The user deleted Pictures, or the drive left.
+  await setAutoSave(serviceWorker, true);
   await recordDownloads(context);
-  const startedAt = Date.now();
   await page.bringToFront();
   await captureChatAndFinish(page, server, { bands: 100 });
-
-  expect(await waitForCopiedToast(page)).toBe('Copied and saved');
-  await waitForText(page, 'Reconnect Pictures › Screenshots?');
-  await waitForText(page, /Saved to Downloads › Spool this time$/);
   const result = await waitForResult(context);
+  const summary = await result.offscreenSummary();
+  expect(summary.save).toEqual({ ...NOT_SAVED, folderMissing: true, folderLabel: 'Pictures/Screenshots' });
+  expect(await savedDownloads(context), 'never a silent copy in Downloads').toEqual([]);
+  expect(await opfsEntries(options), 'nothing is made again').toEqual([]);
+});
+
+test('save: "Save" from the page saves every file once; a second press writes nothing more', async ({
+  page,
+  context,
+  server,
+  serviceWorker,
+}) => {
+  await recordDownloads(context);
+  const startedAt = Date.now();
+  await captureChatAndFinish(page, server, { bands: 100 });
+  const result = await waitForResult(context);
+  const { sessionId } = await result.offscreenSummary();
+  expect(await savedDownloads(context), 'Done wrote nothing').toEqual([]);
+
+  const first = await sendFromPage(serviceWorker, page, MSG.PAGE_SAVE, { sessionId });
+  expect(first, JSON.stringify(first)).toMatchObject({
+    ok: true,
+    opened: false,
+    save: { location: 'downloads', label: 'Downloads/Spool', needsPermission: false },
+  });
   expect(await savedFileProblems(context, result, { title: PAGE_TITLE, notBefore: startedAt }), 'saved files').toEqual(
     [],
   );
-  const summary = await result.offscreenSummary();
-  expect(summary.save).toMatchObject({
-    location: 'downloads',
-    needsPermission: true,
-    folderLabel: 'Pictures/Screenshots',
-  });
+  const count = (await savedDownloads(context)).length;
+
+  const second = await sendFromPage(serviceWorker, page, MSG.PAGE_SAVE, { sessionId });
+  expect(second).toEqual(first);
+  expect((await savedDownloads(context)).length, 'saving everything twice writes once').toBe(count);
+  expect((await result.offscreenSummary()).save, 'the summary keeps the save').toEqual(first.save);
+});
+
+test('save: a folder that is gone is never replaced by Downloads: the capture page opens to save', async ({
+  page,
+  context,
+  server,
+  serviceWorker,
+}) => {
+  const options = await setUpPictures(context, serviceWorker);
+  await removeOpfsFolder(options, 'Pictures');
+  await recordDownloads(context);
+  await page.bringToFront();
+  await captureChatAndFinish(page, server, { bands: 100 });
+  const result = await waitForResult(context);
+  const { sessionId } = await result.offscreenSummary();
 
   const opened = context.waitForEvent('page');
-  await pressCardButton(page, 'Reconnect');
-  const reconnect = await opened;
-  await reconnect.waitForLoadState();
-  expect(reconnect.url()).toMatch(/\/src\/options\/options\.html#reconnect$/);
-  await expect(reconnect.locator('#reconnect-heading')).toHaveText('That folder is gone.');
+  const reply = await sendFromPage(serviceWorker, page, MSG.PAGE_SAVE, { sessionId });
+  expect(reply).toEqual({
+    ok: true,
+    opened: true,
+    save: { ...NOT_SAVED, folderMissing: true, folderLabel: 'Pictures/Screenshots' },
+  });
+  const capturePage = await opened;
+  await capturePage.waitForLoadState();
+  expect(capturePage.url()).toMatch(new RegExp(`/src/result/result\\.html#${sessionId}&save$`));
+  expect(await savedDownloads(context), 'no download').toEqual([]);
+});
+
+test('binding: a page that the tab loads later cannot read the capture of the page before', async ({
+  page,
+  context,
+  server,
+  serviceWorker,
+}) => {
+  await captureChatAndFinish(page, server, { bands: 100 });
+  const result = await waitForResult(context);
+  const { sessionId } = await result.offscreenSummary();
+  // The document that finished the capture reads it (Chrome sets sender.documentId).
+  const own = await sendFromPage(serviceWorker, page, MSG.PAGE_GET_TILE, { sessionId, index: 0 });
+  expect(own?.ok, JSON.stringify(own?.error)).toBe(true);
+  // The same tab, a new document: the same answer as another tab.
+  await page.reload();
+  const later = await sendFromPage(serviceWorker, page, MSG.PAGE_GET_TILE, { sessionId, index: 0 });
+  expect(later).toEqual({
+    ok: false,
+    error: { code: 'E_SESSION_NOT_FOUND', message: 'This capture has ended. Start a new capture.' },
+  });
+  for (const type of [MSG.PAGE_SAVE, MSG.PAGE_OPEN_WINDOW]) {
+    const refused = await sendFromPage(serviceWorker, page, type, { sessionId });
+    expect(refused?.error?.code, type).toBe('E_SESSION_NOT_FOUND');
+  }
+  // The capture page is not bound to a document.
+  expect((await result.offscreenSummary()).sessionId).toBe(sessionId);
+});
+
+test('gone: a newer capture makes the old session say E_CAPTURE_REPLACED', async ({
+  page,
+  context,
+  server,
+  serviceWorker,
+}) => {
+  await captureChatAndFinish(page, server, { bands: 100 });
+  const first = await waitForResult(context);
+  const { sessionId } = await first.offscreenSummary();
+  await page.bringToFront();
+  await captureChatAndFinish(page, server, { bands: 100 }); // The same tab loads the page again.
+  await waitForResult(context);
+  const reply = await sendFromPage(serviceWorker, page, MSG.PAGE_GET_TILE, { sessionId, index: 0 });
+  // The page of the old capture is gone (a new document), so it hears "not found"; the capture page
+  // hears why.
+  expect(reply?.error?.code).toBe('E_SESSION_NOT_FOUND');
+  const fromCapturePage = await first.page.evaluate(
+    (m) => chrome.runtime.sendMessage(m),
+    makeMessage(MSG.OFF_LAST_INFO, { sessionId }),
+  );
+  expect(fromCapturePage).toEqual({
+    ok: false,
+    error: { code: 'E_CAPTURE_REPLACED', message: 'A newer capture replaced this one.' },
+  });
 });

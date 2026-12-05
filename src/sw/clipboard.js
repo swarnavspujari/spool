@@ -1,9 +1,17 @@
 // @ts-check
 /**
- * Clipboard fallback of the service worker (docs/contracts.md 7.1, step 3). The page agent writes
- * the clipboard itself, in the Done gesture. When that fails, the worker writes the full image
- * with `navigator.clipboard`, which extension workers have (checked in Chromium 158): with the
- * `clipboardWrite` permission an image write needs no focus, no gesture and no tab.
+ * Clipboard fallback of the service worker (docs/contracts.md 7.1, step 3, and 7.4). A page script
+ * (the toast, the card of Alt+Shift+V) writes the clipboard itself, in the user's gesture. When
+ * that fails, the worker writes the output (an AI screenshot or the full image) with
+ * `navigator.clipboard`, which extension service workers have: with the `clipboardWrite`
+ * permission an image write needs no focus, no gesture and no tab.
+ *
+ * Checked on Windows 11, headed, with the unpacked extension (2026-12-05): `navigator.clipboard`,
+ * `navigator.clipboard.write` and `ClipboardItem` exist in the worker, and a PNG write from the
+ * worker lands on the system clipboard, also with every browser window minimized and another
+ * application in front. Chrome for Testing 158.0.8127.18 (Playwright) and Google Chrome stable
+ * 158.0.8127.108 (extension loaded through DevTools `Extensions.loadUnpacked`). Not checked: the
+ * minimum version (120), Edge, Brave, macOS, Linux.
  *
  * It is feature-detected: a browser without the API gives `false`, never an exception. The worker
  * only writes. Spool never reads the clipboard (`npm run policy` forbids it).

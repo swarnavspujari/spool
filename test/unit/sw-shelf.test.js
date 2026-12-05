@@ -1,8 +1,9 @@
 // @ts-check
 /**
- * The shelf command `insert-capture` (docs/contracts.md 7.1 step 5 and 7.8): the worker injects the
- * page scripts with `config.mode = 'shelf'` and a new token for the tab, and registers the token
- * with the offscreen document (only when one exists, and only when no agent is active).
+ * The shelf command `insert-capture` (docs/contracts.md 7.1 step 5 and 7.8): the worker probes the
+ * tab, registers a new token for the tab and its document with the offscreen document (only when
+ * one exists, and only when no agent is active), then injects the page scripts with
+ * `config.mode = 'shelf'` and that token.
  */
 
 import assert from 'node:assert/strict';
@@ -14,13 +15,14 @@ import { DEFAULT_SETTINGS } from '../../src/shared/settings.js';
 import {
   BADGE_CLEAR_MS,
   INSERT_COMMAND,
+  MSG_CAPTURE_RUNNING,
   MSG_INJECT_FAILED,
   MSG_RESTRICTED,
   START_COMMAND,
   createStarter,
 } from '../../src/sw/start.js';
 import { closeIfIdle } from '../../src/sw/offscreen-client.js';
-import { installFakeChrome, macrotask } from '../helpers/fake-chrome.js';
+import { DOCUMENT_ID, OTHER_DOCUMENT_ID, installFakeChrome, macrotask } from '../helpers/fake-chrome.js';
 
 const SESSION_ID = '3f2b8c1e-9d4a-4b6f-8a21-5c7e9d0b1a34';
 const TOKEN_A = '0c9d6a52-7b1e-4f3a-9a40-2d8e5b7c1f66';
@@ -28,7 +30,7 @@ const TOKEN_B = '9a7e1d34-2c58-4e0b-8f63-1b4d7a9c2e05';
 
 /** @param {Parameters<typeof createStarter>[0]} [extra] */
 function makeStarter(extra = {}) {
-  /** @type {{ token: string, tabId: number }[]} */
+  /** @type {{ token: string, tabId: number, documentId: string }[]} */
   const registered = [];
   /** @type {string[]} */
   const tokens = [TOKEN_A, TOKEN_B];
@@ -37,8 +39,8 @@ function makeStarter(extra = {}) {
     cancel: () => {},
     newSessionId: () => SESSION_ID,
     newToken: () => tokens.shift() ?? TOKEN_B,
-    registerShelfToken: async (token, tabId) => {
-      registered.push({ token, tabId });
+    registerShelfToken: async (token, tabId, documentId) => {
+      registered.push({ token, tabId, documentId });
     },
     ...extra,
   });
@@ -68,10 +70,14 @@ describe('startShelf', () => {
   /** @returns {any[]} The injections of the fake, in order. */
   const injections = () => fake.argsOf('scripting.executeScript').map((a) => a[0]);
 
-  it('injects the config in shelf mode with a token, then the scripts, then starts', async () => {
+  it('probes the tab, injects the config in shelf mode with a token, then the scripts, then starts', async () => {
     const s = makeStarter();
     await s.startShelf(tab);
-    const [config, files, start] = injections();
+    const [probe, config, files, start] = injections();
+    assert.equal(probe.func.name, 'probeAgent');
+    assert.equal(probe.args, undefined, 'the probe gets no config');
+    assert.deepEqual(probe.target, { tabId: 7, frameIds: [0] });
+    assert.equal(probe.world, 'ISOLATED');
     assert.equal(config.args.length, 1);
     const cfg = config.args[0];
     assert.equal(cfg.mode, 'shelf');
@@ -89,13 +95,20 @@ describe('startShelf', () => {
     assert.equal(fake.argsOf('action.setBadgeText').length, 0, 'no badge on success');
   });
 
-  it('registers the token for the tab after the config and before the agent starts', async () => {
+  it('registers the token before the config is installed (the page never holds an unknown token)', async () => {
     /** @type {string[]} */
     const order = [];
     fake.behavior.executeScript = async (injection) => {
-      order.push(injection.files ? 'files' : injection.args ? 'config' : 'start');
-      if (injection.files) return [{ frameId: 0 }];
-      return [{ frameId: 0, result: !injection.args }];
+      const step = injection.files
+        ? 'files'
+        : injection.func?.name === 'probeAgent'
+          ? 'probe'
+          : injection.args
+            ? 'config'
+            : 'start';
+      order.push(step);
+      if (injection.files) return [{ frameId: 0, documentId: DOCUMENT_ID }];
+      return [{ frameId: 0, documentId: DOCUMENT_ID, result: step === 'start' }];
     };
     const s = makeStarter({
       registerShelfToken: async () => {
@@ -103,13 +116,36 @@ describe('startShelf', () => {
       },
     });
     await s.startShelf(tab);
-    assert.deepEqual(order, ['config', 'register', 'files', 'start']);
+    assert.deepEqual(order, ['probe', 'register', 'config', 'files', 'start']);
   });
 
-  it('registers the token that is in the config, with the tab', async () => {
+  it('registers the token that is in the config, with the tab and the document of the probe', async () => {
     const s = makeStarter();
     await s.startShelf(tab);
-    assert.deepEqual(s.registered, [{ token: TOKEN_A, tabId: 7 }]);
+    assert.deepEqual(s.registered, [{ token: TOKEN_A, tabId: 7, documentId: DOCUMENT_ID }]);
+  });
+
+  it('fails the start when the config lands in another document than the probe saw', async () => {
+    // The tab went to another page between the probe and the config.
+    fake.behavior.executeScript = async (injection) => {
+      if (injection.func?.name === 'probeAgent') {
+        return [{ frameId: 0, documentId: DOCUMENT_ID, result: false }];
+      }
+      return [{ frameId: 0, documentId: OTHER_DOCUMENT_ID, result: !injection.args }];
+    };
+    const s = makeStarter();
+    await s.startShelf(tab);
+    assert.equal(injections().filter((i) => i.files).length, 0, 'no page scripts');
+    assert.deepEqual(fake.argsOf('action.setTitle'), [[{ tabId: 7, title: MSG_INJECT_FAILED }]]);
+  });
+
+  it('refuses to start when the probe names no document (the token could not be bound)', async () => {
+    fake.behavior.executeScript = async () => [{ frameId: 0, result: false }];
+    const s = makeStarter();
+    await s.startShelf(tab);
+    assert.deepEqual(s.registered, []);
+    assert.equal(injections().length, 1, 'only the probe');
+    assert.deepEqual(fake.argsOf('action.setTitle'), [[{ tabId: 7, title: MSG_INJECT_FAILED }]]);
   });
 
   it('uses a new token for each press', async () => {
@@ -127,13 +163,28 @@ describe('startShelf', () => {
     );
   });
 
-  it('does not register a token when an agent is active (a capture or an open shelf)', async () => {
-    fake.behavior.executeScript = async () => [{ frameId: 0, result: true }];
+  it('the insert key during a capture shows the badge', async () => {
+    fake.behavior.executeScript = async () => [{ frameId: 0, documentId: DOCUMENT_ID, result: true }];
     const s = makeStarter();
     await s.startShelf(tab);
-    assert.deepEqual(s.registered, []);
-    assert.equal(injections().length, 1, 'stops after the config step');
-    assert.equal(fake.argsOf('action.setBadgeText').length, 0, 'not an error');
+    assert.deepEqual(s.registered, [], 'no token');
+    assert.equal(injections().length, 1, 'stops after the probe: no config is installed');
+    assert.deepEqual(fake.argsOf('action.setBadgeText'), [[{ tabId: 7, text: '!' }]]);
+    assert.deepEqual(fake.argsOf('action.setTitle'), [[{ tabId: 7, title: MSG_CAPTURE_RUNNING }]]);
+    assert.equal(MSG_CAPTURE_RUNNING, 'Finish or cancel the capture in this tab first.');
+  });
+
+  it('a capture that starts between the probe and the config also gets the badge', async () => {
+    fake.behavior.executeScript = async (injection) => {
+      if (injection.func?.name === 'probeAgent') {
+        return [{ frameId: 0, documentId: DOCUMENT_ID, result: false }];
+      }
+      return [{ frameId: 0, documentId: DOCUMENT_ID, result: true }];
+    };
+    const s = makeStarter();
+    await s.startShelf(tab);
+    assert.equal(injections().filter((i) => i.files).length, 0);
+    assert.deepEqual(fake.argsOf('action.setTitle'), [[{ tabId: 7, title: MSG_CAPTURE_RUNNING }]]);
   });
 
   it('shows the badge and does not start when the token cannot be registered', async () => {
@@ -143,7 +194,11 @@ describe('startShelf', () => {
       },
     });
     await s.startShelf(tab);
-    assert.equal(injections().filter((i) => i.files || (!i.args && i.func)).length, 0);
+    assert.equal(injections().filter((i) => i.args).length, 0, 'no config with an unknown token');
+    assert.equal(
+      injections().filter((i) => i.files || (!i.args && i.func && i.func.name !== 'probeAgent')).length,
+      0,
+    );
     assert.deepEqual(fake.argsOf('action.setBadgeText'), [[{ tabId: 7, text: '!' }]]);
     assert.deepEqual(fake.argsOf('action.setTitle'), [[{ tabId: 7, title: MSG_INJECT_FAILED }]]);
   });
@@ -234,7 +289,7 @@ describe('startFromCommand', () => {
     fake.addTab({ id: 12, active: true, url: 'https://example.com/a' });
     const s = makeStarter();
     await s.startFromCommand(INSERT_COMMAND, undefined);
-    assert.deepEqual(s.registered, [{ token: TOKEN_A, tabId: 12 }]);
+    assert.deepEqual(s.registered, [{ token: TOKEN_A, tabId: 12, documentId: DOCUMENT_ID }]);
   });
 });
 
@@ -261,6 +316,7 @@ describe('the default token registration', () => {
     assert.equal(grants.length, 1);
     assert.equal(grants[0].token, TOKEN_A);
     assert.equal(grants[0].tabId, 7);
+    assert.equal(grants[0].documentId, DOCUMENT_ID, 'the document of the probe');
     assert.equal(grants[0].target, 'offscreen');
   });
 
@@ -269,7 +325,7 @@ describe('the default token registration', () => {
     await s.startShelf(tab);
     assert.equal(fake.argsOf('runtime.sendMessage').length, 0);
     assert.equal(fake.argsOf('offscreen.createDocument').length, 0);
-    // The shelf still starts: it shows "Nothing to insert yet".
+    // The shelf still starts: it shows "Nothing to paste yet".
     assert.equal(fake.argsOf('action.setBadgeText').length, 0);
     await macrotask();
   });

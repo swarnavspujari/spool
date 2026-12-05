@@ -103,7 +103,11 @@ describe('createLastCapture', () => {
     last.set(entry(SESSION, 7));
     last.set(entry(OTHER, 8));
     assert.equal(last.latest()?.sessionId, OTHER);
-    assert.throws(() => last.require(SESSION), (e) => isSpoolError(e, ERR.SESSION_NOT_FOUND));
+    // Version 2: the old id says why it is gone.
+    assert.throws(
+      () => last.require(SESSION),
+      (e) => isSpoolError(e, ERR.CAPTURE_REPLACED, 'A newer capture replaced this one.'),
+    );
   });
 
   it('ends after LAST_CAPTURE_TTL_MS (60 minutes), counted from set', () => {
@@ -280,7 +284,7 @@ describe('createShelfTokens', () => {
     c.advance(SHELF_TOKEN_TTL_MS - 1);
     assert.doesNotThrow(() => tokens.check(TOKEN_1, 7));
     c.advance(1);
-    assert.throws(() => tokens.check(TOKEN_1, 7), (e) => isSpoolError(e, ERR.SESSION_NOT_FOUND));
+    assert.throws(() => tokens.check(TOKEN_1, 7), (e) => isSpoolError(e, ERR.CAPTURE_EXPIRED));
     assert.equal(tokens.size, 0);
   });
 

@@ -19,6 +19,7 @@ import {
   EXTENSION_ORIGIN,
   contentSender,
   installFakeChrome,
+  DOCUMENT_ID,
 } from '../helpers/fake-chrome.js';
 
 const SESSION_ID = '3f2b8c1e-9d4a-4b6f-8a21-5c7e9d0b1a34';
@@ -152,7 +153,7 @@ describe('post-capture handlers', () => {
       );
       assert.deepEqual(reply, { pngBase64: PNG_B64 });
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full' } },
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full', documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -226,7 +227,7 @@ describe('post-capture handlers', () => {
       assert.deepEqual(clipboard, [PNG_B64]);
       // The item of the message: version 1 always asks for the full image.
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full' } },
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full', documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -242,7 +243,7 @@ describe('post-capture handlers', () => {
       assert.deepEqual(reply, { copied: true });
       assert.deepEqual(clipboard, [PNG_B64]);
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 0 } },
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 0, documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -308,7 +309,7 @@ describe('post-capture handlers', () => {
       );
       assert.deepEqual(reply, { pngBase64: PNG_B64 });
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 5, item: 3 } },
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 5, item: 3, documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -334,7 +335,7 @@ describe('post-capture handlers', () => {
       );
       assert.deepEqual(reply, {});
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_OUTPUT_INFO, fields: { sessionId: SESSION_ID, tabId: 7 } },
+        { type: MSG.OFF_OUTPUT_INFO, fields: { sessionId: SESSION_ID, tabId: 7, documentId: DOCUMENT_ID } },
       ]);
       assert.deepEqual(fake.argsOf('tabs.create'), [
         [
@@ -451,7 +452,7 @@ describe('post-capture handlers', () => {
         },
       });
       assert.deepEqual(offscreen.sent, [
-        { type: MSG.OFF_SHELF_INFO, fields: { token: TOKEN, tabId: 12 } },
+        { type: MSG.OFF_SHELF_INFO, fields: { token: TOKEN, tabId: 12, documentId: DOCUMENT_ID } },
       ]);
     });
 
@@ -517,7 +518,7 @@ describe('post-capture handlers', () => {
         );
         assert.deepEqual(reply, { pngBase64: PNG_B64 });
         assert.deepEqual(offscreen.sent, [
-          { type: MSG.OFF_SHELF_GET, fields: { token: TOKEN, tabId: 12, item } },
+          { type: MSG.OFF_SHELF_GET, fields: { token: TOKEN, tabId: 12, item, documentId: DOCUMENT_ID } },
         ]);
       }
     });
@@ -529,7 +530,7 @@ describe('post-capture handlers', () => {
         call(handlers, MSG.PAGE_SHELF_GET, { token: TOKEN, item: 'full' }, contentSender()),
         spoolError(
           ERR.SESSION_NOT_FOUND,
-          'Nothing to insert yet. Press Alt+Shift+S to spool a page.',
+          'Nothing to paste yet. Press Alt+Shift+S to spool a page.',
         ),
       );
       assert.deepEqual(offscreen.sent, []);

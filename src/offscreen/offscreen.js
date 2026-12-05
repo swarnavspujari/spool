@@ -63,15 +63,20 @@ async function requestDownloads(files) {
 }
 
 /** The outputs of the last finished capture (docs/contracts.md 7.6). */
-const last = createLastCapture({ onChange: notifyIfIdle });
+const last = createLastCapture({
+  onChange: notifyIfIdle,
+  // The capture is bound to the document of the page that finished it: the one that opened the
+  // session (finalize sets the capture before it frees the session).
+  documentOf: (sessionId) => store.documentOf(sessionId),
+});
 const tokens = createShelfTokens();
 const store = createSessionStore({
   imageOps: createImageOps(),
   onEmpty: notifyIfIdle,
   // The outputs of the last capture count in the total limit, and they go first when a frame
-  // needs the room.
+  // needs the room. A toast of that capture then says that it expired.
   heldBytes: () => last.bytes(),
-  releaseHeld: () => last.clear(),
+  releaseHeld: () => last.clear('expired'),
 });
 const saver = createSaver({
   folderStore,
@@ -81,7 +86,9 @@ const saver = createSaver({
 });
 const finalizer = createFinalizer({
   store,
-  last,
+  // Finalize ends the old capture when a new one starts to finalize: a newer capture takes its
+  // place, so a toast of the old one says "replaced".
+  last: Object.freeze({ ...last, clear: () => last.clear('replaced') }),
   renderOps: createRenderOps(),
   saver,
   log: (message, error) => console.error(message, error),
@@ -91,7 +98,7 @@ const finalizer = createFinalizer({
  * Runs one validated message.
  * @type {(type: string, m: Record<string, any>) => Promise<Record<string, unknown>>}
  */
-const handle = createOffscreenHandler({ store, last, tokens, finalizer });
+const handle = createOffscreenHandler({ store, last, tokens, finalizer, saver });
 
 /**
  * Logs failures that the user message hides: unexpected errors and image errors with a cause.

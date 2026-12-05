@@ -34,7 +34,7 @@
     },
     "insert-capture": {
       "suggested_key": { "default": "Alt+Shift+V", "mac": "MacCtrl+Shift+V" },
-      "description": "Insert the last capture into your chat"
+      "description": "Paste the last capture, one screenshot at a time"
     }
   },
   "permissions": ["activeTab", "clipboardWrite", "scripting", "offscreen", "storage", "downloads"],

@@ -30,6 +30,7 @@ import { flush } from '../helpers/agent-page.js';
 import { installFakeChrome } from '../helpers/fake-chrome.js';
 
 const SESSION = '11111111-1111-4111-8111-111111111111';
+const DOC = '0123456789ABCDEF0123456789ABCDEF';
 const PNG_BASE64 = 'iVBORw0KGgo=';
 
 /** @param {Record<string, unknown>} [more] */
@@ -197,8 +198,8 @@ describe('setCapturing', () => {
 });
 
 /**
- * Worker handlers with a fake offscreen document, and spies for the badge and the first-save
- * question.
+ * Worker handlers with a fake offscreen document, and a spy for the badge. `asked` stays empty:
+ * version 2 asks no first-save question.
  * @param {{ summary?: unknown, finishError?: Error }} [options]
  */
 function workerPage(options = {}) {
@@ -223,16 +224,15 @@ function workerPage(options = {}) {
     offscreen,
     loadSettings: async () => ({ ...(await import('../../src/shared/settings.js')).DEFAULT_SETTINGS }),
     setCapturing: async (tabId, on) => void badge.push([tabId, on]),
-    firstSave: async (s) => {
-      asked.push(s);
-      return s;
-    },
   });
   /** @param {string} type @param {Record<string, unknown>} fields */
   const call = async (type, fields) => {
     const handler = handlers[type];
     assert.ok(handler);
-    return handler({ type, ...fields }, /** @type {any} */ ({ tab: { id: 7, windowId: 1 }, frameId: 0 }));
+    return handler(
+      { type, ...fields },
+      /** @type {any} */ ({ tab: { id: 7, windowId: 1 }, frameId: 0, documentId: DOC }),
+    );
   };
   return { call, badge, asked };
 }
@@ -282,7 +282,7 @@ describe('the badge follows the session', () => {
     assert.ok(open);
     const reply = await open(
       { type: MSG.PAGE_SESSION_OPEN, sessionId: SESSION, title: 'T' },
-      /** @type {any} */ ({ tab: { id: 7, windowId: 1 }, frameId: 0 }),
+      /** @type {any} */ ({ tab: { id: 7, windowId: 1 }, frameId: 0, documentId: DOC }),
     );
     assert.deepEqual(reply, {});
   });
@@ -377,10 +377,11 @@ describe('the question is taken a few times, then never', () => {
     assert.equal(later.save.askFolder, true);
   });
 
-  it('page/finish passes the summary through the question', async () => {
+  it('page/finish no longer asks the question (version 2: first-save.js stays only for Options)', async () => {
     const w = workerPage();
     const reply = /** @type {any} */ (await w.call(MSG.PAGE_FINISH, { sessionId: SESSION }));
-    assert.equal(w.asked.length, 1);
+    assert.equal(w.asked.length, 0);
     assert.equal(reply.summary.sessionId, SESSION);
+    assert.equal(reply.summary.save.askFolder, undefined);
   });
 });
