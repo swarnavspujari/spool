@@ -211,9 +211,9 @@ Open Settings in any of these ways:
 
 | Setting | Default | Choices | What it does |
 |---|---|---|---|
-| Overlap between steps | 80 px | 32, 64, 80, 96, 128 | Repeats a thin strip of the last view, so no line is cut in half and Spool can check the seam. |
+| Overlap between steps | 160 px | 32, 64, 80, 96, 128, 160 | Repeats a thin strip of the last view, so no line is cut in half and Spool can check the seam. |
 | Wait after each scroll | 350 ms | 150, 350, 600, 1 s, 2 s | Spool waits this long before it captures. Use more for pages that load as you scroll. |
-| Maximum length | 40,000 px | 20,000, 40,000, 100,000 | A safety stop for endless feeds, counted in page pixels. |
+| Maximum length | 100,000 px | 20,000, 40,000, 100,000 | A safety stop for endless feeds, counted in page pixels. |
 | Hide sticky and fixed bars | On | On or off | Keeps headers and footers from repeating down the image. |
 | AI screenshot size | High resolution | High resolution or Standard | How Spool cuts the tall image for your AI. |
 | Save AI screenshots | On | On or off | One PNG each. **Save all** includes them. |

@@ -905,6 +905,7 @@
     if (!done) {
       const reply = await send(s, s.config.msg['PAGE_CLIPBOARD_FALLBACK'] ?? '', {
         sessionId: s.config.sessionId,
+        item: 'full',
       });
       done = reply.ok && reply.data['copied'] === true;
     }

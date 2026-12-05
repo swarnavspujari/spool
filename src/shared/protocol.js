@@ -15,6 +15,9 @@ import {
   MAX_SOURCE_HOST_LENGTH,
   OPTIONS_SECTIONS,
   PATHS,
+  RESULT_VIEWS,
+  SAVE_ITEM_ALL,
+  TILE_DETAILS,
 } from './constants.js';
 import { sanitizePathSegment } from '../lib/names.js';
 
@@ -41,6 +44,12 @@ export const MSG = Object.freeze({
   PAGE_SHOW_IN_FOLDER: 'page/show-in-folder',
   PAGE_SHELF_INFO: 'page/shelf-info',
   PAGE_SHELF_GET: 'page/shelf-get',
+  // version 2 (docs/contracts.md section 8)
+  PAGE_SAVE: 'page/save',
+  PAGE_OPEN_WINDOW: 'page/open-window',
+  PAGE_SHELF_OPEN: 'page/shelf-open',
+  PAGE_SHELF_CLIPBOARD_FALLBACK: 'page/shelf-clipboard-fallback',
+  PAGE_DROP_FRAME: 'page/drop-frame',
   // offscreen document -> service worker
   SW_OFFSCREEN_IDLE: 'sw/offscreen-idle',
   SW_DOWNLOAD: 'sw/download',
@@ -56,9 +65,12 @@ export const MSG = Object.freeze({
   OFF_SHELF_GRANT: 'offscreen/shelf-grant',
   OFF_SHELF_INFO: 'offscreen/shelf-info',
   OFF_SHELF_GET: 'offscreen/shelf-get',
+  OFF_SAVE_OUTPUT: 'offscreen/save-output',
+  OFF_DROP_FRAME: 'offscreen/drop-frame',
   // result page -> offscreen document
   OFF_LAST_INFO: 'offscreen/last-info',
   OFF_LAST_GET: 'offscreen/last-get',
+  OFF_LAST_SAVE: 'offscreen/last-save',
 });
 
 export const ERR = Object.freeze({
@@ -68,6 +80,9 @@ export const ERR = Object.freeze({
   CAPTURE_FAILED: 'E_CAPTURE_FAILED',
   SESSION_NOT_FOUND: 'E_SESSION_NOT_FOUND',
   SESSION_TOO_LARGE: 'E_SESSION_TOO_LARGE',
+  // version 2: why the outputs of a finished capture are gone (docs/contracts.md section 8).
+  CAPTURE_REPLACED: 'E_CAPTURE_REPLACED',
+  CAPTURE_EXPIRED: 'E_CAPTURE_EXPIRED',
   INTERNAL: 'E_INTERNAL',
 });
 
@@ -137,6 +152,22 @@ function isShortString(v) {
 /** @param {unknown} v @returns {v is import('./types.js').TileTier} */
 function isTileTier(v) {
   return v === 'high' || v === 'standard';
+}
+/** @param {unknown} v @returns {v is import('./types.js').TileDetail} */
+export function isTileDetail(v) {
+  return typeof v === 'string' && TILE_DETAILS.includes(v);
+}
+/** @param {unknown} v @returns {v is import('./types.js').ResultView} */
+export function isResultView(v) {
+  return typeof v === 'string' && RESULT_VIEWS.includes(v);
+}
+/**
+ * What one save writes: `'all'`, `'full'` or a tile index.
+ * @param {unknown} v
+ * @returns {v is import('./types.js').SaveItem}
+ */
+export function isSaveItem(v) {
+  return v === SAVE_ITEM_ALL || isOutputItem(v);
 }
 /** @param {unknown} v @returns {v is string} */
 function isPngDataUrl(v) {
@@ -331,7 +362,7 @@ const SPEC = Object.freeze({
   [MSG.PAGE_CLIPBOARD_FALLBACK]: {
     target: TARGET.SW,
     from: ['content'],
-    fields: { sessionId: isSessionId },
+    fields: { sessionId: isSessionId, item: isOutputItem },
   },
   [MSG.PAGE_GET_TILE]: {
     target: TARGET.SW,
@@ -359,6 +390,28 @@ const SPEC = Object.freeze({
     from: ['content'],
     fields: { token: isToken, item: isOutputItem },
   },
+  [MSG.PAGE_SAVE]: { target: TARGET.SW, from: ['content'], fields: { sessionId: isSessionId } },
+  [MSG.PAGE_OPEN_WINDOW]: {
+    target: TARGET.SW,
+    from: ['content'],
+    fields: { sessionId: isSessionId },
+  },
+  [MSG.PAGE_SHELF_OPEN]: {
+    target: TARGET.SW,
+    from: ['content'],
+    fields: { token: isToken, view: isResultView },
+  },
+  [MSG.PAGE_SHELF_CLIPBOARD_FALLBACK]: {
+    target: TARGET.SW,
+    from: ['content'],
+    fields: { token: isToken, item: isOutputItem },
+  },
+  // The agent saw that the page moved while a frame was captured: the frame is taken out again.
+  [MSG.PAGE_DROP_FRAME]: {
+    target: TARGET.SW,
+    from: ['content'],
+    fields: { sessionId: isSessionId, index: isNonNegativeInt },
+  },
   [MSG.SW_OFFSCREEN_IDLE]: { target: TARGET.SW, from: ['offscreen'], fields: {} },
   [MSG.SW_DOWNLOAD]: { target: TARGET.SW, from: ['offscreen'], fields: { files: isDownloadList } },
   [MSG.OFF_SESSION_OPEN]: {
@@ -370,6 +423,7 @@ const SPEC = Object.freeze({
       title: isShortString,
       host: isSourceHost,
       tileTier: isTileTier,
+      tileDetail: isTileDetail,
     },
   },
   [MSG.OFF_ADD_FRAME]: {
@@ -395,6 +449,7 @@ const SPEC = Object.freeze({
     fields: {
       sessionId: isSessionId,
       tabId: isNonNegativeInt,
+      autoSave: isBoolean,
       saveTiles: isBoolean,
       saveFull: isBoolean,
       folderName: isFolderName,
@@ -425,6 +480,23 @@ const SPEC = Object.freeze({
     from: ['worker'],
     fields: { token: isToken, tabId: isNonNegativeInt, item: isOutputItem },
   },
+  // A save that the user asked for on the toast (`page/save`). Always every file ('all').
+  [MSG.OFF_SAVE_OUTPUT]: {
+    target: TARGET.OFFSCREEN,
+    from: ['worker'],
+    fields: {
+      sessionId: isSessionId,
+      tabId: isNonNegativeInt,
+      saveTiles: isBoolean,
+      saveFull: isBoolean,
+      folderName: isFolderName,
+    },
+  },
+  [MSG.OFF_DROP_FRAME]: {
+    target: TARGET.OFFSCREEN,
+    from: ['worker'],
+    fields: { sessionId: isSessionId, tabId: isNonNegativeInt, index: isNonNegativeInt },
+  },
   [MSG.OFF_LAST_INFO]: {
     target: TARGET.OFFSCREEN,
     from: ['result'],
@@ -434,6 +506,18 @@ const SPEC = Object.freeze({
     target: TARGET.OFFSCREEN,
     from: ['result'],
     fields: { sessionId: isSessionId, item: isOutputItem },
+  },
+  // A save that the user asked for on the capture page, after the page got access to the folder.
+  [MSG.OFF_LAST_SAVE]: {
+    target: TARGET.OFFSCREEN,
+    from: ['result'],
+    fields: {
+      sessionId: isSessionId,
+      item: isSaveItem,
+      saveTiles: isBoolean,
+      saveFull: isBoolean,
+      folderName: isFolderName,
+    },
   },
 });
 

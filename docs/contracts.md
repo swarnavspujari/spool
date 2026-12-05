@@ -126,13 +126,16 @@ Senders use `chrome.runtime.sendMessage`. Listeners use `sendResponse` and retur
 | `page/get-clipboard`, `page/clipboard-fallback`, `page/get-tile`, `page/open-result`, `page/open-options`, `page/show-in-folder`, `page/shelf-info`, `page/shelf-get` | content → SW | section 7.4 | section 7.4 |
 | `sw/offscreen-idle` | offscreen → SW | none | `{}` |
 | `sw/download` | offscreen → SW | `files: [{ path, url }]` | `{ saved, rejected, interrupted }` |
-| `offscreen/session-open` | worker → offscreen | `sessionId, tabId, title, host, tileTier` | `{}` |
+| `offscreen/session-open` | worker → offscreen | `sessionId, tabId, title, host, tileTier, tileDetail` | `{}` |
 | `offscreen/add-frame` | worker → offscreen | `sessionId, tabId, dataUrl, meta` | `{ intake: IntakeResult }` |
 | `offscreen/session-drop` | worker → offscreen | `sessionId, tabId` | `{ remaining: number }` |
 | `offscreen/drop-tab` | worker → offscreen | `tabId` | `{ remaining: number }` |
 | `offscreen/ping` | worker → offscreen | none | `{ sessions: number, lastCapture: boolean }` |
 | `offscreen/finalize`, `offscreen/output-info`, `offscreen/get-output`, `offscreen/shelf-grant`, `offscreen/shelf-info`, `offscreen/shelf-get` | worker → offscreen | section 7.4 | section 7.4 |
 | `offscreen/last-info`, `offscreen/last-get` | result → offscreen | section 7.4 | section 7.4 |
+| `page/save`, `page/open-window`, `page/shelf-open`, `page/shelf-clipboard-fallback`, `page/drop-frame` | content → SW | section 8 | section 8 |
+| `offscreen/save-output`, `offscreen/drop-frame` | worker → offscreen | section 8 | section 8 |
+| `offscreen/last-save` | result → offscreen | section 8 | section 8 |
 
 Rules:
 - The SW derives `tabId` and `windowId` from `sender.tab`, never from message fields. A message
@@ -179,7 +182,7 @@ SW handlers:
 | `page/capture-frame` | Needs the offscreen document, else `E_SESSION_NOT_FOUND` with the text "This capture has ended. Start a new capture." Registers the temporary `tabs.onActivated` listener, checks the active tab, captures, checks the active tab again, removes the listener, sends `offscreen/add-frame`. Replies with `PageIntake` only. |
 | `page/finish` | Needs the offscreen document (same error). Sends `offscreen/finalize` with `sessionId`, the `tabId` of the sender and `saveTiles`, `saveFull`, `folderName` of the settings (the defaults when the storage fails). Replies `{ summary }`: `parseSummary` in `src/sw/summary.js` checks it and copies only the known fields (`E_INTERNAL` when it does not fit). Clears the badge of the tab. For a capture that goes to Downloads with no folder chosen, one of the first three, it sets `summary.save.askFolder`, and for one of the first three captures of more than one tile it sets `summary.teach` (7.10). Opens no tab. |
 | `page/get-clipboard`, `page/get-tile` | Need the offscreen document. Send `offscreen/get-output` with the `tabId` of the sender (`item` `'full'` or the tile index). Reply `{ pngBase64 }`. |
-| `page/clipboard-fallback` | Like `page/get-clipboard` for `'full'`, then writes the clipboard in the worker (`src/sw/clipboard.js`, feature-detected). Replies `{ copied }`. An image over the message limit or no full image: `{ copied: false }`. |
+| `page/clipboard-fallback` | Reads the output that `item` names (a tile index or `'full'`, like `page/get-tile` and `page/get-clipboard`), then writes the clipboard in the worker (`src/sw/clipboard.js`, feature-detected). Replies `{ copied }`. An image over the message limit or no full image: `{ copied: false }`. |
 | `page/open-result` | Sends `offscreen/output-info` (same tab rule), then opens the result tab next to the sender tab. |
 | `page/open-options` | Opens `options.html#<section>` next to the sender tab. `section` is `save`, `setup` or `reconnect` (7.4). Needs no offscreen document. |
 | `page/show-in-folder` | "Show in folder" of the toast. Sends `offscreen/output-info` (same tab rule), and needs a save in Downloads (`save.location` `downloads`): the browser can reveal a file that it downloaded and has no call for a folder that the user picked, so the toast shows the button for Downloads only. Reads the download ID that `sw/download` kept for the last save (the first complete file: the full image when there is one), asks `chrome.downloads.search({ id, state: 'complete', exists: true, limit: 1 })` whether that file is still there, and calls `chrome.downloads.show(id)`. It never looks for a file by the name of a folder. Needs no permission that the extension does not have. `E_INTERNAL` "Spool cannot show these files. Open your Downloads folder." for a save elsewhere, `E_SESSION_NOT_FOUND` "Spool cannot find the saved files. Open your Downloads folder." when no ID was kept (the browser restarted) or the file is gone. |
@@ -245,6 +248,8 @@ Error codes (`ERR` in `src/shared/protocol.js`):
 | `E_CAPTURE_FAILED` | `captureVisibleTab` failed (after the retries of the two transient errors), the image could not be read, the page zoom changed, or the page moved too far (the frame does not touch the captured rows). |
 | `E_SESSION_NOT_FOUND` | No such session, no offscreen document, a session of another tab, or a session in the wrong state. |
 | `E_SESSION_TOO_LARGE` | A limit of the store would be passed: the PNG data of the session (`SESSION_MAX_BYTES`), the PNG data of all sessions (`TOTAL_MAX_BYTES`), or the height of the image (`MAX_TOTAL_HEIGHT_PX`). |
+| `E_CAPTURE_REPLACED` | Version 2 (section 8): the outputs that were asked for are gone because a newer capture took their place. |
+| `E_CAPTURE_EXPIRED` | Version 2 (section 8): the outputs that were asked for are gone because their time (`LAST_CAPTURE_TTL_MS`) passed. |
 | `E_INTERNAL` | Any other failure, for example the result tab cannot open. |
 
 ## 4. Pure library APIs (`src/lib`)
@@ -506,7 +511,7 @@ the shared namespace `ns` (next subsection): `ns.lib = Object.freeze({...})`.
 There is **no** "already loaded" guard: the isolated world survives an extension reload, so a
 guard would keep stale code. The SW does not inject while an agent is active (step 3a).
 No module syntax. No globals except `__spool`. Types for the namespace are in
-`types/page-globals.d.ts`. `ns.overlayHosts` is a `Set` of the overlay hosts that this world made
+`types/page-globals.d.ts` (the namespace and the capture side) and `types/page-cards.d.ts` (the cards). `ns.overlayHosts` is a `Set` of the overlay hosts that this world made
 and did not remove (see `overlay.js`). `ns.cardHosts` is the same for the toast and the shelf (see
 `ui-kit.js`). The files are injected in this order (`PATHS.pageScripts`): `page-lib.js`,
 `ui-kit.js`, `overlay.js`, `toast.js`, `shelf.js`, `agent.js`.
@@ -830,7 +835,7 @@ Shared pieces of the toast and the shelf (the overlay keeps its own, older copy)
   `SaveInfo.label` on the wire is `Downloads/<folderName>` or the names joined with "/";
   `formatSaveLabel()` in `src/lib/labels.js` makes the text (the result page, Options). The toast has
   its own copy, `placeLabel`, because a page script cannot import a module;
-  `test/unit/labels.test.js` checks that both give the same text.
+  `test/unit/toast-labels.test.js` checks that both give the same text.
 - `summary.teach === true` (one of the first three captures of more than one tile, 7.10): the toast has no countdown and no bar. It
   stays until the user closes it (Esc, the close button, **Open**) or a new capture closes it. Hover and focus change nothing.
 - Countdown: 6 s, which starts when the copy is not `pending` any more. Hover, focus inside the toast
@@ -1316,7 +1321,7 @@ Page → SW (content script, top frame only). The keys of `MSG` (also in `config
 |---|---|---|---|
 | `page/finish` | `sessionId` | `{ summary: FinishSummary }` | the tab of the session |
 | `page/get-clipboard` | `sessionId` | `{ pngBase64 }` (the full image) | the tab of the session |
-| `page/clipboard-fallback` | `sessionId` | `{ copied: boolean }` | the tab of the session |
+| `page/clipboard-fallback` | `sessionId, item` | `{ copied: boolean }` | the tab of the session |
 | `page/get-tile` | `sessionId, index` | `{ pngBase64 }` | the tab of the session |
 | `page/open-result` | `sessionId` | `{}` (opens `result.html#<sessionId>` next to the tab) | the tab of the session |
 | `page/open-options` | `section` (`'save' \| 'setup' \| 'reconnect'`, `OPTIONS_SECTIONS`) | `{}` (opens `options.html#<section>` next to the tab) | any tab |
@@ -1343,8 +1348,8 @@ hash). Opening the page does not drop the capture.
 | `offscreen/last-get` | `sessionId, item` | `{ pngBase64 }` |
 
 Other messages (the pages never send them): worker → offscreen: `offscreen/session-open`
-`{ sessionId, tabId, title, host, tileTier }` → `{}`; `offscreen/finalize`
-`{ sessionId, tabId, saveTiles, saveFull, folderName }` → `{ summary }`; `offscreen/output-info`
+`{ sessionId, tabId, title, host, tileTier, tileDetail }` → `{}`; `offscreen/finalize`
+`{ sessionId, tabId, autoSave, saveTiles, saveFull, folderName }` → `{ summary }`; `offscreen/output-info`
 `{ sessionId, tabId }` → `{ summary }`; `offscreen/get-output` `{ sessionId, tabId, item }` →
 `{ pngBase64 }`; `offscreen/shelf-grant` `{ token, tabId }` → `{ hasCapture }`;
 `offscreen/shelf-info` `{ token, tabId }` → `{ summary | null }`; `offscreen/shelf-get`
@@ -1417,7 +1422,7 @@ button names no key. `test/unit/keys.test.js` checks the manifest keys. The File
   was granted with no capture gets `{ summary: null }` and "Nothing to insert yet. ..." while there is
   still none, and "A newer capture exists. ..." after one appears. A new token for the same tab ends
   the old one. It ends after
-  `SHELF_TOKEN_TTL_MS` (10 min), when the tab closes (`tabs.onRemoved` sends `offscreen/drop-tab`),
+  `SHELF_TOKEN_TTL_MS` (60 min, the lifetime of the capture), when the tab closes (`tabs.onRemoved` sends `offscreen/drop-tab`),
   and when the offscreen document closes. At most `MAX_SHELF_TOKENS` (8) tokens live at once, and
   the oldest goes first. A page load in the tab does not end a token: the worker has no
   `tabs.onUpdated` listener (section 2, step 12). The shelf card and the page script that holds the token are gone
@@ -1432,7 +1437,7 @@ button names no key. `test/unit/keys.test.js` checks the manifest keys. The File
   granted. To use a newer capture, the user opens the shelf again.
 
 ### 7.9 Finalize and save (offscreen document)
-`offscreen/finalize { sessionId, tabId, saveTiles, saveFull, folderName }`:
+`offscreen/finalize { sessionId, tabId, autoSave, saveTiles, saveFull, folderName }` (`autoSave`: section 8):
 1. The session must exist and belong to `tabId` (`E_SESSION_NOT_FOUND` otherwise; a session of
    another tab looks like an unknown one). The same session and tab, finalized before, returns its
    summary again (a second Done, or a retry after a lost reply, does not build twice). Two calls
@@ -1496,3 +1501,136 @@ the counts only.
   on a Mac turns the words into glyphs. The result page, the options page and the welcome page use the same functions. The toast hint
   and the shelf texts show these keys. The texts that come from the worker or the offscreen document name the default keys; the page
   replaces them (`ui.withKeys`).
+
+## 8. Version 2 shared interfaces (copy-first)
+
+Version 2 changes the default from "copy and save" to "copy": nothing is written to disk until the
+user asks, the numbered AI screenshots are the main way out, and the synthetic "insert all" paste is
+removed. This section lists every interface that more than one owner uses. **It is frozen**: the
+code for it is in the tree (`src/shared/*`, `src/lib/result-url.js`, `src/lib/tiles.js`
+`planCaptureTiles`, `types/page-cards.d.ts`), and a change needs every owner. Where a line here
+disagrees with sections 1 to 7, this section is right; the owner of the older section brings it in
+line when it rewrites that section.
+
+### 8.1 Settings (`src/shared/settings.js`)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `overlapCss` | number, 16 to 400 | **160** (was 80) | Overlap between capture steps, CSS px. |
+| `maxHeightCss` | number, 1,000 to 100,000 | **100,000** (was 40,000) | Auto stops at this covered height, CSS px. |
+| `autoStart` | boolean | `true` | Auto starts by itself when the area is selected. |
+| `tileDetail` | `'compact' \| 'full'` (`TILE_DETAILS`) | `'compact'` | Detail of the AI screenshots (8.5). |
+| `copyOnDone` | boolean | `true` | Finish copies AI screenshot 1 (tile 0). For a capture that fits one image, tile 0 is the image. |
+| `pasteAdvance` | boolean | `true` | Tray in a chat tab: after a trusted image paste, the next AI screenshot goes on the clipboard. |
+| `copyOnFocus` | boolean | `true` | Small capture window: the next AI screenshot is copied when the window gets the focus again, where the browser allows it. |
+| `autoSave` | boolean | **`false`** | Finish also saves the files. Off: no file is written until the user presses Save. |
+| `saveTiles`, `saveFull` | boolean | `true`, `true` | What a save includes. Never both `false`: `normalizeSettings` turns `saveTiles` on. |
+
+`settleMs`, `hideOverlays`, `tileTier` and `folderName` are unchanged. A value that version 1 stored
+has none of the new keys, so each gets its default: an existing install stops saving by itself. A
+number that the user chose in version 1 (an overlap of 80) stays.
+
+### 8.2 Messages (`src/shared/protocol.js`)
+
+| Type | From → To | Fields | Reply data |
+|---|---|---|---|
+| `page/save` | content → SW | `sessionId` | `{ save: SaveInfo, opened: boolean }` |
+| `page/open-window` | content → SW | `sessionId` | `{}` |
+| `page/shelf-open` | content → SW | `token, view` (`'page' \| 'window'`, `RESULT_VIEWS`) | `{}` |
+| `page/shelf-clipboard-fallback` | content → SW | `token, item` | `{ copied: boolean }` |
+| `page/clipboard-fallback` (changed) | content → SW | `sessionId, item` | `{ copied: boolean }` |
+| `page/drop-frame` | content → SW | `sessionId, index` | `{ dropped: boolean }` |
+| `offscreen/drop-frame` | worker → offscreen | `sessionId, tabId, index` | `{ dropped: boolean }` |
+| `offscreen/save-output` | worker → offscreen | `sessionId, tabId, saveTiles, saveFull, folderName` | `{ save: SaveInfo }` |
+| `offscreen/last-save` | result → offscreen | `sessionId, item` (`'all' \| 'full' \|` tile index), `saveTiles, saveFull, folderName` | `{ save: SaveInfo }` |
+| `offscreen/session-open` (changed) | worker → offscreen | `…, tileTier, tileDetail` | `{}` |
+| `offscreen/finalize` (changed) | worker → offscreen | `sessionId, tabId, autoSave, saveTiles, saveFull, folderName` | `{ summary }` |
+
+- `page/save`: the user pressed **Save** on the toast. The worker saves every file of the last capture
+  of this session and tab (`offscreen/save-output`, with the save settings). `opened` is `true` when
+  the worker also opened the capture page (`result.html#<sessionId>&save`, next to the tab) because
+  the chosen folder needs a click on an extension page; `save.needsPermission` or
+  `save.folderMissing` is then set and nothing was written.
+- `page/open-window`: opens `result.html#<sessionId>&window` in a small window
+  (`chrome.windows.create`, type `popup`), for the capture of this session and tab.
+  `page/shelf-open` does the same for the capture that a shelf token is bound to (`view` `'page'`:
+  a tab next to the sender; `'window'`: the small window). The page never learns the session ID.
+- `page/clipboard-fallback` and `page/shelf-clipboard-fallback`: the page could not write the
+  clipboard itself; the worker writes the output that `item` names, when the browser gives a worker
+  the clipboard. `{ copied: false }` in every other case. A page must work when the answer is always
+  `false`.
+- `page/drop-frame`: the agent measured the page again after `page/capture-frame` replied and saw
+  that the content or the panel moved while the frame was taken. `index` is `PageIntake.index` of
+  that frame. The store takes the slice out only when it belongs to an unfinished session of this tab
+  and is the slice that was stored last (`dropped: true`); in every other case it changes nothing
+  (`dropped: false`). The agent then captures the frame again. An agent must work when the answer is
+  an error or `false` (it keeps the frame and says that it could not verify it).
+- No message has a field for a folder, a path or a URL of the save: the destination is always the
+  folder that the user chose in Settings, or Downloads.
+
+Error codes added to `ERR`: `E_CAPTURE_REPLACED` ("A newer capture replaced this one.") and
+`E_CAPTURE_EXPIRED` ("This capture has expired. Capture again."). Every message that reads the last
+capture by session ID or by shelf token uses them instead of `E_SESSION_NOT_FOUND` when the outputs
+existed and are gone for that reason. `E_SESSION_NOT_FOUND` stays for an unknown session or token.
+The page shows its own text for a code; the message text is the fallback.
+
+### 8.3 Saving (`SaveInfo`, `src/shared/types.js`)
+
+- Finish saves only when `autoSave` is on. With it off the summary has
+  `save: { location: 'none', label: 'Not saved', files: 0, needsPermission: false }` and no error.
+- A save writes to the chosen folder when the browser grants write access now. With **no** folder
+  chosen it uses `chrome.downloads` (`Downloads/<folderName>/`), for an automatic save and for a save
+  that the user asked for.
+- A chosen folder that cannot be written **never falls back to Downloads**. The save writes nothing
+  and returns `location: 'none'`, `files: 0`, `folderLabel`, and either `needsPermission: true` (the
+  browser has not granted access now) or `folderMissing: true` (the folder is gone). The capture
+  stays in memory as the last capture (7.6), and one click on the capture page asks for the access
+  (`requestFolderPermission`, in the click) and then sends `offscreen/last-save`.
+- `FinishSummary.save` of the last capture is the state of the latest save of every file (`'all'`):
+  the automatic one, `page/save`, or `offscreen/last-save` with `item: 'all'`. A second save of every
+  file after one that wrote all of them writes nothing and returns the same `SaveInfo`. A save of one
+  item (`'full'` or a tile index) returns its own `SaveInfo` and does not change the summary.
+- `SaveInfo.askFolder` and `FinishSummary.teach` are deprecated: nothing sets them in version 2.
+
+### 8.4 The capture page URL (`src/lib/result-url.js`)
+
+`result.html#<sessionId>`, then the flags of `RESULT_FLAGS` in any order: `&window` (the compact
+tray layout, for the small window) and `&save` (opened to save: the Save button comes first).
+`resultHash(sessionId, { window, save })` writes it and `parseResultHash(hash)` reads it
+(`{ sessionId, window, save }`, never throws). A hash with only a session ID is a version 1 link.
+
+### 8.5 Tiles (`src/lib/tiles.js`, `FinishSummary.tiles`)
+
+- `planCaptureTiles({ widthPx, heightPx, tier, detail?, scale?, rowInk? })` → `TilePlan[]` is the only
+  function that plans the tiles of a capture, and only the offscreen document calls it: the session
+  store for the count in the status line (no `rowInk`), finalize for the real plan.
+- The cuts depend on the pixels, so no other context can compute the plan. Finalize puts it into the
+  summary: `FinishSummary.tiles` (the `TilePlan` list) and `FinishSummary.tileDetail`. The capture page
+  reads `summary.tiles` from `offscreen/last-info`. The worker does not pass `tiles` or `tileDetail`
+  to a page: the toast and the tray need `tileCount` only.
+- For every version of the function: the tiles cover every row top to bottom, each fits its tier, and
+  with `detail: 'full'` and no `rowInk` there are as many tiles as `planTiles` makes.
+- `tileDetail` `'compact'`: a capture that needs more than one tile at device px is cut at 1 image px
+  for each CSS px (`SessionManifest.scale` gives the ratio). A capture that fits one tile at device
+  px keeps device px. `'full'`: always device px.
+- A session gets its detail at `offscreen/session-open`; `store.open(…, sourceHost, tileDetail)`
+  defaults to `'full'` and `takeForAssembly` returns it.
+
+### 8.6 Page scripts
+
+- `types/page-cards.d.ts` holds the types of `ui-kit.js`, `toast.js` and `shelf.js`;
+  `types/page-globals.d.ts` holds the namespace and the capture side and exports the card types again.
+- The agent calls these members of the cards, so their shape is frozen: `toast.show({ config,
+  summary, copy })`, `toast.dismiss()`, `ToastHandle.setCopy(state, detail?)`, `shelf.start()`,
+  `shelf.dismiss()`, and of `ui`: `send`, `pngBlob`, `copyImage` (resolves to a boolean),
+  `exceedsClipboard`, `dismissCards`. New members may be added.
+- `copy` of `toast.show` is the state of the copy of AI screenshot 1: `'copied'` means "screenshot 1
+  is on the clipboard".
+- `PATHS.pageScripts` is unchanged: no page script file is added or renamed.
+
+### 8.7 Other constants
+
+`SHELF_TOKEN_TTL_MS` is `LAST_CAPTURE_TTL_MS` (60 min): a tray stays usable for as long as its
+capture. `RESULT_VIEWS`, `RESULT_FLAGS`, `SAVE_ITEM_ALL` and `TILE_DETAILS` are in
+`src/shared/constants.js`. `MAX_STICKY_LONG_TOASTS` is deprecated (the toast of a long capture always
+stays). The command `insert-capture` keeps its name and its key (a user's own key binding is kept).

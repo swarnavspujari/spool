@@ -9,7 +9,7 @@
 
 import { shortcutParts } from '../lib/keys.js';
 import { downloadsPlace } from '../lib/labels.js';
-import { TILE_TIERS } from '../shared/constants.js';
+import { TILE_DETAILS, TILE_TIERS } from '../shared/constants.js';
 import { DEFAULT_SETTINGS, SETTINGS_LIMITS, normalizeSettings } from '../shared/settings.js';
 import { PICTURES_PLACE } from './setup-model.js';
 
@@ -98,7 +98,8 @@ function numberField(key, text, presets) {
 }
 
 /**
- * @param {'hideOverlays' | 'saveTiles' | 'saveFull' | 'copyOnDone'} key
+ * @param {'hideOverlays' | 'autoStart' | 'copyOnDone' | 'pasteAdvance' | 'copyOnFocus' |
+ *   'autoSave' | 'saveTiles' | 'saveFull'} key
  * @param {{ group: string, label: string, help: string }} text
  * @returns {BooleanField}
  */
@@ -133,6 +134,23 @@ const TIER_TEXT = Object.freeze({
 
 const tierKeys = Object.keys(TILE_TIERS);
 
+/**
+ * The detail cards (`Settings.tileDetail`, version 2).
+ * @type {Readonly<Record<string, { label: string, aside: string, detail: string }>>}
+ */
+const DETAIL_TEXT = Object.freeze({
+  compact: Object.freeze({
+    label: 'Compact',
+    aside: 'fewer screenshots',
+    detail: 'A long capture gets 1 image pixel for each page pixel',
+  }),
+  full: Object.freeze({
+    label: 'Full detail',
+    aside: 'more screenshots',
+    detail: 'Every pixel of your screen · for very small text',
+  }),
+});
+
 /** Form fields, in display order. One entry for each key of `Settings`. */
 export const FIELDS = /** @type {readonly FieldMeta[]} */ (
   Object.freeze([
@@ -144,7 +162,7 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
         unit: 'px',
         help: 'Repeats a thin strip so no line is cut in half.',
       },
-      [32, 64, 80, 96, 128],
+      [32, 64, 80, 96, 128, 160],
     ),
     numberField(
       'settleMs',
@@ -171,6 +189,11 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
       label: 'Hide sticky and fixed bars',
       help: 'Keeps headers and footers from repeating down the image.',
     }),
+    booleanField('autoStart', {
+      group: 'capture',
+      label: 'Start scrolling by itself',
+      help: 'Auto starts when you choose the area. Stop it at any time.',
+    }),
     Object.freeze({
       type: 'choice',
       key: 'tileTier',
@@ -190,6 +213,42 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
       ),
       defaultValue: DEFAULT_SETTINGS.tileTier,
     }),
+    Object.freeze({
+      type: 'choice',
+      key: 'tileDetail',
+      group: 'output',
+      label: 'AI screenshot detail',
+      help: 'Compact makes about half as many screenshots on a scaled display.',
+      options: Object.freeze(
+        TILE_DETAILS.map((value) =>
+          Object.freeze({
+            value,
+            label: DETAIL_TEXT[value]?.label ?? value,
+            ...(DETAIL_TEXT[value]
+              ? { aside: DETAIL_TEXT[value].aside, detail: DETAIL_TEXT[value].detail }
+              : {}),
+          }),
+        ),
+      ),
+      defaultValue: DEFAULT_SETTINGS.tileDetail,
+    }),
+    booleanField('copyOnDone', {
+      group: 'output',
+      label: 'Copy the full image when you finish',
+      help:
+        'Some systems keep a history of what you copy (Windows, and a Mac with Universal ' +
+        'Clipboard). Turn this off to copy only when you ask.',
+    }),
+    booleanField('pasteAdvance', {
+      group: 'output',
+      label: 'Load the next screenshot after each paste',
+      help: 'In a chat tab, press Paste once for each screenshot.',
+    }),
+    booleanField('copyOnFocus', {
+      group: 'output',
+      label: 'Copy the next screenshot when you come back',
+      help: 'In the small capture window, for desktop apps.',
+    }),
     booleanField('saveTiles', {
       group: 'output',
       label: 'Save AI screenshots',
@@ -200,12 +259,10 @@ export const FIELDS = /** @type {readonly FieldMeta[]} */ (
       label: 'Save full image',
       help: 'One tall PNG for people and for your records.',
     }),
-    booleanField('copyOnDone', {
-      group: 'output',
-      label: 'Copy the full image when you finish',
-      help:
-        'Some systems keep a history of what you copy (Windows, and a Mac with Universal ' +
-        'Clipboard). Turn this off to copy only when you ask.',
+    booleanField('autoSave', {
+      group: 'location',
+      label: 'Save every capture',
+      help: 'Off: nothing is written to disk until you press Save.',
     }),
     Object.freeze({
       type: 'text',
@@ -331,10 +388,15 @@ export function settingsToForm(settings) {
     settleMs: String(s.settleMs),
     maxHeightCss: String(s.maxHeightCss),
     hideOverlays: s.hideOverlays,
+    autoStart: s.autoStart,
     tileTier: s.tileTier,
+    tileDetail: s.tileDetail,
+    copyOnDone: s.copyOnDone,
+    pasteAdvance: s.pasteAdvance,
+    copyOnFocus: s.copyOnFocus,
+    autoSave: s.autoSave,
     saveTiles: s.saveTiles,
     saveFull: s.saveFull,
-    copyOnDone: s.copyOnDone,
     folderName: s.folderName,
   };
 }
@@ -355,10 +417,15 @@ export function formToSettings(record) {
     settleMs: parseNumberInput(r.settleMs),
     maxHeightCss: parseNumberInput(r.maxHeightCss),
     hideOverlays: parseBooleanInput(r.hideOverlays),
+    autoStart: parseBooleanInput(r.autoStart),
     tileTier: typeof r.tileTier === 'string' ? r.tileTier.trim() : undefined,
+    tileDetail: typeof r.tileDetail === 'string' ? r.tileDetail.trim() : undefined,
+    copyOnDone: parseBooleanInput(r.copyOnDone),
+    pasteAdvance: parseBooleanInput(r.pasteAdvance),
+    copyOnFocus: parseBooleanInput(r.copyOnFocus),
+    autoSave: parseBooleanInput(r.autoSave),
     saveTiles: parseBooleanInput(r.saveTiles),
     saveFull: parseBooleanInput(r.saveFull),
-    copyOnDone: parseBooleanInput(r.copyOnDone),
     folderName: r.folderName,
   });
 }

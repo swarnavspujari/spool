@@ -83,13 +83,21 @@ describe('offscreen handler: finalize', () => {
     const reply = await s.handle(MSG.OFF_FINALIZE, {
       sessionId: SESSION,
       tabId: TAB,
+      autoSave: false,
       saveTiles: false,
       saveFull: true,
       folderName: 'Shots',
     });
     assert.deepEqual(reply, { summary: { sessionId: SESSION, marker: 'summary' } });
     assert.deepEqual(s.finalized, [
-      { sessionId: SESSION, tabId: TAB, saveTiles: false, saveFull: true, folderName: 'Shots' },
+      {
+        sessionId: SESSION,
+        tabId: TAB,
+        autoSave: false,
+        saveTiles: false,
+        saveFull: true,
+        folderName: 'Shots',
+      },
     ]);
   });
 });

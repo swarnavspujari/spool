@@ -223,11 +223,6 @@ export function createHandlers(deps = {}) {
     }
   }
 
-  /** The tile tier of the user's settings. Falls back to the default when storage fails. */
-  async function readTileTier() {
-    return (await settingsOrDefaults()).tileTier;
-  }
-
   /**
    * One output (a tile index or 'full') of the last capture of the sender's session and tab, as
    * base64. The offscreen document checks the session and the tab.
@@ -286,7 +281,7 @@ export function createHandlers(deps = {}) {
   return {
     [MSG.PAGE_SESSION_OPEN]: async (msg, sender) => {
       const { tab, tabId } = senderTab(sender);
-      const tileTier = await readTileTier();
+      const { tileTier, tileDetail } = await settingsOrDefaults();
       await offscreen.ensureAndSend(MSG.OFF_SESSION_OPEN, {
         sessionId: msg.sessionId,
         tabId,
@@ -294,6 +289,7 @@ export function createHandlers(deps = {}) {
         // From the sender (the browser's own value), never from a field of the page's message.
         host: sourceHostOf(sender.url ?? tab.url),
         tileTier,
+        tileDetail,
       });
       badge(tabId, true); // The toolbar button shows a dot while the capture is open.
       return {};
@@ -323,6 +319,7 @@ export function createHandlers(deps = {}) {
       const reply = await offscreen.sendToOffscreen(MSG.OFF_FINALIZE, {
         sessionId: msg.sessionId,
         tabId,
+        autoSave: settings.autoSave,
         saveTiles: settings.saveTiles,
         saveFull: settings.saveFull,
         folderName: settings.folderName,
@@ -347,7 +344,7 @@ export function createHandlers(deps = {}) {
       const { tabId } = senderTab(sender);
       let pngBase64;
       try {
-        pngBase64 = await readOutput(msg.sessionId, tabId, 'full');
+        pngBase64 = await readOutput(msg.sessionId, tabId, msg.item);
       } catch (e) {
         if (e instanceof SpoolError && (e.code === ERR.SESSION_TOO_LARGE || e.code === ERR.INTERNAL)) {
           return { copied: false };

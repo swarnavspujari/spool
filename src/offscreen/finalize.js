@@ -16,7 +16,7 @@
  */
 
 import { planAssembly } from '../lib/assemble.js';
-import { fitsOneImage, planTiles } from '../lib/tiles.js';
+import { fitsOneImage, planCaptureTiles } from '../lib/tiles.js';
 import { blobToBase64Text, outputWarnings, thumbnailPlan } from '../render/util.js';
 import { ERR, SpoolError } from '../shared/protocol.js';
 
@@ -46,6 +46,8 @@ import { ERR, SpoolError } from '../shared/protocol.js';
  * @typedef {Object} FinalizeRequest
  * @property {string} sessionId
  * @property {number} tabId
+ * @property {boolean} [autoSave]  `Settings.autoSave`. It goes to the saver as it is. A caller
+ *   that does not pass it gets a save (version 1).
  * @property {boolean} saveTiles
  * @property {boolean} saveFull
  * @property {string} folderName
@@ -106,10 +108,16 @@ export function createFinalizer(deps) {
     // The old outputs go before the new ones are built: their memory is worth less than the new
     // capture's. Not before this point: a capture with nothing in it must not end the old one.
     last.clear();
-    const { manifest, tileTier, blobs } = taken;
+    const { manifest, tileTier, tileDetail, blobs } = taken;
     const { widthPx } = manifest;
     const { pieces, totalHeight } = planAssembly(manifest.slices);
-    const tilePlans = planTiles(widthPx, totalHeight, tileTier);
+    const tilePlans = planCaptureTiles({
+      widthPx,
+      heightPx: totalHeight,
+      tier: tileTier,
+      detail: tileDetail,
+      scale: manifest.scale,
+    });
     const tileCount = tilePlans.length;
     // One tile that is the source 1:1 is the same picture as the full image: build it once, and
     // save one file. A single tile that is scaled is a different picture: it is built and saved
@@ -157,6 +165,9 @@ export function createFinalizer(deps) {
       heightPx: totalHeight,
       tileCount,
       tileTier,
+      tileDetail,
+      // The plan that the tiles were built from: the capture page reads it (it cannot compute it).
+      tiles: tilePlans,
       fitsOneImage: sameAsFull,
       fullBytes: full === null ? 0 : full.size,
       thumbnailPngBase64: thumb === null ? '' : await blobToBase64Text(thumb),
@@ -191,6 +202,7 @@ export function createFinalizer(deps) {
         fitsOneImage: sameAsFull,
         tiles,
         full,
+        ...(request.autoSave === undefined ? {} : { autoSave: request.autoSave }),
         saveTiles: request.saveTiles,
         saveFull: request.saveFull,
         folderName: request.folderName,

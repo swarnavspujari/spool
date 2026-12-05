@@ -35,7 +35,7 @@
 
 import { contentYToPx, cropRectPx } from '../lib/geometry.js';
 import { matchSeam } from '../lib/seam.js';
-import { planTiles } from '../lib/tiles.js';
+import { planCaptureTiles } from '../lib/tiles.js';
 import {
   MAX_TOTAL_HEIGHT_PX,
   SEAM,
@@ -53,6 +53,7 @@ import { ERR, SpoolError } from '../shared/protocol.js';
 /** @typedef {import('../shared/types.js').SeamStatus} SeamStatus */
 /** @typedef {import('../shared/types.js').SessionManifest} SessionManifest */
 /** @typedef {import('../shared/types.js').TileTier} TileTier */
+/** @typedef {import('../shared/types.js').TileDetail} TileDetail */
 
 /**
  * Pixels to copy out of a decoded frame. Device px, inside the bitmap.
@@ -131,6 +132,7 @@ import { ERR, SpoolError } from '../shared/protocol.js';
  * @property {string} title
  * @property {string} sourceHost   Host name of the captured page, or ''.
  * @property {TileTier} tileTier
+ * @property {TileDetail} tileDetail  `Settings.tileDetail` at the start of the capture.
  * @property {number} createdAt
  * @property {number} scale        Device px per CSS px. 0 until the first frame.
  * @property {number} widthPx      0 until the first frame.
@@ -550,7 +552,13 @@ export function createSessionStore(options) {
       sliceCount: session.slices.length,
       widthPx: session.widthPx,
       totalHeightPx: heightPx,
-      tileCount: planTiles(session.widthPx, heightPx, session.tileTier).length,
+      tileCount: planCaptureTiles({
+        widthPx: session.widthPx,
+        heightPx,
+        tier: session.tileTier,
+        detail: session.tileDetail,
+        scale: session.scale,
+      }).length,
       seam,
       storedBytes: session.storedBytes,
     };
@@ -671,8 +679,10 @@ export function createSessionStore(options) {
      * @param {TileTier} tileTier
      * @param {string} [sourceHost]  Host name of the captured page. The worker reads it from the
      *   sender.
+     * @param {TileDetail} [tileDetail]  `Settings.tileDetail`. Default 'full' (the tiles of
+     *   version 1), so a caller that does not pass it gets the plan of `planTiles`.
      */
-    open(sessionId, tabId, title, tileTier, sourceHost = '') {
+    open(sessionId, tabId, title, tileTier, sourceHost = '', tileDetail = 'full') {
       const existing = sessions.get(sessionId);
       if (existing !== undefined) {
         if (existing.tabId !== tabId) throw notFound();
@@ -686,6 +696,7 @@ export function createSessionStore(options) {
         title,
         sourceHost,
         tileTier,
+        tileDetail,
         createdAt: now(),
         scale: 0,
         widthPx: 0,
@@ -793,12 +804,13 @@ export function createSessionStore(options) {
 
     /**
      * What the finalize step needs from a FINISHED session of this tab: its manifest, the tile
-     * tier, and the PNG blob of every slice by `SliceInfo.index`. The blobs stay in the session
+     * tier and detail, and the PNG blob of every slice by `SliceInfo.index`. The blobs stay in the session
      * until `release`. A session of another tab, an unfinished one and an unknown one give
      * `E_SESSION_NOT_FOUND`; a session with no slice gives `E_CAPTURE_FAILED`.
      * @param {string} sessionId
      * @param {number} tabId
-     * @returns {{ manifest: SessionManifest, tileTier: TileTier, blobs: Map<number, Blob> }}
+     * @returns {{ manifest: SessionManifest, tileTier: TileTier, tileDetail: TileDetail,
+     *   blobs: Map<number, Blob> }}
      */
     takeForAssembly(sessionId, tabId) {
       const session = requireFinished(sessionId);
@@ -806,6 +818,7 @@ export function createSessionStore(options) {
       return {
         manifest: manifestOf(session),
         tileTier: session.tileTier,
+        tileDetail: session.tileDetail,
         blobs: new Map(session.slices.map((s) => [s.index, s.blob])),
       };
     },

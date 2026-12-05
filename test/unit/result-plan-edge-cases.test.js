@@ -1,15 +1,14 @@
 // @ts-check
 /**
  * Tests added by mutation testing for the formatters of
- * the result page (src/result/save-plan.js) and the option presets of the form model
- * (src/options/form-model.js). Each pins a value or a boundary that a mutation run showed to be
- * unchecked.
+ * the result page (src/result/save-plan.js). Each pins a value or a boundary that a mutation run
+ * showed to be unchecked. The tests for the option presets of the form model are in
+ * options-form-presets.test.js.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { FIELDS, formatValue } from '../../src/options/form-model.js';
 import { base64ToBytes } from '../../src/render/util.js';
 import {
   formatBytes,
@@ -129,39 +128,5 @@ describe('saveInfoLine', () => {
     assert.equal(ask.tone, 'info');
     assert.equal(ask.needsPermission, true);
     assert.ok(ask.text.startsWith('Saved 3 files in Downloads › Spool. Spool could not use your chosen folder.'));
-  });
-});
-
-describe('form model: the preset lists of the number fields', () => {
-  /** @param {string} key */
-  function presetsOf(key) {
-    const field = FIELDS.find((f) => f.key === key);
-    assert.ok(field && field.type === 'number', `field ${key}`);
-    return [...field.presets];
-  }
-
-  it('wait after each scroll offers 150, 350, 600, 1000 and 2000 ms', () => {
-    assert.deepEqual(presetsOf('settleMs'), [150, 350, 600, 1000, 2000]);
-  });
-
-  it('maximum length offers 20,000, 40,000 and 100,000 px', () => {
-    assert.deepEqual(presetsOf('maxHeightCss'), [20_000, 40_000, 100_000]);
-  });
-
-  it('overlap offers 32, 64, 80, 96 and 128 px', () => {
-    assert.deepEqual(presetsOf('overlapCss'), [32, 64, 80, 96, 128]);
-  });
-});
-
-describe('form model: formatValue', () => {
-  it('shows a time from one second in seconds with one decimal, rounded to the nearest 0.1 s', () => {
-    assert.equal(formatValue(999, 'ms'), '999 ms');
-    assert.equal(formatValue(1000, 'ms'), '1 s');
-    assert.equal(formatValue(1040, 'ms'), '1 s');
-    assert.equal(formatValue(1050, 'ms'), '1.1 s');
-    assert.equal(formatValue(1949, 'ms'), '1.9 s');
-    assert.equal(formatValue(1950, 'ms'), '2 s');
-    assert.equal(formatValue(2000, 'ms'), '2 s');
-    assert.equal(formatValue(20_000, 'px'), '20,000 px');
   });
 });

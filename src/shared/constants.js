@@ -31,6 +31,13 @@ export const TILE_TIERS = Object.freeze({
   standard: Object.freeze({ maxLongEdgePx: 1568, maxPatches: 1568 }),
 });
 
+/**
+ * How much detail an AI screenshot keeps (`Settings.tileDetail`, docs/contracts.md section 8).
+ * `compact`: a capture that needs more than one screenshot is cut at 1 image px per CSS px (on a
+ * 150% display that is about half as many screenshots). `full`: always device px.
+ */
+export const TILE_DETAILS = Object.freeze(['compact', 'full']);
+
 /** Vertical overlap between adjacent tiles (2 patches), so no text line is cut in every tile. */
 export const TILE_OVERLAP_PX = 56;
 /** Upload limits of the target chat app. Used for warnings only. */
@@ -112,8 +119,8 @@ export const TOTAL_MAX_BYTES = 1024 * 1024 * 1024;
  * Largest height of one assembled image (device px): from the top of the highest slice to the
  * bottom of the lowest one. The offscreen store rejects a frame that would pass it.
  *
- * Why 300,000: the setting `maxHeightCss` is at most 100,000 CSS px (40,000 by default), so the
- * user limit is reached first for every normal use (the default is 80,000 device px at 2x). The
+ * Why 300,000: the setting `maxHeightCss` is at most 100,000 CSS px (also the default), so the
+ * user limit is reached first for every normal use (the default is 200,000 device px at 2x). The
  * user limit is in CSS px and the agent checks it after the frame is stored, so a page that
  * jumps its scroll position (or a setting of 100,000 at 3x) could pass it. This is the hard
  * limit that does not depend on the page or on the settings. It also bounds the work of the
@@ -150,9 +157,10 @@ export const MAX_TRANSFER_BYTES = 40 * 1024 * 1024;
 
 /**
  * A shelf token (docs/contracts.md section 7.1) works for this long after the command, for the
- * tab that got it. Pressing the command again gives a new token and ends the old one.
+ * tab that got it. Pressing the command again gives a new token and ends the old one. It is the
+ * lifetime of the capture: the tray in a chat tab stays usable for as long as its capture does.
  */
-export const SHELF_TOKEN_TTL_MS = 10 * 60 * 1000;
+export const SHELF_TOKEN_TTL_MS = LAST_CAPTURE_TTL_MS;
 /** Most shelf tokens that the offscreen document keeps at one time. The oldest one goes first. */
 export const MAX_SHELF_TOKENS = 8;
 
@@ -167,6 +175,21 @@ export const MAX_DOWNLOAD_PATH_SEGMENTS = 4;
  * location group. `setup`: pick a folder. `reconnect`: the browser dropped access to the folder.
  */
 export const OPTIONS_SECTIONS = Object.freeze(['save', 'setup', 'reconnect']);
+
+/**
+ * How the capture page opens (docs/contracts.md section 8). `page`: a tab. `window`: a small
+ * window that stays next to a desktop app.
+ */
+export const RESULT_VIEWS = Object.freeze(['page', 'window']);
+/**
+ * Flags after the session ID in the URL hash of the capture page: `result.html#<sessionId>`,
+ * `#<sessionId>&window`, `#<sessionId>&save`, `#<sessionId>&window&save` (src/lib/result-url.js).
+ * `window`: the compact tray layout. `save`: the page was opened to save the capture (it puts the
+ * Save button first, because the folder needs a click on an extension page).
+ */
+export const RESULT_FLAGS = Object.freeze({ WINDOW: 'window', SAVE: 'save' });
+/** `item` of `offscreen/last-save`: every file that a save includes (`saveTiles`, `saveFull`). */
+export const SAVE_ITEM_ALL = 'all';
 
 /** The folder that Spool makes inside the folder that the user picks (Pictures). */
 export const DEFAULT_SUBFOLDER = 'Screenshots';

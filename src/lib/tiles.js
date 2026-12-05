@@ -112,3 +112,36 @@ export function planTiles(widthPx, heightPx, tier, overlapPx = TILE_OVERLAP_PX) 
     if (srcY + srcHeight >= heightPx) return tiles;
   }
 }
+
+/**
+ * Input of `planCaptureTiles` (docs/contracts.md section 8).
+ * @typedef {Object} CaptureTileInput
+ * @property {number} widthPx   Width of the full image, device px.
+ * @property {number} heightPx  Height of the full image, device px.
+ * @property {TileTier} tier
+ * @property {import('../shared/types.js').TileDetail} [detail]  `Settings.tileDetail`. Default 'full'.
+ * @property {number} [scale]   Device px per CSS px of the capture (`SessionManifest.scale`). 'compact'
+ *                              needs it. Missing, 0 or below 1: the image is treated as 1 px per CSS px.
+ * @property {ArrayLike<number>} [rowInk]  One value for each row of the full image: 0 for a row of
+ *                              one flat colour, more for a row with detail. With it the cuts go
+ *                              into blank rows. Without it (the estimate during a capture) the
+ *                              cuts are at the planned rows.
+ */
+
+/**
+ * The tiles (AI screenshots) of a capture: the one entry point for the offscreen document, during
+ * a capture (the count in the status line) and at finalize (the real plan, kept in
+ * `FinishSummary.tiles`). No other context plans tiles: the capture page reads the plan from the
+ * summary.
+ *
+ * Foundation behaviour: the plan of `planTiles(widthPx, heightPx, tier)`. The tiles package adds
+ * `detail`, `scale` and `rowInk` (compact output, balanced heights, cuts in blank rows) behind
+ * this signature. Two rules hold for every version: the tiles cover every row, top to bottom, each
+ * inside the limits of the tier; and with `detail: 'full'` and no `rowInk` the number of tiles is
+ * `planTiles(widthPx, heightPx, tier).length`.
+ * @param {CaptureTileInput} input
+ * @returns {TilePlan[]}
+ */
+export function planCaptureTiles(input) {
+  return planTiles(input.widthPx, input.heightPx, input.tier);
+}

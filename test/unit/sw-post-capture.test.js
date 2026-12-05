@@ -219,14 +219,30 @@ describe('post-capture handlers', () => {
       const reply = await call(
         handlers,
         MSG.PAGE_CLIPBOARD_FALLBACK,
-        { sessionId: SESSION_ID },
+        { sessionId: SESSION_ID, item: 'full' },
         contentSender({ tabId: 7 }),
       );
       assert.deepEqual(reply, { copied: true });
       assert.deepEqual(clipboard, [PNG_B64]);
-      // Never a tile: the rule is the full image.
+      // The item of the message: version 1 always asks for the full image.
       assert.deepEqual(offscreen.sent, [
         { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 'full' } },
+      ]);
+    });
+
+    it('writes the tile that the message names (version 2: finish copies AI screenshot 1)', async () => {
+      const { handlers, offscreen, clipboard } = setup();
+      offscreen.replies[MSG.OFF_GET_OUTPUT] = { ok: true, pngBase64: PNG_B64 };
+      const reply = await call(
+        handlers,
+        MSG.PAGE_CLIPBOARD_FALLBACK,
+        { sessionId: SESSION_ID, item: 0 },
+        contentSender({ tabId: 7 }),
+      );
+      assert.deepEqual(reply, { copied: true });
+      assert.deepEqual(clipboard, [PNG_B64]);
+      assert.deepEqual(offscreen.sent, [
+        { type: MSG.OFF_GET_OUTPUT, fields: { sessionId: SESSION_ID, tabId: 7, item: 0 } },
       ]);
     });
 
@@ -235,7 +251,7 @@ describe('post-capture handlers', () => {
       offscreen.replies[MSG.OFF_GET_OUTPUT] = { ok: true, pngBase64: PNG_B64 };
       state.copied = false;
       assert.deepEqual(
-        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         { copied: false },
       );
     });
@@ -244,7 +260,7 @@ describe('post-capture handlers', () => {
       const { handlers, offscreen, clipboard } = setup();
       offscreen.errors[MSG.OFF_GET_OUTPUT] = new SpoolError(ERR.SESSION_TOO_LARGE, 'big');
       assert.deepEqual(
-        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         { copied: false },
       );
       assert.deepEqual(clipboard, []);
@@ -254,7 +270,7 @@ describe('post-capture handlers', () => {
       const { handlers, offscreen, clipboard } = setup();
       offscreen.errors[MSG.OFF_GET_OUTPUT] = new SpoolError(ERR.INTERNAL, 'no full');
       assert.deepEqual(
-        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        await call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         { copied: false },
       );
       assert.deepEqual(clipboard, []);
@@ -264,7 +280,7 @@ describe('post-capture handlers', () => {
       const { handlers, offscreen, clipboard } = setup();
       offscreen.errors[MSG.OFF_GET_OUTPUT] = new SpoolError(ERR.SESSION_NOT_FOUND, 'gone');
       await assert.rejects(
-        call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         spoolError(ERR.SESSION_NOT_FOUND),
       );
       assert.deepEqual(clipboard, []);
@@ -274,7 +290,7 @@ describe('post-capture handlers', () => {
       const { handlers, offscreen } = setup();
       offscreen.exists = false;
       await assert.rejects(
-        call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }, contentSender()),
+        call(handlers, MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }, contentSender()),
         spoolError(ERR.SESSION_NOT_FOUND),
       );
     });
@@ -655,7 +671,7 @@ describe('post-capture handlers', () => {
       const messages = [
         makeMessage(MSG.PAGE_FINISH, { sessionId: SESSION_ID }),
         makeMessage(MSG.PAGE_GET_CLIPBOARD, { sessionId: SESSION_ID }),
-        makeMessage(MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID }),
+        makeMessage(MSG.PAGE_CLIPBOARD_FALLBACK, { sessionId: SESSION_ID, item: 'full' }),
         makeMessage(MSG.PAGE_GET_TILE, { sessionId: SESSION_ID, index: 0 }),
         makeMessage(MSG.PAGE_OPEN_RESULT, { sessionId: SESSION_ID }),
         makeMessage(MSG.PAGE_OPEN_OPTIONS, { section: 'save' }),

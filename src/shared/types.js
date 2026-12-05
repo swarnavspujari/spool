@@ -11,18 +11,42 @@
 /** @typedef {{ width: number, height: number }} Size */
 /** @typedef {'initial' | 'down' | 'up'} Direction */
 /** @typedef {'high' | 'standard'} TileTier */
+/**
+ * How much detail an AI screenshot keeps (`TILE_DETAILS`). 'compact': a capture that needs more
+ * than one screenshot at device px is cut at 1 image px per CSS px instead. 'full': device px.
+ * @typedef {'compact' | 'full'} TileDetail
+ */
+/** How the capture page opens (`RESULT_VIEWS`): a tab, or a small window. @typedef {'page' | 'window'} ResultView */
+/**
+ * What one save writes: 'all' (the files that the settings `saveTiles` and `saveFull` include),
+ * 'full' (the full image only) or a tile index (that AI screenshot only).
+ * @typedef {'all' | 'full' | number} SaveItem
+ */
 
 /**
  * User settings (stored in chrome.storage.sync under the key "settings").
  * @typedef {Object} Settings
- * @property {number} overlapCss     Overlap between capture steps, CSS px.
+ * @property {number} overlapCss     Overlap between capture steps, CSS px. Default 160.
  * @property {number} settleMs       Wait after each scroll before capture.
- * @property {number} maxHeightCss   Stop when the covered height reaches this, CSS px.
- * @property {boolean} hideOverlays  Hide fixed/sticky elements that would repeat.
+ * @property {number} maxHeightCss   Stop when the covered height reaches this, CSS px. Default
+ *                                   100,000 (the largest value).
+ * @property {boolean} hideOverlays  Hide what is painted over the capture area and is not part of
+ *                                   the scrolled content.
+ * @property {boolean} autoStart     Auto starts by itself when the area is selected. Default true.
  * @property {TileTier} tileTier     Tile size preset for AI vision models.
- * @property {boolean} saveTiles     "Save all" includes the tiles.
- * @property {boolean} saveFull      "Save all" includes the full image.
- * @property {boolean} copyOnDone    Done copies the full image to the clipboard.
+ * @property {TileDetail} tileDetail Detail of the AI screenshots. Default 'compact'.
+ * @property {boolean} copyOnDone    Finish copies to the clipboard: AI screenshot 1 (for a capture
+ *                                   that fits one image, that is the image). Default true.
+ * @property {boolean} pasteAdvance  In the tray of a chat tab: after the user pastes an image, the
+ *                                   next AI screenshot goes on the clipboard. Default true.
+ * @property {boolean} copyOnFocus   In the small capture window: when the window gets the focus
+ *                                   again, the next AI screenshot goes on the clipboard (only where
+ *                                   the browser allows a write without a key press). Default true.
+ * @property {boolean} autoSave      Finish also saves the files. Default FALSE: nothing is written
+ *                                   to disk until the user presses Save.
+ * @property {boolean} saveTiles     A save includes the AI screenshots.
+ * @property {boolean} saveFull      A save includes the full image. Never both false:
+ *                                   `normalizeSettings` turns `saveTiles` on then.
  * @property {string} folderName     Subfolder of Downloads. Already sanitized.
  */
 
@@ -114,31 +138,38 @@
 /** @typedef {{ ok: false, error: ErrorInfo }} ErrorResponse */
 
 /**
- * Where a finished capture was saved (docs/contracts.md section 7.3).
+ * Where a finished capture was saved (docs/contracts.md sections 7.3 and 8).
  * 'folder': the folder that the user chose in Options. 'downloads': chrome.downloads, below
- * Downloads. 'none': nothing was saved (the user turned both off, or the save failed).
+ * Downloads. 'none': nothing was saved (the default: no save was asked for; or the save failed).
  * @typedef {'folder' | 'downloads' | 'none'} SaveLocation
  */
 
 /**
- * Result of the save step. `label` is short text for the toast: the names of the chosen folder
+ * State of the save of a capture: of the automatic save at finish (`Settings.autoSave`), or of
+ * the last save that the user asked for. `label` is short text: the names of the chosen folder
  * and its sub folders joined by "/" ("Pictures/Screenshots"), or "Downloads/<folderName>", or
  * "Not saved".
+ *
+ * Version 2 (docs/contracts.md section 8): a chosen folder that cannot be written NEVER falls back
+ * to Downloads. Then `location` is 'none', `files` is 0, and `needsPermission` (or
+ * `folderMissing`) says why. Downloads is used only when no folder is chosen.
  * @typedef {Object} SaveInfo
  * @property {SaveLocation} location
  * @property {string} label
  * @property {number} files            Files that were saved.
  * @property {boolean} needsPermission A folder is chosen, but the browser has not granted access
- *                                     now, or the folder is gone: the files went to Downloads.
- *                                     The toast offers "Reconnect".
+ *                                     now. Nothing was written. One click on the capture page
+ *                                     asks for the access and saves.
+ * @property {boolean} [folderMissing] A folder is chosen, but it is gone (deleted, moved, a drive
+ *                                     that is not there). Nothing was written. The user picks a
+ *                                     folder again. `needsPermission` is false then.
  * @property {string} [error]          Short, plain message when something failed.
  * @property {number} [failed]         With `error`, when some files were saved and others were not:
  *                                     how many files did not save. The files that did are `files`.
- * @property {string} [folderLabel]    With `needsPermission`: the chosen folder that could not be
- *                                     used, like `label` ("Pictures/Screenshots").
- * @property {boolean} [askFolder]     Set by the service worker, for the toast only: this is the one
- *                                     capture that asks "Save to Pictures › Screenshots?" (no folder
- *                                     is chosen, and the save went to Downloads).
+ * @property {string} [folderLabel]    With `needsPermission` or `folderMissing`: the chosen folder
+ *                                     that could not be used, like `label` ("Pictures/Screenshots").
+ * @property {boolean} [askFolder]     Deprecated (version 1, the first-save question). Nothing sets
+ *                                     it in version 2; the last cleanup removes it.
  */
 
 /**
@@ -152,9 +183,17 @@
  * @property {number} createdAt             Epoch ms of the start of the session.
  * @property {number} widthPx
  * @property {number} heightPx              Height of the full image.
- * @property {number} tileCount             `planTiles(widthPx, heightPx, tileTier).length`.
+ * @property {number} tileCount             `tiles.length`: the AI screenshots of this capture.
  * @property {TileTier} tileTier
- * @property {boolean} fitsOneImage         `fitsOneImage(planTiles(...), widthPx)`: one tile that
+ * @property {TileDetail} [tileDetail]      The setting that the capture was cut with. The offscreen
+ *                                         document sets it; the worker does not pass it to a page.
+ * @property {TilePlan[]} [tiles]           The plan that the tiles were built from, top to bottom
+ *                                         (`planCaptureTiles` in src/lib/tiles.js). The cuts depend
+ *                                         on the pixels, so no other context can compute them. The
+ *                                         offscreen document sets it (`offscreen/last-info`: the
+ *                                         capture page reads it). The worker does not pass it to a
+ *                                         page: the toast and the tray need only `tileCount`.
+ * @property {boolean} fitsOneImage         `fitsOneImage(tiles, widthPx)`: one tile that
  *                                         is the full image 1:1. A scaled single tile is false.
  * @property {number} fullBytes             Size of the full PNG.
  * @property {string} thumbnailPngBase64    The top of the image, at most 320 x 480 px.
@@ -162,9 +201,9 @@
  * @property {number} thumbnailHeightPx
  * @property {SaveInfo} save
  * @property {string[]} warnings            Short, plain-English lines.
- * @property {boolean} [teach]              Set by the service worker, for the toast only: one of the
- *                                          first captures of more than one tile. The toast stays until
- *                                          the user dismisses it (it teaches the keys).
+ * @property {boolean} [teach]              Deprecated (version 1). In version 2 the toast of a long
+ *                                          capture always stays until the user closes it, so the
+ *                                          toast ignores this; the last cleanup removes it.
  */
 
 /**

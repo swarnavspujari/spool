@@ -60,10 +60,15 @@ test('fields: one field for each setting, in the order of the form', () => {
       'settleMs',
       'maxHeightCss',
       'hideOverlays',
+      'autoStart',
       'tileTier',
+      'tileDetail',
+      'copyOnDone',
+      'pasteAdvance',
+      'copyOnFocus',
       'saveTiles',
       'saveFull',
-      'copyOnDone',
+      'autoSave',
       'folderName',
     ],
   );
@@ -147,10 +152,15 @@ test('fields: the groups are Capture, Output and Save location', () => {
     settleMs: 'capture',
     maxHeightCss: 'capture',
     hideOverlays: 'capture',
+    autoStart: 'capture',
     tileTier: 'output',
+    tileDetail: 'output',
+    copyOnDone: 'output',
+    pasteAdvance: 'output',
+    copyOnFocus: 'output',
     saveTiles: 'output',
     saveFull: 'output',
-    copyOnDone: 'output',
+    autoSave: 'location',
     folderName: 'location',
   });
 });
@@ -171,14 +181,14 @@ test('numberOptions: the presets, and a value that is not a preset stays in its 
   assert.ok(overlap && overlap.type === 'number');
   const values = (/** @type {unknown} */ current) =>
     numberOptions(overlap, current).map((o) => o.value);
-  assert.deepEqual(values(80), ['32', '64', '80', '96', '128']);
-  assert.deepEqual(values('64'), ['32', '64', '80', '96', '128']);
-  assert.deepEqual(values(100), ['32', '64', '80', '96', '100', '128']);
-  assert.deepEqual(values('400'), ['32', '64', '80', '96', '128', '400']);
-  assert.deepEqual(values('16'), ['16', '32', '64', '80', '96', '128']);
+  assert.deepEqual(values(80), ['32', '64', '80', '96', '128', '160']);
+  assert.deepEqual(values('64'), ['32', '64', '80', '96', '128', '160']);
+  assert.deepEqual(values(100), ['32', '64', '80', '96', '100', '128', '160']);
+  assert.deepEqual(values('400'), ['32', '64', '80', '96', '128', '160', '400']);
+  assert.deepEqual(values('16'), ['16', '32', '64', '80', '96', '128', '160']);
   // Nothing usable: only the presets.
-  assert.deepEqual(values(''), ['32', '64', '80', '96', '128']);
-  assert.deepEqual(values(undefined), ['32', '64', '80', '96', '128']);
+  assert.deepEqual(values(''), ['32', '64', '80', '96', '128', '160']);
+  assert.deepEqual(values(undefined), ['32', '64', '80', '96', '128', '160']);
   assert.deepEqual(numberOptions(overlap, 100).find((o) => o.value === '100'), {
     value: '100',
     label: '100 px',
@@ -232,9 +242,11 @@ test('fields: text follows the style rules (labels 8 words, sentences 25 words)'
 
 test('fieldHint: states limits, default and unit', () => {
   const byKey = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
-  assert.equal(fieldHint(byKey.overlapCss), 'Allowed: 16 to 400 px. Default: 80 px.');
+  assert.equal(fieldHint(byKey.overlapCss), 'Allowed: 16 to 400 px. Default: 160 px.');
   assert.equal(fieldHint(byKey.settleMs), 'Allowed: 0 to 3,000 ms. Default: 350 ms.');
-  assert.equal(fieldHint(byKey.maxHeightCss), 'Allowed: 1,000 to 100,000 px. Default: 40,000 px.');
+  assert.equal(fieldHint(byKey.maxHeightCss), 'Allowed: 1,000 to 100,000 px. Default: 100,000 px.');
+  assert.equal(fieldHint(byKey.autoSave), 'Default: off.');
+  assert.equal(fieldHint(byKey.tileDetail), 'Default: Compact (fewer screenshots).');
   assert.equal(fieldHint(byKey.hideOverlays), 'Default: on.');
   assert.equal(fieldHint(byKey.tileTier), 'Default: High resolution (current models).');
   assert.equal(fieldHint(byKey.folderName), 'Default: Spool. Maximum: 40 characters.');
@@ -246,14 +258,19 @@ test('fieldHint: states limits, default and unit', () => {
 
 test('settingsToForm: defaults become strings and booleans', () => {
   assert.deepEqual(settingsToForm(DEFAULT_SETTINGS), {
-    overlapCss: '80',
+    overlapCss: '160',
     settleMs: '350',
-    maxHeightCss: '40000',
+    maxHeightCss: '100000',
     hideOverlays: true,
+    autoStart: true,
     tileTier: 'high',
+    tileDetail: 'compact',
+    copyOnDone: true,
+    pasteAdvance: true,
+    copyOnFocus: true,
+    autoSave: false,
     saveTiles: true,
     saveFull: true,
-    copyOnDone: true,
     folderName: 'Spool',
   });
 });
@@ -287,10 +304,15 @@ test('formToSettings: reads every field', () => {
       settleMs: '800',
       maxHeightCss: '25000',
       hideOverlays: false,
+      autoStart: false,
       tileTier: 'standard',
+      tileDetail: 'full',
+      copyOnDone: false,
+      pasteAdvance: false,
+      copyOnFocus: false,
+      autoSave: true,
       saveTiles: false,
       saveFull: true,
-      copyOnDone: false,
       folderName: 'Shots',
     }),
     {
@@ -298,10 +320,15 @@ test('formToSettings: reads every field', () => {
       settleMs: 800,
       maxHeightCss: 25_000,
       hideOverlays: false,
+      autoStart: false,
       tileTier: 'standard',
+      tileDetail: 'full',
+      copyOnDone: false,
+      pasteAdvance: false,
+      copyOnFocus: false,
+      autoSave: true,
       saveTiles: false,
       saveFull: true,
-      copyOnDone: false,
       folderName: 'Shots',
     },
   );
@@ -333,10 +360,16 @@ test('formToSettings: round trip keeps valid settings, including both limits', (
       settleMs: span(SETTINGS_LIMITS.settleMs),
       maxHeightCss: span(SETTINGS_LIMITS.maxHeightCss),
       hideOverlays: random() < 0.5,
+      autoStart: random() < 0.5,
       tileTier: random() < 0.5 ? 'high' : 'standard',
-      saveTiles: random() < 0.5,
-      saveFull: random() < 0.5,
+      tileDetail: random() < 0.5 ? 'compact' : 'full',
       copyOnDone: random() < 0.5,
+      pasteAdvance: random() < 0.5,
+      copyOnFocus: random() < 0.5,
+      autoSave: random() < 0.5,
+      // Never both off: the settings turn the AI screenshots on then.
+      saveTiles: i % 3 !== 0,
+      saveFull: i % 3 !== 1,
       folderName: ['Spool', 'My shots', 'Work 2026', 'a.b'][Math.floor(random() * 4)] ?? 'x',
     });
   }
@@ -378,7 +411,7 @@ test('formToSettings: a number that is empty or not a plain decimal gives the de
     assert.equal(overlapCss, DEFAULT_SETTINGS.overlapCss, text);
     assert.equal(settleMs, DEFAULT_SETTINGS.settleMs, text);
   }
-  assert.equal(formToSettings({ maxHeightCss: '9'.repeat(400) }).maxHeightCss, 40_000);
+  assert.equal(formToSettings({ maxHeightCss: '9'.repeat(400) }).maxHeightCss, 100_000);
 });
 
 test('formToSettings: checkboxes accept booleans and the strings true, false, on, off', () => {
@@ -489,7 +522,7 @@ test('findAdjustments: reports clamped, empty, invalid and cleaned values', () =
   assert.deepEqual(result, [
     { key: 'overlapCss', label: 'Overlap between steps', entered: '5', saved: '16' },
     { key: 'settleMs', label: 'Wait after each scroll', entered: '', saved: '350' },
-    { key: 'maxHeightCss', label: 'Maximum length', entered: '1e3', saved: '40000' },
+    { key: 'maxHeightCss', label: 'Maximum length', entered: '1e3', saved: '100000' },
     { key: 'folderName', label: 'Downloads folder name', entered: 'a/b', saved: 'a b' },
   ]);
 });
@@ -516,9 +549,9 @@ test('settingsWarnings: warns when Save all would save nothing', () => {
   assert.deepEqual(settingsWarnings(DEFAULT_SETTINGS), []);
   assert.deepEqual(settingsWarnings({ ...DEFAULT_SETTINGS, saveTiles: false }), []);
   assert.deepEqual(settingsWarnings({ ...DEFAULT_SETTINGS, saveFull: false }), []);
-  const warnings = settingsWarnings({ ...DEFAULT_SETTINGS, saveTiles: false, saveFull: false });
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0] ?? '', /nothing to save/);
+  // Version 2: the settings never have both off (`normalizeSettings` turns the AI screenshots
+  // on), so there is nothing to warn about.
+  assert.deepEqual(settingsWarnings({ ...DEFAULT_SETTINGS, saveTiles: false, saveFull: false }), []);
 });
 
 test('shortcutParts: splits a shortcut text into key names', () => {

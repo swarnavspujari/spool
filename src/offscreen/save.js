@@ -56,6 +56,13 @@ import { isAccessError, isMissingError, pickFreeBase, writeFiles } from './folde
  *                                       Default: `tileCount === 1`.
  * @property {Blob[]} tiles              Tile PNGs by index. An entry may be the full Blob.
  * @property {Blob | null} full          The full PNG, or null when it could not be built.
+ * @property {boolean} [autoSave]        Set only by finalize: `Settings.autoSave`. `false` means
+ *                                       "this is the automatic save and it is turned off": the
+ *                                       version 2 saver then writes nothing and returns
+ *                                       `location: 'none'` with no error (docs/contracts.md
+ *                                       section 8). A save that the user asked for does not set it.
+ *                                       The foundation only carries the value: this file does not
+ *                                       read it yet.
  * @property {boolean} saveTiles
  * @property {boolean} saveFull
  * @property {string} folderName         Root folder below Downloads. Already sanitized.

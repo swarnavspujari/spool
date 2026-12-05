@@ -271,8 +271,9 @@ describe('createShelfTokens', () => {
     );
   });
 
-  it('ends after SHELF_TOKEN_TTL_MS (10 minutes)', () => {
-    assert.equal(SHELF_TOKEN_TTL_MS, 10 * 60 * 1000);
+  it('ends after SHELF_TOKEN_TTL_MS (60 minutes: the lifetime of the capture)', () => {
+    assert.equal(SHELF_TOKEN_TTL_MS, 60 * 60 * 1000);
+    assert.equal(SHELF_TOKEN_TTL_MS, LAST_CAPTURE_TTL_MS);
     const c = clock();
     const tokens = createShelfTokens({ now: c.now });
     tokens.grant(TOKEN_1, 7);

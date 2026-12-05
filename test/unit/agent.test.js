@@ -2231,7 +2231,7 @@ describe('agent.js: Done, clipboard and toast', () => {
     await h.cmd('done');
     assert.equal(h.clipboard.writes.length, 1);
     assert.deepEqual(h.messages(MSG.PAGE_CLIPBOARD_FALLBACK), [
-      { v: 1, target: 'sw', type: 'page/clipboard-fallback', sessionId: SESSION_A },
+      { v: 1, target: 'sw', type: 'page/clipboard-fallback', sessionId: SESSION_A, item: 'full' },
     ]);
     assert.deepEqual(h.toast.copies, ['copied'], 'the service worker wrote it');
 

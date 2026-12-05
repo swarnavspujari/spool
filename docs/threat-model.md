@@ -162,7 +162,7 @@ a reflex. The card names both ends instead.
   exist.
 - The Insert card uses a token. The service worker makes a random token (a UUID) for each press of
   the shortcut, only when no agent is active in the tab, and registers it with the offscreen
-  document for that tab. The token ends after 10 minutes, when its tab closes, when a new token is
+  document for that tab. The token ends after 60 minutes (the lifetime of the capture), when its tab closes, when a new token is
   made for the same tab, when more than 8 tokens exist (the oldest goes first), and when the offscreen
   document closes. A page load does not end it: the worker has no listener for page loads.
 - A token is bound to a capture, not only to a tab. The offscreen document stores the session ID of
@@ -327,7 +327,7 @@ it. Code review is the control for hostile code.
 | AI screenshots and full image on the capture page | Memory of the capture page | Until its tab closes | The extension |
 | Saved files | The chosen folder, or Downloads | Until the user deletes them | Every program that runs as the user |
 | Folder handle and sub path | The extension's IndexedDB (`src/ui/folder-store.js`) | Until the user clears it in Settings or removes the extension | The extension. It is a reference, not data. |
-| Insert token | Memory of the offscreen document and the page scripts | At most 10 minutes, for one capture. It ends earlier when its tab closes, when a new token is made for the same tab, when more than 8 tokens exist, or when the offscreen document closes. | The extension, and the tab that got it |
+| Insert token | Memory of the offscreen document and the page scripts | At most 60 minutes, for one capture. It ends earlier when its tab closes, when a new token is made for the same tab, when more than 8 tokens exist, or when the offscreen document closes. | The extension, and the tab that got it |
 | Copied image | The system clipboard | Until another copy replaces it | Every program that runs as the user. Clipboard history can keep it. Only when `copyOnDone` is on. |
 | Counters `saveFolderAsks`, `longToastsShown`, `saveReconnects` | `chrome.storage.local` | Until the user removes the extension | The extension. They hold no image data. |
 | `lastSaveDownloadId`: the browser's ID number of the first file of the last save to Downloads | `chrome.storage.session` | Until the next save replaces it, or the browser closes | The extension. A number only: no name, no path, no image data. |

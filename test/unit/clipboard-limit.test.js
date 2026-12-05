@@ -2,7 +2,8 @@
 /**
  * Tests for the clipboard size guard: src/lib/clipboard-limit.js, and the copies of it that a page
  * script cannot import (`exceedsClipboard` in src/page/ui-kit.js, the built-in limits in
- * src/page/agent.js and src/page/shelf.js). Both functions run on the same input.
+ * src/page/shelf.js). Both functions run on the same input. The built-in limit of
+ * src/page/agent.js is checked in agent-built-in-numbers.test.js.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -81,14 +82,13 @@ describe('the numbers that a page script has built in', () => {
     return /** @type {string} */ (found[1]);
   };
 
-  it('agent.js and shelf.js use the same clipboard limit as constants.js', () => {
+  it('shelf.js uses the same clipboard limit as constants.js', () => {
     const pattern = /DEFAULT_MAX_CLIPBOARD_(?:BITMAP_)?BYTES = ([\d* ]+);/;
-    for (const file of ['src/page/agent.js', 'src/page/shelf.js']) {
-      const value = read(file, pattern)
-        .split('*')
-        .reduce((product, part) => product * Number(part.trim()), 1);
-      assert.equal(value, MAX_CLIPBOARD_BITMAP_BYTES, file);
-    }
+    const file = 'src/page/shelf.js';
+    const value = read(file, pattern)
+      .split('*')
+      .reduce((product, part) => product * Number(part.trim()), 1);
+    assert.equal(value, MAX_CLIPBOARD_BITMAP_BYTES, file);
   });
 
   it('shelf.js inserts as many images as constants.js says a chat takes', () => {

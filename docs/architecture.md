@@ -185,7 +185,7 @@ when the size has a fraction of .5 or more.
 Example: the area is 600 × 700 CSS px. The display scaling is 150%, so `scale` is 1.5.
 
 - Each slice is 900 × 1,050 px.
-- A step scrolls `700 − 80 = 620` CSS px. The overlap setting is 80 px.
+- A step scrolls `700 − 80 = 620` CSS px. The overlap setting is 80 px in this example (the default is 160 px).
 - The second slice starts at `yPx = round(620 × 1.5) = 930`.
 - The two slices share `1,050 − 930 = 120` rows. This equals 80 CSS px.
 
@@ -644,7 +644,7 @@ than one file to another tab, so Spool has no "drag all".
 6. Chips and **Copy full image** use a trusted click and `clipboard.write`. This is the fallback
    that works on every site.
 
-Token rules: a token belongs to one tab and to one capture, and ends after 10 minutes, when its tab
+Token rules: a token belongs to one tab and to one capture, and ends after 60 minutes (the lifetime of the capture), when its tab
 closes, when the offscreen document closes, or when a new token for the same tab replaces it. A page
 load in the tab does not end it. At most 8 tokens live
 at once. A token of another tab gets `E_FORBIDDEN_SENDER`.

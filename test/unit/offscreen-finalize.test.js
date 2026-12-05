@@ -620,3 +620,34 @@ describe('finalize', () => {
     });
   });
 });
+
+describe('finalize: what version 2 adds to the summary and to the save request', () => {
+  it('puts the tile plan and the detail into the summary, for the capture page', async () => {
+    const { store, finalizer, request, last } = setup();
+    await capture(store, { frames: 3 });
+    const summary = await finalizer.finalize(request);
+    assert.ok(Array.isArray(summary.tiles));
+    assert.equal(summary.tiles.length, summary.tileCount);
+    assert.deepEqual(summary.tiles, planTiles(1000, 1640, 'high'));
+    assert.equal(summary.tileDetail, 'full');
+    // The capture page reads the same summary from the last capture.
+    assert.deepEqual(last.require(SESSION).summary.tiles, summary.tiles);
+  });
+
+  it('hands the autoSave of the request to the saver, and leaves it out when the request has none', async () => {
+    const off = setup();
+    await capture(off.store, { frames: 1 });
+    await off.finalizer.finalize({ ...off.request, autoSave: false });
+    assert.equal(off.saving.requests[0].autoSave, false);
+
+    const on = setup();
+    await capture(on.store, { frames: 1 });
+    await on.finalizer.finalize({ ...on.request, autoSave: true });
+    assert.equal(on.saving.requests[0].autoSave, true);
+
+    const old = setup();
+    await capture(old.store, { frames: 1 });
+    await old.finalizer.finalize(old.request);
+    assert.equal(Object.hasOwn(old.saving.requests[0], 'autoSave'), false);
+  });
+});

@@ -206,6 +206,7 @@ describe('handlers', () => {
             title: 'My page',
             host: 'example.com',
             tileTier: 'standard',
+            tileDetail: 'compact',
           },
         },
       ]);
@@ -996,6 +997,7 @@ describe('handlers', () => {
           fields: {
             sessionId: SESSION_ID,
             tabId: 7, // from the sender tab
+            autoSave: false,
             saveTiles: true,
             saveFull: true,
             folderName: 'Spool',
@@ -1010,6 +1012,7 @@ describe('handlers', () => {
       const { handlers, offscreen } = setup({
         loadSettings: async () => ({
           ...DEFAULT_SETTINGS,
+          autoSave: true,
           saveTiles: false,
           saveFull: true,
           folderName: 'Shots',
@@ -1020,6 +1023,7 @@ describe('handlers', () => {
       assert.deepEqual(offscreen.sent[0]?.fields, {
         sessionId: SESSION_ID,
         tabId: 7,
+        autoSave: true,
         saveTiles: false,
         saveFull: true,
         folderName: 'Shots',
@@ -1037,6 +1041,7 @@ describe('handlers', () => {
       assert.deepEqual(offscreen.sent[0]?.fields, {
         sessionId: SESSION_ID,
         tabId: 7,
+        autoSave: DEFAULT_SETTINGS.autoSave,
         saveTiles: DEFAULT_SETTINGS.saveTiles,
         saveFull: DEFAULT_SETTINGS.saveFull,
         folderName: DEFAULT_SETTINGS.folderName,

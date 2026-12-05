@@ -5,7 +5,7 @@
  *
  * Pure: no `chrome.*`, no DOM. The page scripts of the toast cannot import a module. The toast
  * has its own copy of `formatSaveLabel` (src/page/toast.js, `placeLabel`), and
- * `test/unit/labels.test.js` checks that both give the same text.
+ * `test/unit/toast-labels.test.js` checks that both give the same text.
  */
 
 /** Between the parts of a place. A real arrow, with a space on each side. */

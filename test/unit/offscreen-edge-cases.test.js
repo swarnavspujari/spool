@@ -2,8 +2,9 @@
 /**
  * Tests added by mutation testing for the offscreen
  * document: each one pins behaviour that a mutation run (one changed operator, constant or
- * statement at a time) showed to be unchecked by the older tests. The session store, finalize,
- * the saver, the folder writer, the last capture, the shelf tokens and `dataUrlToBlob`.
+ * statement at a time) showed to be unchecked by the older tests. The session store, the saver,
+ * the folder writer, the last capture, the shelf tokens and `dataUrlToBlob`. The tests for
+ * finalize are in finalize-edge-cases.test.js.
  *
  * Every test names the rule it protects. None uses a real timer.
  */
@@ -12,7 +13,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { pickFreeBase, writeFiles } from '../../src/offscreen/folder-writer.js';
-import { createFinalizer } from '../../src/offscreen/finalize.js';
 import { dataUrlToBlob } from '../../src/offscreen/image-ops.js';
 import { createLastCapture, pickOutput } from '../../src/offscreen/last-capture.js';
 import { createSaver } from '../../src/offscreen/save.js';
@@ -497,219 +497,6 @@ describe('session store: timers and notifications', () => {
     assert.equal(env.empty.calls, 0);
     assert.deepEqual(env.store.dropTab(TAB + 1), { remaining: 1 });
     assert.equal(env.empty.calls, 0, 'the finished session is still there');
-  });
-});
-
-// ---------------------------------------------------------------------------------------------
-// Finalize
-// ---------------------------------------------------------------------------------------------
-
-/**
- * A finalizer with a real store and last capture and fake render ops.
- * @param {{ failFull?: boolean, saver?: any, store?: any, widthPx?: number, rowHeight?: number }} [o]
- */
-function finalizerSetup(o = {}) {
-  const store = o.store ?? createSessionStore({
-    imageOps: /** @type {any} */ (createFake().ops),
-    setTimer: () => 0,
-    clearTimer: () => {},
-  });
-  const last = createLastCapture({ setTimer: () => 0, clearTimer: () => {} });
-  /** @type {unknown[][]} */
-  const logged = [];
-  /** @type {any[]} */
-  const rendered = [];
-  const renderOps = {
-    /** @param {any} _input */
-    open(_input) {
-      return {
-        /** @param {any} plan */
-        async renderTile(plan) {
-          rendered.push(plan);
-          return new Blob([new Uint8Array(100 + plan.index)], { type: 'image/png' });
-        },
-        async buildFullPng() {
-          if (o.failFull) throw new Error('full failed');
-          return new Blob([new Uint8Array(1000)], { type: 'image/png' });
-        },
-        dispose() {},
-      };
-    },
-  };
-  const saver =
-    o.saver ??
-    /** @type {any} */ ({
-      async save() {
-        return {
-          save: { location: 'downloads', label: 'Downloads/Spool', files: 2, needsPermission: false },
-          warnings: [],
-        };
-      },
-    });
-  const finalizer = createFinalizer({
-    store,
-    last,
-    renderOps,
-    saver,
-    log: (message, error) => logged.push([message, error]),
-  });
-  const request = { sessionId: SESSION, tabId: TAB, saveTiles: true, saveFull: true, folderName: 'Spool' };
-  return { store, last, finalizer, request, logged, rendered };
-}
-
-/** @param {ReturnType<typeof createSessionStore>} store @param {number} frames */
-async function captureFrames(store, frames) {
-  store.open(SESSION, TAB, 'My page', 'high');
-  for (let i = 0; i < frames; i++) {
-    const f = frame({ contentY: i * 520, direction: i === 0 ? 'initial' : 'down' });
-    await add(store, f);
-  }
-}
-
-describe('finalize', () => {
-  it('says "This capture has ended" for a session that is not there (the user message)', async () => {
-    const env = finalizerSetup();
-    await rejectsWith(env.finalizer.finalize(env.request), ERR.SESSION_NOT_FOUND, 'This capture has ended. Start a new capture.');
-  });
-
-  it('keeps the session of an error that is not "nothing was captured"', async () => {
-    const real = createSessionStore({
-      imageOps: /** @type {any} */ (createFake().ops),
-      setTimer: () => 0,
-      clearTimer: () => {},
-    });
-    await captureFrames(real, 1);
-    let released = 0;
-    const store = /** @type {any} */ ({
-      ...real,
-      takeForAssembly() {
-        throw new SpoolError(ERR.INTERNAL, 'x');
-      },
-      release(/** @type {string} */ id) {
-        released += 1;
-        return real.release(id);
-      },
-    });
-    const env = finalizerSetup({ store });
-    await rejectsWith(env.finalizer.finalize(env.request), ERR.INTERNAL);
-    assert.equal(released, 0, 'only "nothing was captured" frees the session');
-  });
-
-  it('frees a session with no slice when Done finds nothing to build', async () => {
-    const store = createSessionStore({
-      imageOps: /** @type {any} */ (createFake().ops),
-      setTimer: () => 0,
-      clearTimer: () => {},
-    });
-    store.open(SESSION, TAB, 'Empty', 'high');
-    const env = finalizerSetup({ store });
-    await rejectsWith(env.finalizer.finalize(env.request), ERR.CAPTURE_FAILED);
-    assert.equal(store.ping().sessions, 0, 'the empty session was released');
-  });
-
-  it('logs the failure of the full image and still gives the tiles', async () => {
-    const env = finalizerSetup({ failFull: true });
-    // Two tall frames, so there is more than one tile and the full image is not one of them.
-    await captureFrames(env.store, 8);
-    const summary = await env.finalizer.finalize(env.request);
-    assert.ok(summary.tileCount > 1);
-    assert.equal(summary.fullBytes, 0, 'no full image: no bytes');
-    assert.ok(summary.warnings.includes('The full image could not be built. You can still use the AI screenshots.'));
-    assert.equal(env.logged.length, 1);
-    assert.equal(env.logged[0]?.[0], 'Spool offscreen: the full image failed');
-    assert.equal(/** @type {Error} */ (env.logged[0]?.[1]).message, 'full failed');
-  });
-
-  it('shows the capture as "Not saved" while the save step still runs', async () => {
-    /** @type {() => void} */
-    let finishSave = () => {};
-    const saver = /** @type {any} */ ({
-      save() {
-        return new Promise((resolve) => {
-          finishSave = () =>
-            resolve({
-              save: { location: 'downloads', label: 'Downloads/Spool', files: 2, needsPermission: false },
-              warnings: [],
-            });
-        });
-      },
-    });
-    const env = finalizerSetup({ saver });
-    await captureFrames(env.store, 2);
-    const pending = env.finalizer.finalize(env.request);
-    for (let i = 0; i < 50 && !env.last.has(); i++) await tick();
-    assert.ok(env.last.has(), 'the outputs are kept before the save step ends');
-    assert.deepEqual(env.last.latest()?.summary.save, {
-      location: 'none',
-      label: 'Not saved',
-      files: 0,
-      needsPermission: false,
-    });
-    finishSave();
-    const summary = await pending;
-    assert.equal(summary.save.location, 'downloads');
-    assert.equal(env.last.latest()?.summary.save.location, 'downloads');
-  });
-
-  it('a save step that throws gives the exact "Not saved" answer with the error text', async () => {
-    const saver = /** @type {any} */ ({
-      async save() {
-        throw new Error('saver bug');
-      },
-    });
-    const env = finalizerSetup({ saver });
-    await captureFrames(env.store, 2);
-    const summary = await env.finalizer.finalize(env.request);
-    assert.deepEqual(summary.save, {
-      location: 'none',
-      label: 'Not saved',
-      files: 0,
-      needsPermission: false,
-      error: 'Could not save the files.',
-    });
-    assert.equal(env.logged.at(-1)?.[0], 'Spool offscreen: the save step failed');
-  });
-
-  it('a capture 1 px tall and wider than the tile limit is a scaled tile, not the full image', async () => {
-    // Width 3000, 1 row: the tile is 2576 x 1. Its width differs from the source, its height does
-    // not, and it is still not the source 1:1, so it must be rendered and not shared with the full
-    // image.
-    const real = createSessionStore({
-      imageOps: /** @type {any} */ ({
-        async decode() {
-          return {
-            widthPx: 3000,
-            heightPx: 800,
-            async crop(/** @type {any} */ box) {
-              const cols = Math.min(SIGNATURE_MAX_COLS, box.sw);
-              return {
-                blob: new Blob([new Uint8Array(10)]),
-                signature: new Uint8Array(box.sh * cols),
-                cols,
-                width: box.sw,
-                height: box.sh,
-              };
-            },
-            close() {},
-          };
-        },
-      }),
-      setTimer: () => 0,
-      clearTimer: () => {},
-    });
-    real.open(SESSION, TAB, 'Wide', 'high');
-    await real.addFrame(SESSION, TAB, PNG_PREFIX + 'AA==', {
-      direction: 'initial',
-      viewport: { width: 3000, height: 800 },
-      rect: { x: 0, y: 10, width: 3000, height: 1 },
-      contentY: 0,
-    });
-    const env = finalizerSetup({ store: real });
-    const summary = await env.finalizer.finalize(env.request);
-    assert.equal(summary.tileCount, 1);
-    assert.equal(env.rendered.length, 2, 'the tile and the thumbnail were rendered');
-    assert.equal(env.rendered[0].outWidth, 2576);
-    assert.equal(env.rendered[0].outHeight, 1);
   });
 });
 

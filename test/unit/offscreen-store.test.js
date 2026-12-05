@@ -1614,11 +1614,13 @@ describe('offscreen document: messages', () => {
       title: 't',
       host: 'example.com',
       tileTier: 'high',
+      tileDetail: 'full',
     });
   const finalize = (/** @type {string} */ id, tabId = TAB) =>
     deliver(MSG.OFF_FINALIZE, {
       sessionId: id,
       tabId,
+      autoSave: true,
       saveTiles: true,
       saveFull: true,
       folderName: 'Spool',

@@ -73,7 +73,7 @@ export function createOffscreenHandler(deps) {
   return async function handle(type, m) {
     switch (type) {
       case MSG.OFF_SESSION_OPEN:
-        store.open(m.sessionId, m.tabId, m.title, m.tileTier, m.host);
+        store.open(m.sessionId, m.tabId, m.title, m.tileTier, m.host, m.tileDetail);
         return {};
       case MSG.OFF_ADD_FRAME:
         return { intake: await store.addFrame(m.sessionId, m.tabId, m.dataUrl, m.meta) };
@@ -91,6 +91,7 @@ export function createOffscreenHandler(deps) {
           summary: await finalizer.finalize({
             sessionId: m.sessionId,
             tabId: m.tabId,
+            autoSave: m.autoSave,
             saveTiles: m.saveTiles,
             saveFull: m.saveFull,
             folderName: m.folderName,

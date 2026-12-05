@@ -166,7 +166,7 @@
    * The text for the place of a save: "Downloads › Spool", "Screenshots". The offscreen document
    * writes "Downloads/Spool" for a save in Downloads. The result page and Options show the same
    * place with the same separator. This is a copy of `formatSaveLabel` in src/lib/labels.js (a
-   * page script cannot import a module); test/unit/labels.test.js checks that both agree.
+   * page script cannot import a module); test/unit/toast-labels.test.js checks that both agree.
    * @param {string} label
    * @returns {string}
    */
